@@ -67,7 +67,7 @@ in
     mygo-music
     mayoi
     overview
-    obs-studio
+    # OBS Studio and its NVENC driver wrapper live in home/programs/obs-studio.nix.
     qbittorrent-enhanced
     # GUI over libmpv; mpv itself and its config live in home/programs/mpv.nix.
     haruna
