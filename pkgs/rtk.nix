@@ -20,8 +20,8 @@
   # --github-releases-limit of 1000 releases, which is where the dev flood
   # would break the bump again. Not --version=unstable a la sing-box: the dev
   # channel is an rc of the next minor and not what runs here.
-  version ? "1.2.1",
-  hash ? "sha256-dfZFJXEb6TVlemsijZKcJL2dGrfWQOo3SouRPltbrAU=",
+  version ? "1.3.0",
+  hash ? "sha256-ze+EExEVkmoanEKqTsJM2t+sQw11f5BCTTwHh2qoMWM=",
   archiveSuffix ? "x86_64-unknown-linux-musl",
 }:
 
