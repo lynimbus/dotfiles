@@ -11,9 +11,9 @@
   # tag is the only version there is to track. `just bump mygo`
   # (nix-update) moves the version, the source hash and vendorHash in
   # lockstep.
-  version ? "0.10.0",
-  hash ? "sha256-ALuXFQesoqB5KYmf6yNeniU/qHyXGodU8rRsTwtNR1g=",
-  vendorHash ? "sha256-uyVyvLwjQAlI8I7OEIU+GxNCY6MdMuvA+sMBcMoyre0=",
+  version ? "0.11.1",
+  hash ? "sha256-nC7QwDhhMMjNg8Mr4ZhxsCtLQC8UmM7/RY3auH1uP/k=",
+  vendorHash ? "sha256-+Ti34tEPAXqrJl4blDi0U2r44vhMh1tVq6FgyvVekjo=",
 }:
 
 let
