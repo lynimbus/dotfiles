@@ -223,11 +223,6 @@ in
         enable = home.programs.umbriel.enable;
         mode = "scrollable";
       }
-      {
-        name = "mango";
-        enable = home.wayland.windowManager.mango.enable;
-        mode = "dwindle";
-      }
     ];
     shell = "noctalia";
     sessionVariables = home.home.sessionVariables;

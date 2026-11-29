@@ -28,12 +28,10 @@ in
       luciolePkg
       pkgs.xdg-desktop-portal-gtk
     ];
-    # Both desktops use Luciole's file chooser first and fall back to GTK.
-    # Each compositor's module keeps its own section, so mkForce overrides only
-    # the FileChooser entry.
+    # Use Luciole's file chooser first and fall back to GTK. Umbriel's module
+    # keeps its own portal section, so mkForce overrides only FileChooser.
     config = {
       umbriel."org.freedesktop.impl.portal.FileChooser" = lib.mkForce "luciole;gtk";
-      mango."org.freedesktop.impl.portal.FileChooser" = lib.mkForce "luciole;gtk";
     };
   };
 

@@ -328,7 +328,7 @@ wallpaper_scheme = "m3-tonal-spot"
 
 [theme.templates]
 enable_builtin_templates = true
-builtin_ids = ["umbriel", "mango", "luciole", "gtk3", "gtk4"]
+builtin_ids = ["umbriel", "luciole", "gtk3", "gtk4"]
 
 [theme.templates.user.umbriel_gtk4]
 index = 1
