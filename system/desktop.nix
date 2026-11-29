@@ -2,7 +2,6 @@
 
 {
   programs.umbriel.enable = true;
-  programs.mango.enable = true;
 
   programs.noctalia = {
     enable = true;

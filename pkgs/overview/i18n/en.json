@@ -76,8 +76,7 @@
     "libs": "Libraries & assets"
   },
   "wm": {
-    "scrollable": "scrollable tiling",
-    "dwindle": "dwindle tiling"
+    "scrollable": "scrollable tiling"
   },
   "card": {
     "thisRepo": "this repo",
@@ -174,7 +173,7 @@
     "toolchain.zig": "zig"
   },
   "descriptions": {
-    "kbd-backlight": "Keyboard backlight key action, shared by both desktop keybinding files",
+    "kbd-backlight": "Keyboard backlight key action for desktop keybindings",
     "overview": "Native MyGo desktop app that inspects what this NixOS flake installs and configures"
   }
 }

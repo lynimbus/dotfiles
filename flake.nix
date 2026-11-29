@@ -24,11 +24,6 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    mangowm = {
-      url = "github:mangowm/mango";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-
     umbriel.url = "github:noctalia-dev/umbriel/cachix";
 
     noctalia.url = "github:noctalia-dev/noctalia/cachix";
@@ -167,7 +162,6 @@
             };
           }
           inputs.nixos-hardware.nixosModules.mechrevo-gm5hg0a
-          inputs.mangowm.nixosModules.mango
           inputs.umbriel.nixosModules.default
           inputs.noctalia.nixosModules.default
           inputs.noctalia-greeter.nixosModules.default

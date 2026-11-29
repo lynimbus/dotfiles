@@ -6,19 +6,19 @@
 
 [![NixOS Unstable](https://img.shields.io/badge/NixOS-unstable-5277C3?style=flat-square&logo=nixos&logoColor=white)](https://nixos.org)
 [![Kernel](https://img.shields.io/badge/Kernel-CachyOS_LTO_Zen4-00A8E8?style=flat-square&logo=linux&logoColor=white)](https://github.com/xddxdd/nix-cachyos-kernel)
-[![Shell](https://img.shields.io/badge/Desktop-Noctalia_%2B_Umbriel_%2F_Mango-8A2BE2?style=flat-square)](https://github.com/noctalia-dev/noctalia)
+[![Shell](https://img.shields.io/badge/Desktop-Noctalia_%2B_Umbriel-8A2BE2?style=flat-square)](https://github.com/noctalia-dev/noctalia)
 [![VCS](https://img.shields.io/badge/VCS-Jujutsu_(jj)-F05032?style=flat-square&logo=git&logoColor=white)](https://github.com/jj-vcs/jj)
 
 </div>
 
 ---
 
-一套追求**极简、自洽与零冗余**的个人 NixOS 与 Home Manager 配置（主机名 `nixos`，针对 Mechrevo GM5HG0A / AMD Zen 4 笔记本深度调优）。仓库内置 **20 个本地自维护软件包**、**双模式 Wayland 合成器环境**、**端侧 Vulkan AI 翻译流水线**以及**完整的多智能体（Multi-Agent）编码工具栈**。
+一套追求**极简、自洽与零冗余**的个人 NixOS 与 Home Manager 配置（主机名 `nixos`，针对 Mechrevo GM5HG0A / AMD Zen 4 笔记本深度调优）。仓库内置 **20 个本地自维护软件包**、**滚动式平铺 Wayland 合成器环境**、**端侧 Vulkan AI 翻译流水线**以及**完整的多智能体（Multi-Agent）编码工具栈**。
 
 ## ✨ 核心亮点
 
 - **🌌 Noctalia Wayland 桌面生态**
-  - **双合成器随时切换**：默认搭载滚动式平铺合成器 **[Umbriel](https://github.com/noctalia-dev/umbriel)**（Scrollable tiling），同时配备动态平铺合成器 **[Mango](https://github.com/mangowm/mango)**（Dwindle tiling）。
+  - **现代 Wayland 合成器**：搭载滚动式平铺合成器 **[Umbriel](https://github.com/noctalia-dev/umbriel)**（Scrollable tiling）。
   - **全家桶级视觉统一**：集成 **[Noctalia](https://github.com/noctalia-dev/noctalia)** 桌面 Shell、**Noctalia Greeter** 登录管理器与 **[Luciole](https://github.com/noctalia-dev/luciole)** 原生文件管理器，支持配色与 Fcitx5 / GTK3 主题联动。
   - **热编辑配置（`liveFiles`）**：通过 `home/init.nix` 注入 `_module.args.liveFiles`，将窗口管理器、快捷键与 Rime 输入法词库以 `mkOutOfStoreSymlink` 链接至仓库源码，修改即刻生效，无需触发 `nh os switch`。
 
@@ -56,12 +56,12 @@
 │   ├── boot-complete.nix     # DRM 显卡 + greetd 存活校验，守护启动回滚闭环
 │   ├── nix.nix               # 镜像源、二进制缓存、构建调度优先级与跨沙盒 sccache 挂载
 │   ├── password-guard.nix    # 激活期 shadow 密码哈希自愈守卫
-│   ├── desktop.nix           # Umbriel / Mango / Noctalia / Greeter 与 LinuxQQ Wayland 修复
+│   ├── desktop.nix           # Umbriel / Noctalia / Greeter 与 LinuxQQ Wayland 修复
 │   ├── audio.nix             # PipeWire 低延迟音频栈
 │   ├── gaming.nix            # Steam、Gamescope、Gamemode 与 Proton-GE
 │   └── ...                   # 网络、sing-box、Docker、Wireshark、Comma (nix-index) 等
 ├── home/                     # Home Manager 用户级模块 (经由 home/init.nix 统一聚合)
-│   ├── desktop/              # Umbriel、Mango、Noctalia、Luciole、Fcitx5 (Rime 雾凇拼音)
+│   ├── desktop/              # Umbriel、Noctalia、Luciole、Fcitx5 (Rime 雾凇拼音)
 │   ├── programs/             # Ghostty、Fish、Jujutsu、Git、Yazi、Memo、Hy-MT2、Pi、Rust 等
 │   ├── audio/rnnoise.nix     # PipeWire LADSPA 自动增益 (dysonCompress) + RNNoise 麦克风降噪链
 │   └── packages.nix          # CLI、桌面应用、多语言工具链与 Android 逆向套件清单
