@@ -14,8 +14,6 @@ in
 {
   home.packages = with pkgs; [
     # Everyday command line.
-    neovim
-    helix
     ripgrep
     jq
     just
@@ -55,7 +53,6 @@ in
     # Desktop programs.
     ddcutil
     wl-clipboard
-    tmux
     adw-gtk3
     librewolf
     ungoogled-chromium
@@ -116,7 +113,6 @@ in
     python3
     nodejs
     pnpm
-    nil
     nixd
     # Rust toolchain. rustup also ships bin/cargo, bin/rustc, and zsh _cargo
     # completion, which collide with nixpkgs's toolchain in buildEnv (rustc
