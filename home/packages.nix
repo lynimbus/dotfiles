@@ -105,6 +105,8 @@ in
     nix-update
     nixfmt
     gnumake
+    gcc
+    pkg-config
     zig
     koka
     go
