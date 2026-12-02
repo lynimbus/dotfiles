@@ -5,8 +5,8 @@
   versionCheckHook,
   # The version and the archive hash come from the same release tag;
   # "just bump dolt" (nix-update) rewrites these literals together.
-  version ? "2.7.8",
-  hash ? "sha256-ZdFXdQug1E6IuqFsZ100zchInLouF9ZW+xpnHYITRp0=",
+  version ? "2.7.9",
+  hash ? "sha256-8JZ9+lQMApzLDTityPJ+8gSKvY4zV2wauOpXlh9X4I8=",
 }:
 
 let

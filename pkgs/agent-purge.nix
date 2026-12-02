@@ -6,8 +6,8 @@
   nodejs_22,
   # The version and source hash move together; `just bump agent-purge`
   # rewrites both literals before building.
-  version ? "0.2.39",
-  hash ? "sha256-YxLa0LzmLWO3UbQBf6Y+vl/S8J5yQwndADm5VVb4KLY=",
+  version ? "0.2.40",
+  hash ? "sha256-LICjK+sW0p/0XldMlfrwM/W1AgA6iQwLrUMrGdsOx5c=",
 }:
 
 stdenvNoCC.mkDerivation {
