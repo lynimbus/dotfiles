@@ -18,6 +18,7 @@ let
 in
 {
   home.sessionVariables = {
+    SCCACHE_DIR = sccache.dir;
     SCCACHE_CACHE_SIZE = sccache.cacheSize;
   };
 
