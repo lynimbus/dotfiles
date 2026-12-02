@@ -73,6 +73,7 @@ in
     haruna
     antigravity-hub
     amp-desktop
+    cindy
     paseo
 
     # Gaming launchers, compatibility layers, and diagnostics.
