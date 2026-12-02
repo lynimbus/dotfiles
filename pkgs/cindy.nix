@@ -1,0 +1,242 @@
+{
+  lib,
+  stdenv,
+  fetchurl,
+  adwaita-icon-theme,
+  alsa-lib,
+  at-spi2-atk,
+  at-spi2-core,
+  atk,
+  autoPatchelfHook,
+  cairo,
+  copyDesktopItems,
+  cups,
+  dbus,
+  dpkg,
+  expat,
+  git,
+  glib,
+  gsettings-desktop-schemas,
+  gtk3,
+  json_c,
+  libGL,
+  libayatana-appindicator,
+  libdrm,
+  libgbm,
+  libnotify,
+  libpng,
+  libpulseaudio,
+  libsecret,
+  libx11,
+  libxcb,
+  libxcomposite,
+  libxcursor,
+  libxdamage,
+  libxext,
+  libxfixes,
+  libxkbcommon,
+  libxrandr,
+  libxscrnsaver,
+  libxtst,
+  makeDesktopItem,
+  makeShellWrapper,
+  mesa,
+  nspr,
+  nss,
+  pango,
+  patchelfUnstable,
+  pipewire,
+  ripgrep,
+  sqlite-vec,
+  systemdLibs,
+  wayland,
+  wrapGAppsHook3,
+  xdg-utils,
+  version ? "0.1.155",
+  hash ? "sha256-GauM5SEtE0pnSKg40YdpWai5FhYq0+K7Qq40cQ8ddL4=",
+}:
+
+stdenv.mkDerivation {
+  pname = "cindy";
+  inherit version;
+
+  src = fetchurl {
+    url = "https://github.com/makecindy/cindy/releases/download/v${version}/cindy-${version}-linux-x64-global.deb";
+    inherit hash;
+  };
+
+  __structuredAttrs = true;
+  strictDeps = true;
+
+  nativeBuildInputs = [
+    autoPatchelfHook
+    copyDesktopItems
+    dpkg
+    makeShellWrapper
+    wrapGAppsHook3
+  ];
+
+  buildInputs = [
+    alsa-lib
+    at-spi2-atk
+    at-spi2-core
+    atk
+    cairo
+    cups
+    dbus
+    expat
+    glib
+    gsettings-desktop-schemas
+    gtk3
+    json_c
+    libdrm
+    libgbm
+    libpng
+    libx11
+    libxcb
+    libxcomposite
+    libxcursor
+    libxdamage
+    libxext
+    libxfixes
+    libxkbcommon
+    libxrandr
+    libxscrnsaver
+    libxtst
+    mesa
+    nspr
+    nss
+    pango
+    stdenv.cc.cc.lib
+    systemdLibs
+    wayland
+  ];
+
+  # Loaded with dlopen() by Electron or tray/notification/keyring/Wayland helpers.
+  runtimeDependencies = map lib.getLib [
+    libGL
+    libayatana-appindicator
+    libnotify
+    libpulseaudio
+    libsecret
+    libxcursor
+    pipewire
+    wayland
+  ];
+
+  # Bundled ANGLE / Vulkan libraries dlopen() system GL and Wayland libraries.
+  appendRunpaths = [
+    "${lib.getLib libGL}/lib"
+    "${lib.getLib wayland}/lib"
+  ];
+
+  # Prebuilt Electron and native Node addons should not be stripped.
+  dontStrip = true;
+
+  # The wrapper is created in postFixup to add Wayland flags and runtime PATH tools.
+  dontWrapGApps = true;
+
+  desktopItems = [
+    (makeDesktopItem {
+      name = "cindy";
+      desktopName = "Cindy";
+      genericName = "AI Assistant";
+      comment = "Open-source AI agent desktop client";
+      exec = "cindy %U";
+      icon = "cindy";
+      categories = [ "Development" ];
+      mimeTypes = [
+        "x-scheme-handler/cindy"
+        "x-scheme-handler/xdt-maker"
+      ];
+      startupNotify = true;
+      startupWMClass = "Cindy";
+    })
+  ];
+
+  unpackPhase = ''
+    runHook preUnpack
+    dpkg-deb --fsys-tarfile "$src" | tar -x
+    runHook postUnpack
+  '';
+
+  installPhase = ''
+    runHook preInstall
+
+    mkdir -p "$out/lib/cindy"
+    cp -r usr/lib/cindy/. "$out/lib/cindy/"
+
+    # Upstream's bundled static-pie ripgrep is corrupted by patchelf into a
+    # startup segfault; swap in nixpkgs' ripgrep and sqlite-vec instead, and
+    # drop the unused better-sqlite3 test addon.
+    ln -sf "${ripgrep}/bin/rg" "$out/lib/cindy/resources/tools/ripgrep/rg"
+    ln -sf "${sqlite-vec}/lib/vec0.so" "$out/lib/cindy/resources/app.asar.unpacked/native/sqlite-vec/linux-x64/vec0.so"
+    rm -f "$out/lib/cindy/resources/app.asar.unpacked/node_modules/better-sqlite3/build/Release/test_extension.node"
+
+    install -Dm644 usr/share/pixmaps/cindy.png "$out/share/icons/hicolor/512x512/apps/cindy.png"
+
+    runHook postInstall
+  '';
+
+  # patchelf 0.15.2 corrupts the ~211MB Electron PIE binary (SEGV_ACCERR on
+  # startup); putting patchelfUnstable (0.19.x) first on PATH covers both
+  # shrink-rpath and autoPatchelfHook.
+  preFixup = ''
+    export PATH="${patchelfUnstable}/bin:$PATH"
+  '';
+
+  postFixup = ''
+    makeShellWrapper "$out/lib/cindy/Cindy" "$out/bin/cindy" \
+      "''${gappsWrapperArgs[@]}" \
+      --suffix XDG_DATA_DIRS : "${adwaita-icon-theme}/share" \
+      --suffix PATH : "${
+        lib.makeBinPath [
+          git
+          xdg-utils
+        ]
+      }" \
+      --add-flags "\''${NIXOS_OZONE_WL:+\''${WAYLAND_DISPLAY:+--ozone-platform-hint=auto --enable-features=WaylandWindowDecorations}}"
+  '';
+
+  doInstallCheck = true;
+  installCheckPhase = ''
+    runHook preInstallCheck
+
+    bundled="$(sed -n '2p' "$out/lib/cindy/resources/linux-build-info")"
+    if [ "$bundled" != "$version" ]; then
+      echo "the release is $bundled, not $version" >&2
+      exit 1
+    fi
+
+    # Verify bundled tool symlinks resolve and ripgrep runs cleanly.
+    "$out/lib/cindy/resources/tools/ripgrep/rg" --version
+    test -r "$out/lib/cindy/resources/app.asar.unpacked/native/sqlite-vec/linux-x64/vec0.so"
+
+    # Verify the main Electron binary starts up past the dynamic loader instead
+    # of segfaulting from a broken patchelf rewrite.
+    export HOME="$TMPDIR/home"
+    mkdir -p "$HOME"
+    set +e
+    out="$(DISPLAY= WAYLAND_DISPLAY= "$out/bin/cindy" --no-sandbox --version 2>&1)"
+    rc=$?
+    set -e
+    if [ "$rc" -eq 139 ]; then
+      echo "cindy segfaulted on startup (exit 139): $out" >&2
+      exit 1
+    fi
+
+    runHook postInstallCheck
+  '';
+
+  passthru.bump = [ "--build" ];
+
+  meta = {
+    description = "Open-source AI agent desktop client that works out of the box";
+    homepage = "https://cindy.app";
+    changelog = "https://github.com/makecindy/cindy/releases/tag/v${version}";
+    license = lib.licenses.asl20;
+    sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];
+    platforms = [ "x86_64-linux" ];
+    mainProgram = "cindy";
+  };
+}
