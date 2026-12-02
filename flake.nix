@@ -79,6 +79,7 @@
       repoRoot = "${homeDirectory}/dotfiles";
 
       sshKey = "${homeDirectory}/.ssh/id_ed25519";
+      sshPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID7ZlQ/cZQv/nZO1tdGoaYX8yNUXHsPyzMrstAqdsA48";
 
       # Shared across system/nix.nix (Nix sandbox mount + tmpfiles ACLs) and
       # home/programs/rust.nix (Cargo wrapper).
@@ -121,6 +122,7 @@
           homeDirectory
           repoRoot
           sshKey
+          sshPublicKey
           sccache
           ;
       };
