@@ -10,8 +10,8 @@
     '';
 
     shellAliases = {
-      la = "ls -a";
-      lla = "ls -la";
+      la = "eza -a";
+      lla = "eza -la --git";
       c = "clear";
       z = "cd";
     };
