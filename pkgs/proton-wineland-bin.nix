@@ -25,7 +25,12 @@ in
     };
   };
 
+  # Upstream pushes an annotated tag before CI uploads tarballs to a draft
+  # release, so releases.atom advertises unpublished tags whose asset URLs 404.
+  # --use-github-releases queries the Releases API, which only lists published
+  # releases.
   passthru.bump = [
+    "--use-github-releases"
     "--version-regex=^wineland-(.*)$"
     "--build"
   ];
