@@ -185,11 +185,18 @@ stdenv.mkDerivation {
     export PATH="${patchelfUnstable}/bin:$PATH"
   '';
 
-  # Chromium's os_crypt falls back to basic_text on unrecognized Wayland
-  # desktops (such as Umbriel), and Cindy's own workaround only covers
-  # hyprland/labwc, causing login to fail with CREDENTIAL_STORE_UNAVAILABLE.
-  # Passing --password-store=gnome-libsecret before "$@" selects Secret Service
-  # (gnome-keyring) while still allowing an explicit caller flag to override it.
+  # 1. Chromium's os_crypt falls back to basic_text on unrecognized Wayland
+  #    desktops (such as Umbriel), and Cindy's own workaround only covers
+  #    hyprland/labwc, causing login to fail with CREDENTIAL_STORE_UNAVAILABLE.
+  #    Passing --password-store=gnome-libsecret before "$@" selects Secret
+  #    Service (gnome-keyring) while still allowing caller overrides.
+  # 2. Umbriel ignores xdg_toplevel.set_minimized on tiled windows, which leaves
+  #    Electron's Ozone Wayland window frozen/unresponsive when win.minimize()
+  #    is called (same root cause as makecindy/cindy#6091). Cindy's built-in
+  #    hide-to-tray workaround only checks XDG_CURRENT_DESKTOP for "hyprland"
+  #    (while Hyprland-specific remote-desktop helpers check
+  #    HYPRLAND_INSTANCE_SIGNATURE), so appending ":hyprland" on Umbriel routes
+  #    minimize cleanly through linuxTray + win.hide().
   postFixup = ''
     makeShellWrapper "$out/lib/cindy/Cindy" "$out/bin/cindy" \
       "''${gappsWrapperArgs[@]}" \
@@ -200,6 +207,7 @@ stdenv.mkDerivation {
           xdg-utils
         ]
       }" \
+      --run 'if [ -n "''${XDG_CURRENT_DESKTOP:-}" ]; then case ":''${XDG_CURRENT_DESKTOP,,}:" in *:umbriel:*) case ":''${XDG_CURRENT_DESKTOP,,}:" in *:hyprland:*) ;; *) export XDG_CURRENT_DESKTOP="''${XDG_CURRENT_DESKTOP}:hyprland" ;; esac ;; esac; fi' \
       --add-flags "--password-store=gnome-libsecret" \
       --add-flags "\''${NIXOS_OZONE_WL:+\''${WAYLAND_DISPLAY:+--ozone-platform-hint=auto --enable-features=WaylandWindowDecorations}}"
   '';
