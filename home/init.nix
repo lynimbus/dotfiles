@@ -30,6 +30,8 @@
     ./programs/fzf.nix
     ./programs/zoxide.nix
     ./programs/yazi.nix
+    ./programs/helix.nix
+    ./programs/tmux.nix
     ./programs/ghostty.nix
     ./programs/mpv.nix
     ./programs/obs-studio.nix
