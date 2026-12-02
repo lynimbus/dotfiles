@@ -2,8 +2,8 @@
   lib,
   mkProtonBinDerivation,
   fetchzip,
-  version ? "11.0-20261127",
-  hash ? "sha256-JWeYFM/r60Y2HRAhdPrcp8mo0F6+TiFF6R/Z45GP/SQ=",
+  version ? "11.0-20261202",
+  hash ? "sha256-WvZVyWAzzeQj1Ju9VTibjq6GvkuNhQwGSVKICKeaN9I=",
 }:
 
 let

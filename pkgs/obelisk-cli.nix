@@ -11,8 +11,8 @@
   # runtime dependencies at all, which is why this is a plain fetchurl instead of
   # a node_modules build, and why the tarball is small enough to be the source of
   # record.
-  version ? "0.3.2",
-  hash ? "sha256-W0xh6gjCFIJ6hwGTP4MeP+VRgwNi6NbJZ9HcXUFg0qk=",
+  version ? "0.4.0",
+  hash ? "sha256-+ccwsg5rer1MzxSBGXleCywJCwH+QT7g7sL1frFuO1o=",
 }:
 
 stdenvNoCC.mkDerivation {
