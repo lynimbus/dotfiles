@@ -1,8 +1,27 @@
-{ email, username, ... }:
+{
+  email,
+  sshKey,
+  sshPublicKey,
+  username,
+  ...
+}:
 
 {
   programs.git = {
     enable = true;
+    ignores = [
+      "result"
+      "result-*"
+      ".direnv/"
+      "*.swp"
+      ".DS_Store"
+    ];
+    signing = {
+      format = "ssh";
+      key = sshKey;
+      signByDefault = true;
+      allowedSigners = "${email} ${sshPublicKey}";
+    };
     settings = {
       user.name = username;
       user.email = email;

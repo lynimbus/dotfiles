@@ -1,12 +1,14 @@
 { sshKey, ... }:
 
 {
+  services.ssh-agent.enable = true;
+
   programs.ssh = {
     enable = true;
     enableDefaultConfig = false;
     settings = {
       "*" = {
-        forwardAgent = true;
+        addKeysToAgent = "yes";
       };
       "github.com" = {
         hostname = "github.com";
