@@ -22,9 +22,7 @@
     ];
     substituters = lib.mkForce [
       "https://mirrors.ustc.edu.cn/nix-channels/store"
-      "https://mirror.sjtu.edu.cn/nix-channels/store"
       "https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store"
-      "https://mirrors.bfsu.edu.cn/nix-channels/store"
       "https://cache.nixos.org"
       "https://rxda-cache.cachix.org"
       "https://cache.numtide.com"
@@ -43,6 +41,12 @@
       "umbriel.cachix.org-1:JfNq/2yg2S6D6z4Z2dVSZrZlDPQTKtexB6GAVLD98nw="
       "lantian:WVGO7vsRMSEN+h7Lp7kv6SAmrkEXgUGbbXm7jMDjBuQ="
     ];
+    trusted-users = [
+      "root"
+      "@wheel"
+    ];
+    connect-timeout = 5;
+    keep-outputs = true;
     download-buffer-size = 524288000;
     auto-optimise-store = true;
     warn-dirty = false;
