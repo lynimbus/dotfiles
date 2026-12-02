@@ -23,6 +23,11 @@
     "zh_CN.UTF-8/UTF-8"
   ];
 
+  services.journald.settings.Journal = {
+    SystemMaxUse = "500M";
+    MaxRetentionSec = "1month";
+  };
+
   environment.systemPackages = with pkgs; [
     curl
     wget
