@@ -104,6 +104,7 @@ in
     nix-init
     nix-update
     nixfmt
+    gnumake
     zig
     koka
     go
