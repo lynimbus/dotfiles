@@ -5,10 +5,10 @@
   fetchurl,
   # The release archive supplies icons, mayoi.desktop, and libghostty-vt.so.
   # `just bump mayoi` (nix-update --custom-dep tarball) moves all hashes together.
-  version ? "0.23.8",
-  hash ? "sha256-c8cMKPWNz3dN6NOWurz07bhKVPx2ubgIhxTZAy4zlqg=",
+  version ? "0.23.9",
+  hash ? "sha256-8Sj7KzNNrmxHj0t4M+FJjkYGSX4AUeMvVhpYjjPAzsU=",
   archiveSuffix ? "linux-amd64",
-  archiveHash ? "sha256-SiPc+j6x3JSH+ckjr0OGkVO7U3MPcdDL9T2k1LJ6iZ0=",
+  archiveHash ? "sha256-oPolE5I2RScHvYjH+yrEFkqGN5blb6vmFxxMdthqltA=",
   vendorHash ? "sha256-1TSPBpDIlqC7hfPy4Qt79q03sex5w/3x3oLcgb5I5O8=",
 }:
 
