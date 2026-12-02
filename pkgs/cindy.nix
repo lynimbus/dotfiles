@@ -185,6 +185,11 @@ stdenv.mkDerivation {
     export PATH="${patchelfUnstable}/bin:$PATH"
   '';
 
+  # Chromium's os_crypt falls back to basic_text on unrecognized Wayland
+  # desktops (such as Umbriel), and Cindy's own workaround only covers
+  # hyprland/labwc, causing login to fail with CREDENTIAL_STORE_UNAVAILABLE.
+  # Passing --password-store=gnome-libsecret before "$@" selects Secret Service
+  # (gnome-keyring) while still allowing an explicit caller flag to override it.
   postFixup = ''
     makeShellWrapper "$out/lib/cindy/Cindy" "$out/bin/cindy" \
       "''${gappsWrapperArgs[@]}" \
@@ -195,6 +200,7 @@ stdenv.mkDerivation {
           xdg-utils
         ]
       }" \
+      --add-flags "--password-store=gnome-libsecret" \
       --add-flags "\''${NIXOS_OZONE_WL:+\''${WAYLAND_DISPLAY:+--ozone-platform-hint=auto --enable-features=WaylandWindowDecorations}}"
   '';
 
