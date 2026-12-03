@@ -101,8 +101,8 @@ curve = "m3_default_spatial"
 workspace_curve = "m3_fast_spatial"
 
 [animation.layers]
-enabled = true
-curve = "m3_fast_effects"
+# Keep layer fade-in disabled so screenshot overlays appear without ~80-100ms fade latency.
+enabled = false
 
 [animation.windows_drag]
 physics = true
@@ -179,9 +179,11 @@ action = "overview-open"
 "XF86KbdBrightnessDown" = { action = "spawn kbd-backlight 10%-", allow_when_locked = true }
 
 # Screenshot, cheatsheet, overview, and session
-"Print" = { action = "spawn noctalia msg screenshot-region", repeat = false }
-"Mod+Shift+A" = { action = "spawn noctalia msg screenshot-annotate", repeat = false }
-"Mod+Ctrl+A" = { action = "spawn noctalia msg annotate", repeat = false }
+# Send screenshot IPC directly to Noctalia's Unix socket (~6ms via socat)
+# instead of spawning the wrapped noctalia CLI (~40-100ms linking 118 libraries).
+"Print" = { action = 'spawn printf %s screenshot-region | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', repeat = false }
+"Mod+Shift+A" = { action = 'spawn printf %s screenshot-annotate | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', repeat = false }
+"Mod+Ctrl+A" = { action = 'spawn printf %s annotate | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', repeat = false }
 "Mod+Shift+slash" = { action = "cheatsheet-toggle", repeat = false }
 "Mod+O" = { action = "overview-toggle", repeat = false }
 "Mod+Escape" = { action = "shortcuts-inhibit-toggle", allow_when_inhibited = true, repeat = false }

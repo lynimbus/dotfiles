@@ -19,7 +19,8 @@
 
   # Runtime tools for the official noctalia/mpvpaper video wallpaper plugin
   # (mpvpaper renders the background layer; socat tracks slideshow state over
-  # mpv JSON IPC so extracted static frames and M3 theme colors stay in sync).
+  # mpv JSON IPC and is also used by Umbriel screenshot keybinds for low-latency
+  # direct IPC to Noctalia's Unix socket).
   home.packages = with pkgs; [
     mpvpaper
     socat
