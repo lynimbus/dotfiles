@@ -65,6 +65,11 @@ func TestI18nCompleteness(t *testing.T) {
 				t.Errorf("i18n/%s.json missing key %q present in en.json", lang.Code, k)
 			}
 		}
+		for k := range packKeys {
+			if !enKeys[k] {
+				t.Errorf("i18n/%s.json has orphan key %q absent from en.json", lang.Code, k)
+			}
+		}
 	}
 }
 
@@ -410,6 +415,15 @@ func TestCaramelPuddingMathInvariants(t *testing.T) {
 	}
 	if math.Abs(x-34.0) > 0.05 {
 		t.Fatalf("critically damped spring failed to converge: %.4f", x)
+	}
+
+	// Reduced-motion mode must snap CaramelIsland immediately with zero spring motion.
+	isl := newCaramelIsland()
+	target := islandShape{W: 360, H: 168, R: 22}
+	isl.To(target, true, true, time.Now())
+	if isl.phase != islandStill || isl.Height() != 168 || isl.Width() != 360 {
+		t.Fatalf("ReduceMotion island did not snap immediately: phase=%v w=%.1f h=%.1f",
+			isl.phase, isl.Width(), isl.Height())
 	}
 }
 
