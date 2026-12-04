@@ -52,16 +52,21 @@
   wayland,
   wrapGAppsHook3,
   xdg-utils,
-  version ? "0.1.155",
-  hash ? "sha256-GauM5SEtE0pnSKg40YdpWai5FhYq0+K7Qq40cQ8ddL4=",
+  version ? "0.1.159-beta",
+  hash ? "sha256-vWEXnVTIwZxva5tIeXnwHXHyi8oDfHX92umL6ipOen8=",
 }:
 
+let
+  # Beta releases use a `-beta` tag suffix (e.g. `v0.1.159-beta`), while their
+  # `.deb` asset filename and bundled build metadata use the bare version.
+  debVersion = builtins.head (lib.splitString "-" version);
+in
 stdenv.mkDerivation {
   pname = "cindy";
   inherit version;
 
   src = fetchurl {
-    url = "https://github.com/makecindy/cindy/releases/download/v${version}/cindy-${version}-linux-x64-global.deb";
+    url = "https://github.com/makecindy/cindy/releases/download/v${version}/cindy-${debVersion}-linux-x64-global.deb";
     inherit hash;
   };
 
@@ -217,8 +222,8 @@ stdenv.mkDerivation {
     runHook preInstallCheck
 
     bundled="$(sed -n '2p' "$out/lib/cindy/resources/linux-build-info")"
-    if [ "$bundled" != "$version" ]; then
-      echo "the release is $bundled, not $version" >&2
+    if [ "$bundled" != "${debVersion}" ]; then
+      echo "the release is $bundled, not ${debVersion}" >&2
       exit 1
     fi
 
@@ -242,7 +247,17 @@ stdenv.mkDerivation {
     runHook postInstallCheck
   '';
 
-  passthru.bump = [ "--build" ];
+  # Follow the latest release, including daily `-beta` prereleases.
+  # --use-github-releases avoids orphan `-beta` git tags left in releases.atom
+  # after a beta is promoted to stable (whose asset URLs 404), and
+  # --github-releases-limit=100 avoids paging back to the historical asset-less
+  # v1.0.0 source snapshot.
+  passthru.bump = [
+    "--version=unstable"
+    "--use-github-releases"
+    "--github-releases-limit=100"
+    "--build"
+  ];
 
   meta = {
     description = "Open-source AI agent desktop client that works out of the box";
