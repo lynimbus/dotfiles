@@ -52,8 +52,8 @@
   wayland,
   wrapGAppsHook3,
   xdg-utils,
-  version ? "0.1.159-beta",
-  hash ? "sha256-vWEXnVTIwZxva5tIeXnwHXHyi8oDfHX92umL6ipOen8=",
+  version ? "0.1.161-beta",
+  hash ? "sha256-yv4mBs9HoG+v6oI9xzoZpzSLJJIrTHuOfTdAJUQLwxA=",
 }:
 
 let
