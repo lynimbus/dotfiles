@@ -32,7 +32,7 @@ bump *pkgs:
 fmt:
     nix fmt
 
-# Run flake checks (formatting, shellcheck, package invariants, overview tests, NixOS eval).
+# Run all flake checks.
 check:
     nix flake check
 

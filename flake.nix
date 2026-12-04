@@ -183,12 +183,24 @@
 
       checks.${system} =
         let
+          lib = nixpkgs.lib;
           pkgDerivations = self.packages.${system};
+          knownBumpPrefixes = [
+            "--bump-maven="
+            "--bump-manifest="
+            "--bump-app-manifest="
+          ];
           invariantFailures = builtins.concatMap (
             name:
             let
               drv = pkgDerivations.${name};
               bump = drv.passthru.bump or null;
+              bumpValidList = bump == null || (builtins.isList bump && builtins.all builtins.isString bump);
+              bumpList = if bump != null && bumpValidList then bump else [ ];
+              unknownBumpFlags = builtins.filter (
+                f: lib.hasPrefix "--bump-" f && !(builtins.any (p: lib.hasPrefix p f) knownBumpPrefixes)
+              ) bumpList;
+              hasAppManifest = builtins.any (lib.hasPrefix "--bump-app-manifest=") bumpList;
               src = drv.src or null;
               isFetchUrl = src != null && (src ? url) && !(src ? rev) && !(src ? tag);
               pos = (drv.meta or { }).position or "";
@@ -196,23 +208,62 @@
               expectedFile = "/pkgs/${name}.nix";
               expectedPos = "${expectedFile}:";
             in
-            nixpkgs.lib.optional ((drv.pname or drv.name or "") == "") "${name}: missing pname/name"
-            ++ nixpkgs.lib.optional (
+            lib.optional ((drv.pname or drv.name or "") == "") "${name}: missing pname/name"
+            ++ lib.optional (
               (drv.version or null) != null && (drv.pname or "") == ""
             ) "${name}: versioned derivation must set pname"
-            ++ nixpkgs.lib.optional (
-              ((drv.meta or { }).description or "") == ""
-            ) "${name}: missing meta.description"
-            ++ nixpkgs.lib.optional (
-              bump != null && !(nixpkgs.lib.hasInfix expectedPos pos)
+            ++ lib.optional (((drv.meta or { }).description or "") == "") "${name}: missing meta.description"
+            ++ lib.optional (!bumpValidList) "${name}: passthru.bump must be a list of strings or null"
+            ++ lib.optional (
+              drv ? passthru && drv.passthru ? updateScript
+            ) "${name}: use passthru.bump instead of passthru.updateScript"
+            ++ lib.optional (
+              unknownBumpFlags != [ ]
+            ) "${name}: unknown --bump-* flag(s): ${lib.concatStringsSep ", " unknownBumpFlags}"
+            ++ lib.optional (
+              hasAppManifest && (drv.passthru.buildId or "") == ""
+            ) "${name}: --bump-app-manifest requires non-empty passthru.buildId"
+            ++ lib.optional (
+              bump != null && !(lib.hasInfix expectedPos pos)
             ) "${name}: meta.position (${pos}) must point into pkgs/${name}.nix for nix-update"
-            ++ nixpkgs.lib.optional (
-              bump != null && srcPos != null && !(nixpkgs.lib.hasSuffix expectedFile srcPos.file)
+            ++ lib.optional (
+              bump != null && srcPos != null && !(lib.hasSuffix expectedFile srcPos.file)
             ) "${name}: src position (${srcPos.file}) must point into pkgs/${name}.nix for nix-update"
-            ++ nixpkgs.lib.optional (
-              bump != null && isFetchUrl && !(builtins.elem "--build" bump)
+            ++ lib.optional (
+              bump != null && bumpValidList && isFetchUrl && !(builtins.elem "--build" bumpList)
             ) "${name}: fetchurl package with passthru.bump must include \"--build\""
           ) (builtins.attrNames pkgDerivations);
+
+          nixFilesUnder =
+            dir:
+            map toString (
+              builtins.filter (p: lib.hasSuffix ".nix" (toString p) && baseNameOf p != "init.nix") (
+                lib.filesystem.listFilesRecursive dir
+              )
+            );
+
+          systemImported = map toString (import ./system/init.nix).imports;
+          homeImported =
+            map toString
+              (import ./home/init.nix {
+                config = { };
+                inherit lib;
+                repoRoot = "";
+              }).imports;
+
+          stripSelf = p: lib.removePrefix "${toString self}/" p;
+          wiringFailures =
+            map (p: "system/init.nix does not import ${stripSelf p}") (
+              builtins.filter (p: !(builtins.elem p systemImported)) (nixFilesUnder ./system)
+            )
+            ++ map (p: "home/init.nix does not import ${stripSelf p}") (
+              builtins.filter (p: !(builtins.elem p homeImported)) (nixFilesUnder ./home)
+            );
+
+          homeCfg = self.nixosConfigurations.${hostname}.config.home-manager.users.${username};
+          liveFilesForced = builtins.deepSeq (builtins.attrNames homeCfg.xdg.configFile) (
+            builtins.deepSeq (builtins.attrNames homeCfg.xdg.dataFile) true
+          );
         in
         {
           formatting = pkgs.runCommandLocal "check-formatting" { nativeBuildInputs = [ pkgs.nixfmt ]; } ''
@@ -233,13 +284,76 @@
               ''
                 cat >&2 <<'EOF'
                 Package invariant check failed:
-                ${nixpkgs.lib.concatStringsSep "\n" invariantFailures}
+                ${lib.concatStringsSep "\n" invariantFailures}
                 EOF
                 exit 1
               ''
           );
 
+          repo-hygiene =
+            assert liveFilesForced;
+            pkgs.runCommandLocal "check-repo-hygiene" { nativeBuildInputs = [ pkgs.python3 ]; } (
+              if wiringFailures != [ ] then
+                ''
+                  cat >&2 <<'EOF'
+                  Module wiring check failed:
+                  ${lib.concatStringsSep "\n" wiringFailures}
+                  EOF
+                  exit 1
+                ''
+              else
+                ''
+                  python3 - "${self}" <<'PY'
+                  import pathlib, re, sys
+
+                  root = pathlib.Path(sys.argv[1])
+                  errors = []
+
+                  # 1. No markdown TODO / MEMORY drift files (use Beads instead).
+                  forbidden = {"todo.md", "tasks.md", "memory.md"}
+                  for p in sorted(root.rglob("*")):
+                      if p.is_file() and p.name.lower() in forbidden:
+                          errors.append(f"{p.relative_to(root)}: forbidden tracking file (use bd instead)")
+
+                  # 2. No empty maintainers lists in pkgs/*.nix.
+                  empty_maint_re = re.compile(r'^\s*maintainers\s*=\s*(?:with\s+lib\.maintainers;\s*)?\[\s*\];')
+                  for p in sorted((root / "pkgs").glob("*.nix")):
+                      for i, line in enumerate(p.read_text().splitlines(), 1):
+                          if empty_maint_re.search(line):
+                              errors.append(f"{p.relative_to(root)}:{i}: omit empty meta.maintainers")
+
+                  # 3. Non-interactive flags for file/remote commands in repo shell scripts & justfile.
+                  cmd_re = re.compile(r'(?:^|[;&|]\s*|\$\(\s*|trap\s+[\'"]\s*)\b(cp|mv|rm|ssh|scp)\b([^;&|)\'"]*)')
+                  force_flag_re = re.compile(r'(?:^|\s)-[a-zA-Z]*f')
+                  script_files = (
+                      sorted((root / "scripts").rglob("*.sh"))
+                      + sorted((root / "home").rglob("*.sh"))
+                      + [root / "justfile"]
+                  )
+                  for p in script_files:
+                      for i, line in enumerate(p.read_text().splitlines(), 1):
+                          stripped = line.strip()
+                          if not stripped or stripped.startswith("#"):
+                              continue
+                          for m in cmd_re.finditer(stripped):
+                              cmd, args = m.group(1), m.group(2)
+                              if cmd in ("cp", "mv", "rm") and not force_flag_re.search(args):
+                                  errors.append(f"{p.relative_to(root)}:{i}: '{cmd}' must pass -f for non-interactive safety")
+                              elif cmd in ("ssh", "scp") and "BatchMode=yes" not in args:
+                                  errors.append(f"{p.relative_to(root)}:{i}: '{cmd}' must pass '-o BatchMode=yes'")
+
+                  if errors:
+                      print("Repo hygiene check failed:", file=sys.stderr)
+                      for e in errors:
+                          print(f"  {e}", file=sys.stderr)
+                      sys.exit(1)
+                  PY
+                  touch $out
+                ''
+            );
+
           overview = pkgs.overview;
+          fcitx5-hymt-translate = pkgs.fcitx5-hymt-translate;
         };
 
       formatter.${system} = nixpkgs.legacyPackages.${system}.nixfmt-tree;

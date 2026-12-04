@@ -156,11 +156,11 @@ awk -v params="$work/params" '
   BEGIN { while ((getline l < params) > 0) b[++n] = l; close(params) }
   /^}:$/ && !ins { for (i = 1; i <= n; i++) print b[i]; ins = 1 }
   { print }
-' "$pkg" > "$work/styled.nix" && mv "$work/styled.nix" "$pkg"
+' "$pkg" > "$work/styled.nix" && mv -f "$work/styled.nix" "$pkg"
 
 # ---- (7) write the file where the overlay picks it up ----
 # The lines just deleted leave runs of blank lines behind; collapse them.
-cat -s "$pkg" > "$work/squeezed.nix" && mv "$work/squeezed.nix" "$pkg"
+cat -s "$pkg" > "$work/squeezed.nix" && mv -f "$work/squeezed.nix" "$pkg"
 
 # Whatever the template offered as passthru ends up declaring the bump flags:
 # inside the block it already has, or as an attribute of its own.
