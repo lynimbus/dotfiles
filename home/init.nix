@@ -1,4 +1,9 @@
-{ config, repoRoot, ... }:
+{
+  config,
+  lib,
+  repoRoot,
+  ...
+}:
 
 {
   # Shared out-of-store symlink helper for desktop configs kept editable without
@@ -10,10 +15,18 @@
       files,
     }:
     builtins.listToAttrs (
-      map (file: {
-        name = "${into}/${file}";
-        value.source = config.lib.file.mkOutOfStoreSymlink "${repoRoot}/home/${from}/${file}";
-      }) files
+      map (
+        file:
+        let
+          relPath = "${from}/${file}";
+          repoPath = ./. + "/${relPath}";
+        in
+        assert lib.assertMsg (builtins.pathExists repoPath) "liveFiles: missing home/${relPath}";
+        {
+          name = "${into}/${file}";
+          value.source = config.lib.file.mkOutOfStoreSymlink "${repoRoot}/home/${relPath}";
+        }
+      ) files
     );
 
   imports = [
