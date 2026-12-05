@@ -37,8 +37,8 @@
   # node server with its prebuilt native modules, and the renderer bundle, none
   # of which is built here. Version and hash are the two literals `just bump
   # alma` (nix-update) moves to the latest release together.
-  version ? "0.4.1595",
-  hash ? "sha256-EFLht7SyeO8p6P4zXmH0VguPh3SZmAHIngfgHAvJ+H8=",
+  version ? "0.4.1668",
+  hash ? "sha256-eq9JoT6iT6FYNdiwa/0PjJ66y+j2j86/igG/UzeXORM=",
 }:
 
 let
@@ -139,16 +139,16 @@ stdenvNoCC.mkDerivation {
   dontBuild = true;
 
   # The app resolves its resources from the directory of its own executable:
-  # renderer/ (the UI bundle), alma-server/ (the node server, its node_modules
-  # and the bun/uv/rtk/whisper binaries it spawns) and the icons mygo draws the
-  # window with. They are files of the release, not of a build, so they are
-  # installed beside the binary rather than wrapped in a data path.
+  # alma-server/ (the node server, its node_modules, the Go server, and the
+  # bun/uv/rtk/whisper binaries it spawns). They are files of the release, not
+  # of a build, so they are installed beside the binary rather than wrapped in a
+  # data path.
   installPhase = ''
     runHook preInstall
 
     mkdir -p $out/lib/alma
     install -Dm755 alma $out/lib/alma/alma
-    cp -r alma-server renderer $out/lib/alma/
+    cp -r alma-server $out/lib/alma/
 
     # The app's own updater would download a release and rewrite the files
     # under $out, which the store does not allow and which a rebuild has to do

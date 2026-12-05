@@ -42,8 +42,8 @@
   # The GitHub release .deb bundles the prebuilt Electron desktop app, daemon,
   # web UI, and `resources/bin/paseo` CLI together (with upstream's postinstall
   # patches already applied), avoiding the ~13-minute local npm/Expo rebuild.
-  version ? "0.19.1",
-  hash ? "sha256-NyQOePFaqNygGtdXY8MhChDDU4s7lK3w/+OhKgzJ0ps=",
+  version ? "0.19.2",
+  hash ? "sha256-KGKuQSkUdyvphXSHRvcsDSMfvYXvVfVdSUL5bX9LKt0=",
 }:
 
 stdenv.mkDerivation {
