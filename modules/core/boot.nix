@@ -16,7 +16,7 @@ let
   kernelPackages =
     inputs.nix-cachyos-kernel.legacyPackages.${pkgs.stdenv.hostPlatform.system}."linuxPackages-cachyos-latest-lto-zen4".extend
       (
-        final: prev: {
+        _final: prev: {
           # nixos-hardware adds this out-of-tree module for the Zen temperature
           # sensors. Its Makefile passes -Wimplicit-fallthrough=3, which only GCC
           # accepts; this kernel is compiled with Clang, where the unknown

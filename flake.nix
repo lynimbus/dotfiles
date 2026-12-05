@@ -270,13 +270,20 @@
           );
 
           homeCfg = self.nixosConfigurations.${hostname}.config.home-manager.users.${username};
-          liveFilesForced = builtins.deepSeq (builtins.attrNames homeCfg.xdg.configFile) (
-            builtins.deepSeq (builtins.attrNames homeCfg.xdg.dataFile) true
+          liveFilesForced = builtins.deepSeq (builtins.attrNames homeCfg.home.file) (
+            builtins.deepSeq (builtins.attrNames homeCfg.xdg.configFile) (
+              builtins.deepSeq (builtins.attrNames homeCfg.xdg.dataFile) true
+            )
           );
         in
         {
           formatting = pkgs.runCommandLocal "check-formatting" { nativeBuildInputs = [ pkgs.nixfmt ]; } ''
             find ${self} -name '*.nix' -print0 | xargs -0 nixfmt --check
+            touch $out
+          '';
+
+          deadnix = pkgs.runCommandLocal "check-deadnix" { nativeBuildInputs = [ pkgs.deadnix ]; } ''
+            deadnix --fail ${self}
             touch $out
           '';
 
@@ -313,7 +320,7 @@
               else
                 ''
                   python3 - "${self}" <<'PY'
-                  import pathlib, re, sys
+                  import json, pathlib, re, sys
 
                   root = pathlib.Path(sys.argv[1])
                   errors = []
@@ -324,14 +331,30 @@
                       if p.is_file() and p.name.lower() in forbidden:
                           errors.append(f"{p.relative_to(root)}: forbidden tracking file (use bd instead)")
 
-                  # 2. No empty maintainers lists in pkgs/*.nix.
+                  # 2. Every scenario folder under modules/ must be registered in overview data.nix & i18n.
+                  scenarios = sorted(p.name for p in (root / "modules").iterdir() if p.is_dir())
+                  data_nix = (root / "pkgs" / "overview" / "data.nix").read_text()
+                  order_m = re.search(r'sectionOrder\s*=\s*\[([^\]]*)\]', data_nix, re.S)
+                  order_ids = set(re.findall(r'"([^"]+)"', order_m.group(1))) if order_m else set()
+                  labels_m = re.search(r'sectionLabels\s*=\s*\{([^}]*)\}', data_nix, re.S)
+                  label_ids = set(re.findall(r'^\s*([a-zA-Z0-9_-]+)\s*=', labels_m.group(1), re.M)) if labels_m else set()
+                  en_sections = set(json.loads((root / "pkgs" / "overview" / "i18n" / "en.json").read_text()).get("sections", {}).keys())
+                  for s in scenarios:
+                      if s not in order_ids:
+                          errors.append(f"pkgs/overview/data.nix: sectionOrder missing scenario '{s}'")
+                      if s not in label_ids:
+                          errors.append(f"pkgs/overview/data.nix: sectionLabels missing scenario '{s}'")
+                      if s not in en_sections:
+                          errors.append(f"pkgs/overview/i18n/en.json: sections missing scenario '{s}'")
+
+                  # 3. No empty maintainers lists in pkgs/*.nix.
                   empty_maint_re = re.compile(r'^\s*maintainers\s*=\s*(?:with\s+lib\.maintainers;\s*)?\[\s*\];')
                   for p in sorted((root / "pkgs").glob("*.nix")):
                       for i, line in enumerate(p.read_text().splitlines(), 1):
                           if empty_maint_re.search(line):
                               errors.append(f"{p.relative_to(root)}:{i}: omit empty meta.maintainers")
 
-                  # 3. Non-interactive flags for file/remote commands in repo shell scripts & justfile.
+                  # 4. Non-interactive flags for file/remote commands in repo shell scripts & justfile.
                   cmd_re = re.compile(r'(?:^|[;&|]\s*|\$\(\s*|trap\s+[\'"]\s*)\b(cp|mv|rm|ssh|scp)\b([^;&|)\'"]*)')
                   force_flag_re = re.compile(r'(?:^|\s)-[a-zA-Z]*f')
                   script_files = (
