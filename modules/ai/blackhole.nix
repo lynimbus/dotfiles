@@ -5,7 +5,17 @@
   # was started in. It needs a rootful engine: its entrypoint maps the project's
   # UID onto the container's node user, and it refuses a rootless daemon because
   # that maps the files to UID 0 instead.
-  virtualisation.docker.enable = true;
+  virtualisation.docker = {
+    enable = true;
+    # Leave docker.socket listening and start dockerd on first use instead of
+    # holding up boot.
+    enableOnBoot = false;
+  };
+
+  # sing-box binds its blackhole proxy inbound to docker0's 172.17.0.1:7890
+  # during boot, before dockerd has created the bridge. Allowing nonlocal binds
+  # prevents a bind failure and 10s restart loop while keeping docker on-demand.
+  boot.kernel.sysctl."net.ipv4.ip_nonlocal_bind" = 1;
 
   # The module creates the docker group and puts nobody in it. Without the
   # membership the socket is only reachable through sudo, which the launcher

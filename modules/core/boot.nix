@@ -32,7 +32,8 @@ let
 in
 {
   boot.loader = {
-    timeout = 5;
+    # Hold Space during boot to open the systemd-boot menu on demand.
+    timeout = 0;
     systemd-boot = {
       enable = true;
       editor = false;
