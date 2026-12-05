@@ -18,7 +18,10 @@
         command = "fd --type f --hidden --follow --exclude .git";
         options = [ "--preview='bat -n --color=always {}'" ];
       };
-      changeDirWidget.command = "fd --type d --hidden --follow --exclude .git";
+      changeDirWidget = {
+        command = "fd --type d --hidden --follow --exclude .git";
+        options = [ "--preview='eza --tree --level=2 --color=always {}'" ];
+      };
     };
   };
 }

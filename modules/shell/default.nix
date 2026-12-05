@@ -1,6 +1,8 @@
 {
   imports = [
     ./fish.nix
+    ./atuin.nix
+    ./starship.nix
     ./ghostty.nix
     ./tmux.nix
     ./fzf.nix

@@ -19,6 +19,19 @@
         c = "clear";
         z = "cd";
       };
+
+      shellAbbrs = {
+        ll = "eza -l --git";
+        lt = "eza --tree --level=2";
+        j = "just";
+        jc = "just check";
+        js = "just switch";
+        jjs = "jj status";
+        jjl = "jj log";
+        jjd = "jj diff";
+        jjc = "jj commit -m";
+        jjn = "jj new";
+      };
     };
   };
 }

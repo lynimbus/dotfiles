@@ -26,9 +26,21 @@
         editor = {
           line-number = "relative";
           cursorline = true;
+          scrolloff = 5;
           bufferline = "multiple";
           color-modes = true;
           true-color = true;
+          end-of-line-diagnostics = "hint";
+          inline-diagnostics.cursor-line = "warning";
+          soft-wrap.enable = true;
+          file-picker.hidden = false;
+          auto-save = {
+            focus-lost = true;
+            after-delay = {
+              enable = true;
+              timeout = 3000;
+            };
+          };
           cursor-shape = {
             insert = "bar";
             normal = "block";
@@ -42,6 +54,29 @@
             render = true;
             character = "┆";
           };
+          statusline = {
+            left = [
+              "mode"
+              "spinner"
+              "file-name"
+              "file-modification-indicator"
+            ];
+            right = [
+              "diagnostics"
+              "selections"
+              "position"
+              "file-encoding"
+              "file-type"
+            ];
+          };
+        };
+
+        keys.normal = {
+          C-s = ":w";
+          esc = [
+            "collapse_selection"
+            "keep_primary_selection"
+          ];
         };
       };
 

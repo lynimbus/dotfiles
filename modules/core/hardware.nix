@@ -8,7 +8,25 @@
   hardware.bluetooth.enable = true;
   services.libinput.enable = true;
 
+  # Allow the RTX 4060 Laptop dGPU to enter RTD3 (D3cold) when idle instead of
+  # staying powered on at ~57°C, and preserve VRAM across suspend/resume.
+  hardware.nvidia.powerManagement = {
+    enable = true;
+    finegrained = true;
+  };
+
   zramSwap.enable = true;
+
+  # Let systemd-oomd shed a single runaway user unit before memory pressure
+  # freezes the desktop.
+  systemd.oomd.enableUserSlices = true;
+
+  # Cap dirty writeback so heavy file copies and extractions flush smoothly
+  # instead of buffering gigabytes in RAM and causing I/O stutters.
+  boot.kernel.sysctl = {
+    "vm.dirty_background_bytes" = 67108864;
+    "vm.dirty_bytes" = 268435456;
+  };
 
   fileSystems."/mnt/windows" = {
     device = "/dev/disk/by-uuid/24224C5D224C3658";
