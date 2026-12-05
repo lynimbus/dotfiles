@@ -46,7 +46,6 @@
     connect-timeout = 5;
     keep-outputs = true;
     download-buffer-size = 524288000;
-    auto-optimise-store = true;
     warn-dirty = false;
 
     # This machine has 16 threads and 22G of memory. Letting Nix run every job
@@ -65,9 +64,8 @@
   nix.daemonIOSchedClass = "best-effort";
   nix.daemonIOSchedPriority = 6;
 
-  # auto-optimise-store only deduplicates what it writes from now on, so a store
-  # that has been growing for months keeps the duplicates it already has. This
-  # schedules the full pass instead of leaving it to a manual `just gc`.
+  # Deduplicate the store on a nightly schedule rather than enabling
+  # auto-optimise-store, avoiding hardlink overhead on every build and download.
   nix.optimise = {
     automatic = true;
     dates = [ "03:45" ];

@@ -16,4 +16,14 @@
   environment.etc."resolv.conf".source = "/run/NetworkManager/resolv.conf";
 
   networking.wireless.scanOnLowSignal = false;
+
+  # Do not stall multi-user.target waiting for Wi-Fi DHCP; sing-box tracks
+  # interface and route changes dynamically.
+  systemd.services.NetworkManager-wait-online.enable = false;
+
+  boot.kernelModules = [ "tcp_bbr" ];
+  boot.kernel.sysctl = {
+    "net.core.default_qdisc" = "fq";
+    "net.ipv4.tcp_congestion_control" = "bbr";
+  };
 }
