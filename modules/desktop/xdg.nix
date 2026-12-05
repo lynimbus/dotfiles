@@ -61,6 +61,20 @@
         # luciole
         "inode/directory" = [ "dev.noctalia.luciole.desktop" ];
 
+        # imv: native Wayland image viewer instead of launching Chromium.
+        "image/avif" = [ "imv.desktop" ];
+        "image/bmp" = [ "imv.desktop" ];
+        "image/gif" = [ "imv.desktop" ];
+        "image/jpeg" = [ "imv.desktop" ];
+        "image/jxl" = [ "imv.desktop" ];
+        "image/png" = [ "imv.desktop" ];
+        "image/svg+xml" = [ "imv.desktop" ];
+        "image/tiff" = [ "imv.desktop" ];
+        "image/webp" = [ "imv.desktop" ];
+
+        # zathura: lightweight keyboard-driven PDF viewer.
+        "application/pdf" = [ "org.pwmt.zathura.desktop" ];
+
         # file-roller: browse/extract/create archives instead of opening folders
         "application/bzip2" = [ "org.gnome.FileRoller.desktop" ];
         "application/gzip" = [ "org.gnome.FileRoller.desktop" ];
