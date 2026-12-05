@@ -162,7 +162,7 @@ NET_RETRY_RE='502|503|504|cannot download|failed to retrieve hash|timed out|Fail
 retries=2
 retry_delay=30
 
-command -v nix-update >/dev/null || die "nix-update is not on PATH (it comes from home/packages.nix)"
+command -v nix-update >/dev/null || die "nix-update is not on PATH (it comes from modules/dev/nix-tools.nix)"
 
 nix_update_cmd=(nix-update)
 nix_update_bin="$(readlink -f "$(command -v nix-update)")"

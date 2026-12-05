@@ -80,8 +80,8 @@ func TestNoRawSettingKeysAndDescriptionsComplete(t *testing.T) {
 	for _, code := range []string{"zh", "en"} {
 		app.setLocale(code)
 		panels := app.filteredSettingsPanels()
-		if len(panels) < 9 {
-			t.Fatalf("locale %s: expected at least 9 settings panels, got %d", code, len(panels))
+		if len(panels) < 15 {
+			t.Fatalf("locale %s: expected at least 15 settings panels, got %d", code, len(panels))
 		}
 		for _, pan := range panels {
 			if rawKeyRe.MatchString(app.ts(pan.Key)) {
@@ -224,8 +224,22 @@ func TestSearchFilterSettingsAndLanguageSwitch(t *testing.T) {
 		t.Fatalf("expected viewSettings, got %v", app.viewMode)
 	}
 	panelsBefore := len(app.filteredSettingsPanels())
-	if panelsBefore < 9 {
-		t.Fatalf("expected >= 9 settings panels, got %d", panelsBefore)
+	if panelsBefore < 15 {
+		t.Fatalf("expected >= 15 settings panels, got %d", panelsBefore)
+	}
+
+	// Scenario filter narrows Settings view to that scenario's panels.
+	if err := tt.Click(app.t("sections.gaming", nil)); err != nil {
+		t.Fatalf("click gaming scenario in settings: %v", err)
+	}
+	if app.viewMode != viewSettings || app.sectionID != "gaming" {
+		t.Fatalf("expected settings filtered to gaming, got view=%v section=%q", app.viewMode, app.sectionID)
+	}
+	if got := len(app.filteredSettingsPanels()); got != 1 {
+		t.Fatalf("gaming scenario settings: expected 1 panel, got %d", got)
+	}
+	if err := tt.Click(app.t("nav.allSections", nil)); err != nil {
+		t.Fatalf("click all scenarios in settings: %v", err)
 	}
 
 	// Settings search keeps matching program's panel open.
@@ -367,7 +381,9 @@ func TestThemeContextMenuAndFishCodeBlock(t *testing.T) {
 		t.Fatalf("expected sectionID=%q, got %q", pkg.Section, app.sectionID)
 	}
 
-	// Settings view: toggle fish.init collapsible script block.
+	// Settings view: narrow to fish so the panel is in viewport, then toggle fish.init.
+	app.sectionID = ""
+	app.query = "fish"
 	if err := tt.Click(app.t("nav.settings", nil)); err != nil {
 		t.Fatalf("switch to settings: %v", err)
 	}
@@ -457,12 +473,12 @@ func TestAutoTranslateDescriptionsAndCache(t *testing.T) {
 	pkg := Package{
 		Pname:       "synthetic-auto-pkg",
 		Description: &enDesc,
-		Section:     "cli",
+		Section:     "shell",
 	}
 	app.snap = &Snapshot{
 		Meta: app.snap.Meta,
 		Sections: []Section{
-			{ID: "cli", Label: "CLI & toolchain", Items: []Package{pkg}},
+			{ID: "shell", Label: "Shell & CLI", Items: []Package{pkg}},
 		},
 	}
 
@@ -506,7 +522,7 @@ func TestAutoTranslateDescriptionsAndCache(t *testing.T) {
 		t.Fatalf("loadI18n: %v", err)
 	}
 	tr2.LoadAutoDescriptions("zh", cacheFile)
-	origPkg := Package{Pname: "synthetic-auto-pkg", Description: &enDesc, Section: "cli"}
+	origPkg := Package{Pname: "synthetic-auto-pkg", Description: &enDesc, Section: "shell"}
 	if got := tr2.Describe("zh", origPkg); got != "用于测试的命令行工具" {
 		t.Fatalf("expected cached translation after reload, got %q", got)
 	}

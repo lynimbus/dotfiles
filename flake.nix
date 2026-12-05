@@ -32,18 +32,19 @@
 
     luciole.url = "github:noctalia-dev/luciole/cachix";
 
-    # system/comma.nix uses the comma wrapper that carries a prebuilt nix-index
-    # database, so ", foo" resolves a program name without building an index.
+    # modules/core/comma.nix uses the comma wrapper that carries a prebuilt
+    # nix-index database, so ", foo" resolves a program name without building an
+    # index.
     nix-index-database = {
       url = "github:nix-community/nix-index-database";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    # system/boot.nix takes its kernel from here. The `release` branch is the one
-    # this project builds on its own Hydra and pushes to the cache in
-    # system/nix.nix, so the kernel downloads instead of compiling. Its nixpkgs
-    # input is deliberately not followed: the kernel patches and the cached
-    # builds both assume the revision this flake pins.
+    # modules/core/boot.nix takes its kernel from here. The `release` branch is
+    # the one this project builds on its own Hydra and pushes to the cache in
+    # modules/core/nix.nix, so the kernel downloads instead of compiling. Its
+    # nixpkgs input is deliberately not followed: the kernel patches and the
+    # cached builds both assume the revision this flake pins.
     nix-cachyos-kernel.url = "github:xddxdd/nix-cachyos-kernel/release";
 
     magpie-releases = {
@@ -81,13 +82,6 @@
       sshKey = "${homeDirectory}/.ssh/id_ed25519";
       sshPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID7ZlQ/cZQv/nZO1tdGoaYX8yNUXHsPyzMrstAqdsA48";
 
-      # Shared across system/nix.nix (Nix sandbox mount + tmpfiles ACLs) and
-      # home/programs/rust.nix (Cargo wrapper).
-      sccache = {
-        dir = "/var/cache/sccache";
-        cacheSize = "20G";
-      };
-
       local = import ./overlay.nix {
         inherit repoRoot;
         lib = nixpkgs.lib;
@@ -111,7 +105,7 @@
         config = nixpkgsConfig;
       };
 
-      # One set of arguments for the system and the home modules, so a value
+      # One set of arguments for NixOS and Home Manager modules, so a value
       # reaches whichever module needs it without a second list to maintain.
       moduleArgs = {
         inherit
@@ -123,7 +117,6 @@
           repoRoot
           sshKey
           sshPublicKey
-          sccache
           ;
       };
     in
@@ -163,21 +156,15 @@
               inherit overlays;
             };
           }
-          inputs.nixos-hardware.nixosModules.mechrevo-gm5hg0a
-          inputs.umbriel.nixosModules.default
-          inputs.noctalia.nixosModules.default
-          inputs.noctalia-greeter.nixosModules.default
-          inputs.linuxqq-wayland-fix.nixosModules.default
-          ./system/init.nix
           home-manager.nixosModules.home-manager
           {
             home-manager.useGlobalPkgs = true;
             home-manager.useUserPackages = true;
             home-manager.extraSpecialArgs = moduleArgs;
-            home-manager.users.${username} = ./home/init.nix;
             home-manager.backupFileExtension = "old";
             home-manager.overwriteBackup = true;
           }
+          ./modules
         ];
       };
 
@@ -237,28 +224,50 @@
           nixFilesUnder =
             dir:
             map toString (
-              builtins.filter (p: lib.hasSuffix ".nix" (toString p) && baseNameOf p != "init.nix") (
-                lib.filesystem.listFilesRecursive dir
-              )
+              builtins.filter (p: lib.hasSuffix ".nix" (toString p)) (lib.filesystem.listFilesRecursive dir)
             );
 
-          systemImported = map toString (import ./system/init.nix).imports;
-          homeImported =
-            map toString
-              (import ./home/init.nix {
-                config = { };
-                inherit lib;
-                repoRoot = "";
-              }).imports;
+          modulesRoot = "${toString ./modules}/";
+          collectImports =
+            let
+              norm =
+                p:
+                let
+                  s = toString p;
+                in
+                if builtins.pathExists (p + "/default.nix") then "${s}/default.nix" else s;
+              dummyArgs =
+                fn:
+                builtins.mapAttrs (
+                  name: _:
+                  if name == "lib" then
+                    lib
+                  else if name == "inputs" then
+                    inputs
+                  else if name == "pkgs" then
+                    pkgs
+                  else if name == "config" then
+                    { }
+                  else
+                    ""
+                ) (builtins.functionArgs fn);
+              go =
+                file:
+                let
+                  raw = import file;
+                  val = if builtins.isFunction raw then raw (dummyArgs raw) else raw;
+                  children = builtins.filter (p: builtins.isPath p && lib.hasPrefix modulesRoot (toString p)) (
+                    val.imports or [ ]
+                  );
+                in
+                [ file ] ++ builtins.concatMap (p: go (norm p)) children;
+            in
+            go (toString ./modules/default.nix);
 
           stripSelf = p: lib.removePrefix "${toString self}/" p;
-          wiringFailures =
-            map (p: "system/init.nix does not import ${stripSelf p}") (
-              builtins.filter (p: !(builtins.elem p systemImported)) (nixFilesUnder ./system)
-            )
-            ++ map (p: "home/init.nix does not import ${stripSelf p}") (
-              builtins.filter (p: !(builtins.elem p homeImported)) (nixFilesUnder ./home)
-            );
+          wiringFailures = map (p: "modules/default.nix does not reach ${stripSelf p}") (
+            builtins.filter (p: !(builtins.elem p collectImports)) (nixFilesUnder ./modules)
+          );
 
           homeCfg = self.nixosConfigurations.${hostname}.config.home-manager.users.${username};
           liveFilesForced = builtins.deepSeq (builtins.attrNames homeCfg.xdg.configFile) (
@@ -273,7 +282,7 @@
 
           shellcheck = pkgs.runCommandLocal "check-shellcheck" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
             cd ${self}
-            find scripts pkgs home -name '*.sh' -print0 | xargs -0 shellcheck
+            find scripts pkgs modules -name '*.sh' -print0 | xargs -0 shellcheck
             touch $out
           '';
 
@@ -327,7 +336,7 @@
                   force_flag_re = re.compile(r'(?:^|\s)-[a-zA-Z]*f')
                   script_files = (
                       sorted((root / "scripts").rglob("*.sh"))
-                      + sorted((root / "home").rglob("*.sh"))
+                      + sorted((root / "modules").rglob("*.sh"))
                       + [root / "justfile"]
                   )
                   for p in script_files:

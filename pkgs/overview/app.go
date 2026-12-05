@@ -29,8 +29,9 @@ type codeValue struct {
 }
 
 type settingPanel struct {
-	Key  string
-	Rows []settingRow
+	Scenario string
+	Key      string
+	Rows     []settingRow
 }
 
 // OverviewApp holds all persistent state of the MyGo native overview app.
@@ -321,6 +322,9 @@ func (a *OverviewApp) matchesPkg(pkg Package) bool {
 		strVal(pkg.Description),
 		a.describe(pkg),
 		strVal(pkg.Version),
+		strVal(pkg.Module),
+		pkg.Section,
+		a.t("sections."+pkg.Section, nil),
 		strings.Join(pkg.License, " "),
 	}, " "))
 	for _, word := range strings.Fields(strings.ToLower(q)) {
@@ -458,9 +462,7 @@ func (a *OverviewApp) buildNarrowLayout(c *ui.Context, pal Palette, winW float32
 					ui.Spacer(c)
 					a.buildLangSwitcher(c, pal)
 				})
-				if a.viewMode == viewOverview {
-					a.buildShelfNavHorizontal(c, pal)
-				}
+				a.buildShelfNavHorizontal(c, pal)
 			})
 		a.buildMainScroll(c, pal, winW)
 	})
@@ -581,9 +583,9 @@ func (a *OverviewApp) buildLangSwitcher(c *ui.Context, pal Palette) {
 	})
 }
 
-// buildShelfNavVertical renders the vertical caramel shelf list in the sidebar.
+// buildShelfNavVertical renders the vertical caramel scenario list in the sidebar.
 func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
-	ui.Text(c, a.t("nav.installed", nil)).FontSize(10.5).FontWeight(700).
+	ui.Text(c, a.t("nav.scenarios", nil)).FontSize(10.5).FontWeight(700).
 		LetterSpacing(0.8).TextColor(pal.Dim).Padding(6, 10, 0, 10)
 
 	type shelfItem struct {
@@ -592,48 +594,58 @@ func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
 		count int
 	}
 	shelves := make([]shelfItem, 0, len(a.snap.Sections)+1)
-	shelves = append(shelves, shelfItem{
-		id:    "",
-		label: a.t("nav.allSections", nil),
-		count: a.snap.Meta.PackageCount,
-	})
-	for _, sec := range a.snap.Sections {
+	if a.viewMode == viewSettings {
+		allPanels := a.buildSettingsPanels()
+		counts := make(map[string]int, len(a.snap.Sections))
+		for _, pan := range allPanels {
+			counts[pan.Scenario]++
+		}
 		shelves = append(shelves, shelfItem{
-			id:    sec.ID,
-			label: a.t("sections."+sec.ID, nil),
-			count: len(sec.Items),
+			id:    "",
+			label: a.t("nav.allSections", nil),
+			count: len(allPanels),
 		})
+		for _, sec := range a.snap.Sections {
+			shelves = append(shelves, shelfItem{
+				id:    sec.ID,
+				label: a.t("sections."+sec.ID, nil),
+				count: counts[sec.ID],
+			})
+		}
+	} else {
+		shelves = append(shelves, shelfItem{
+			id:    "",
+			label: a.t("nav.allSections", nil),
+			count: a.snap.Meta.PackageCount,
+		})
+		for _, sec := range a.snap.Sections {
+			shelves = append(shelves, shelfItem{
+				id:    sec.ID,
+				label: a.t("sections."+sec.ID, nil),
+				count: len(sec.Items),
+			})
+		}
 	}
 
 	activeIdx := 0
 	for i, s := range shelves {
-		if a.viewMode == viewOverview && s.id == a.sectionID {
+		if s.id == a.sectionID {
 			activeIdx = i
 			break
 		}
 	}
-	if a.viewMode != viewOverview {
-		activeIdx = -1
-	}
 
-	if activeIdx >= 0 {
-		a.shelfCaramel.Sync(c, activeIdx)
-	}
+	a.shelfCaramel.Sync(c, activeIdx)
 
 	col := ui.Column(c.Key("shelf-nav-v")).Gap(3)
 	a.shelfCaramel.RecordRow(col)
-	if activeIdx >= 0 {
-		sheen := ui.RGBA(255, 250, 240, 0.14)
-		col.Draw(func(p *ui.Painter, r ui.Rect) {
-			a.shelfCaramel.Paint(p, r, pal.Soft, sheen, c.Preferences().ReduceMotion)
-		})
-	}
+	sheen := ui.RGBA(255, 250, 240, 0.14)
+	col.Draw(func(p *ui.Painter, r ui.Rect) {
+		a.shelfCaramel.Paint(p, r, pal.Soft, sheen, c.Preferences().ReduceMotion)
+	})
 	col.Children(func() {
 		for idx, s := range shelves {
-			mix := float32(0)
-			if activeIdx >= 0 {
-				mix = a.shelfCaramel.TextMix(c, idx)
-			}
+			mix := a.shelfCaramel.TextMix(c, idx)
 			ink := pal.Mute.Mix(pal.SoftInk, mix)
 			countInk := pal.Dim.Mix(pal.SoftInk, mix)
 
@@ -655,7 +667,6 @@ func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
 				ui.Textf(c, "%d", s.count).Font("monospace").FontSize(11).TextColor(countInk).SingleLine()
 			})
 			if btn.Clicked() {
-				a.viewMode = viewOverview
 				a.sectionID = s.id
 				a.mainScroll.Y = 0
 			}
@@ -664,7 +675,7 @@ func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
 }
 
 // buildShelfNavHorizontal renders a wrapping Caramel pill strip for narrow
-// viewports so every shelf stays visible with zero horizontal overflow.
+// viewports so every scenario stays visible with zero horizontal overflow.
 func (a *OverviewApp) buildShelfNavHorizontal(c *ui.Context, pal Palette) {
 	type shelfItem struct {
 		id    string
@@ -672,17 +683,37 @@ func (a *OverviewApp) buildShelfNavHorizontal(c *ui.Context, pal Palette) {
 		count int
 	}
 	shelves := make([]shelfItem, 0, len(a.snap.Sections)+1)
-	shelves = append(shelves, shelfItem{
-		id:    "",
-		label: a.t("nav.allSections", nil),
-		count: a.snap.Meta.PackageCount,
-	})
-	for _, sec := range a.snap.Sections {
+	if a.viewMode == viewSettings {
+		allPanels := a.buildSettingsPanels()
+		counts := make(map[string]int, len(a.snap.Sections))
+		for _, pan := range allPanels {
+			counts[pan.Scenario]++
+		}
 		shelves = append(shelves, shelfItem{
-			id:    sec.ID,
-			label: a.t("sections."+sec.ID, nil),
-			count: len(sec.Items),
+			id:    "",
+			label: a.t("nav.allSections", nil),
+			count: len(allPanels),
 		})
+		for _, sec := range a.snap.Sections {
+			shelves = append(shelves, shelfItem{
+				id:    sec.ID,
+				label: a.t("sections."+sec.ID, nil),
+				count: counts[sec.ID],
+			})
+		}
+	} else {
+		shelves = append(shelves, shelfItem{
+			id:    "",
+			label: a.t("nav.allSections", nil),
+			count: a.snap.Meta.PackageCount,
+		})
+		for _, sec := range a.snap.Sections {
+			shelves = append(shelves, shelfItem{
+				id:    sec.ID,
+				label: a.t("sections."+sec.ID, nil),
+				count: len(sec.Items),
+			})
+		}
 	}
 
 	activeIdx := 0
@@ -1034,10 +1065,16 @@ func (a *OverviewApp) buildEmptyState(c *ui.Context, pal Palette, msg string) {
 	})
 }
 
-// buildSettingsPanels builds the 9 program/system panels matching data.nix.
+// buildSettingsPanels builds the scenario-grouped NixOS + Home Manager panels
+// matching data.nix.
 func (a *OverviewApp) buildSettingsPanels() []settingPanel {
 	p := a.snap.Programs
 	d := a.snap.Desktop
+	core := a.snap.Core
+	ai := a.snap.AI
+	net := a.snap.Network
+	gam := a.snap.Gaming
+	med := a.snap.Media
 
 	wmList := make([]string, 0, len(d.WindowManagers))
 	for _, wm := range d.WindowManagers {
@@ -1071,42 +1108,12 @@ func (a *OverviewApp) buildSettingsPanels() []settingPanel {
 
 	return []settingPanel{
 		{
-			Key: "fish",
-			Rows: []settingRow{
-				{Key: "fish.enable", Value: p.Fish.Enable},
-				{Key: "fish.aliases", Value: p.Fish.Aliases},
-				{Key: "fish.init", Value: codeValue{Code: p.Fish.InteractiveShellInit}},
-			},
-		},
-		{Key: "ghostty", Rows: ghosttyRows},
-		{Key: "git", Rows: gitRows},
-		{Key: "jujutsu", Rows: jjRows},
-		{
-			Key: "ssh",
-			Rows: []settingRow{
-				{Key: "ssh.enable", Value: p.SSH.Enable},
-				{Key: "ssh.hosts", Value: p.SSH.Hosts},
-			},
-		},
-		{
-			Key: "zoxide",
-			Rows: []settingRow{
-				{Key: "zoxide.enable", Value: p.Zoxide.Enable},
-				{Key: "zoxide.options", Value: p.Zoxide.Options},
-			},
-		},
-		{
-			Key: "direnv",
-			Rows: []settingRow{
-				{Key: "direnv.enable", Value: p.Direnv.Enable},
-				{Key: "direnv.nix-direnv", Value: p.Direnv.NixDirenv},
-			},
-		},
-		{
-			Key: "desktop",
+			Scenario: "desktop",
+			Key:      "desktop",
 			Rows: []settingRow{
 				{Key: "desktop.compositors", Value: wmList},
 				{Key: "desktop.shell", Value: d.Shell},
+				{Key: "desktop.greeter", Value: d.Greeter},
 				{Key: "desktop.inputMethod", Value: d.InputMethod},
 				{Key: "desktop.sessionVariables", Value: d.SessionVariables},
 				{Key: "desktop.userServices", Value: d.UserServices},
@@ -1114,7 +1121,108 @@ func (a *OverviewApp) buildSettingsPanels() []settingPanel {
 				{Key: "desktop.fonts", Value: d.Fonts},
 			},
 		},
-		{Key: "toolchain", Rows: toolRows},
+		{
+			Scenario: "shell",
+			Key:      "fish",
+			Rows: []settingRow{
+				{Key: "fish.enable", Value: p.Fish.Enable},
+				{Key: "fish.aliases", Value: p.Fish.Aliases},
+				{Key: "fish.init", Value: codeValue{Code: p.Fish.InteractiveShellInit}},
+			},
+		},
+		{Scenario: "shell", Key: "ghostty", Rows: ghosttyRows},
+		{
+			Scenario: "shell",
+			Key:      "tmux",
+			Rows: []settingRow{
+				{Key: "tmux.enable", Value: p.Tmux.Enable},
+				{Key: "tmux.keyMode", Value: p.Tmux.KeyMode},
+				{Key: "tmux.terminal", Value: p.Tmux.Terminal},
+				{Key: "tmux.mouse", Value: p.Tmux.Mouse},
+			},
+		},
+		{
+			Scenario: "shell",
+			Key:      "zoxide",
+			Rows: []settingRow{
+				{Key: "zoxide.enable", Value: p.Zoxide.Enable},
+				{Key: "zoxide.options", Value: p.Zoxide.Options},
+			},
+		},
+		{Scenario: "dev", Key: "git", Rows: gitRows},
+		{Scenario: "dev", Key: "jujutsu", Rows: jjRows},
+		{
+			Scenario: "dev",
+			Key:      "direnv",
+			Rows: []settingRow{
+				{Key: "direnv.enable", Value: p.Direnv.Enable},
+				{Key: "direnv.nix-direnv", Value: p.Direnv.NixDirenv},
+			},
+		},
+		{Scenario: "dev", Key: "toolchain", Rows: toolRows},
+		{
+			Scenario: "ai",
+			Key:      "ai",
+			Rows: []settingRow{
+				{Key: "ai.docker", Value: ai.Docker},
+				{Key: "ai.t3code", Value: ai.T3code},
+				{Key: "ai.hyMt2", Value: ai.HyMt2},
+				{Key: "ai.memoDigest", Value: ai.MemoDigest},
+			},
+		},
+		{
+			Scenario: "gaming",
+			Key:      "gaming",
+			Rows: []settingRow{
+				{Key: "gaming.steam", Value: gam.Steam},
+				{Key: "gaming.gamescope", Value: gam.Gamescope},
+				{Key: "gaming.gamemode", Value: gam.Gamemode},
+				{Key: "gaming.ntsync", Value: gam.Ntsync},
+				{Key: "gaming.dynamicBoost", Value: gam.DynamicBoost},
+			},
+		},
+		{
+			Scenario: "media",
+			Key:      "media",
+			Rows: []settingRow{
+				{Key: "media.pipewire", Value: med.Pipewire},
+				{Key: "media.rnnoise", Value: med.RNNoise},
+				{Key: "media.mpv", Value: med.Mpv},
+			},
+		},
+		{
+			Scenario: "network",
+			Key:      "network",
+			Rows: []settingRow{
+				{Key: "network.networkManager", Value: net.NetworkManager},
+				{Key: "network.singBox", Value: net.SingBox},
+				{Key: "network.wireshark", Value: net.Wireshark},
+				{Key: "network.openssh", Value: net.OpenSSH},
+			},
+		},
+		{
+			Scenario: "network",
+			Key:      "ssh",
+			Rows: []settingRow{
+				{Key: "ssh.enable", Value: p.SSH.Enable},
+				{Key: "ssh.hosts", Value: p.SSH.Hosts},
+			},
+		},
+		{
+			Scenario: "core",
+			Key:      "core",
+			Rows: []settingRow{
+				{Key: "core.kernel", Value: core.Kernel},
+				{Key: "core.bootloader", Value: core.Bootloader},
+				{Key: "core.timezone", Value: core.Timezone},
+				{Key: "core.locale", Value: core.Locale},
+				{Key: "core.etcOverlay", Value: core.EtcOverlay},
+				{Key: "core.zramSwap", Value: core.ZramSwap},
+				{Key: "core.nixLd", Value: core.NixLd},
+				{Key: "core.comma", Value: core.Comma},
+				{Key: "core.nh", Value: core.Nh},
+			},
+		},
 	}
 }
 
@@ -1185,6 +1293,9 @@ func (a *OverviewApp) filteredSettingsPanels() []settingPanel {
 	words := strings.Fields(strings.ToLower(strings.TrimSpace(a.query)))
 	var out []settingPanel
 	for _, pan := range all {
+		if a.sectionID != "" && pan.Scenario != a.sectionID {
+			continue
+		}
 		nonEmpty := make([]settingRow, 0, len(pan.Rows))
 		for _, r := range pan.Rows {
 			if !isEmptySettingValue(r.Value) {
@@ -1196,7 +1307,8 @@ func (a *OverviewApp) filteredSettingsPanels() []settingPanel {
 		}
 		title := a.ts(pan.Key)
 		tag := a.ts(pan.Key + ".tag")
-		headHay := strings.ToLower(title + " " + tag)
+		scenarioLabel := a.t("sections."+pan.Scenario, nil)
+		headHay := strings.ToLower(title + " " + tag + " " + pan.Scenario + " " + scenarioLabel)
 		headHit := len(words) > 0
 		for _, w := range words {
 			if !strings.Contains(headHay, w) {
@@ -1215,7 +1327,7 @@ func (a *OverviewApp) filteredSettingsPanels() []settingPanel {
 			}
 		}
 		if len(kept) > 0 {
-			out = append(out, settingPanel{Key: pan.Key, Rows: kept})
+			out = append(out, settingPanel{Scenario: pan.Scenario, Key: pan.Key, Rows: kept})
 		}
 	}
 	return out
@@ -1236,49 +1348,73 @@ func (a *OverviewApp) buildSettingsContent(c *ui.Context, pal Palette, contentW 
 		return
 	}
 
+	type scenarioGroup struct {
+		id     string
+		panels []settingPanel
+	}
+	var groups []scenarioGroup
 	for _, pan := range panels {
-		title := a.ts(pan.Key)
-		tag := a.ts(pan.Key + ".tag")
+		if len(groups) == 0 || groups[len(groups)-1].id != pan.Scenario {
+			groups = append(groups, scenarioGroup{id: pan.Scenario, panels: []settingPanel{pan}})
+		} else {
+			groups[len(groups)-1].panels = append(groups[len(groups)-1].panels, pan)
+		}
+	}
 
-		ui.Column(c.Key("panel-"+pan.Key)).Radius(22).
-			Background(pal.Card).Border(1, pal.Line).
-			Shadow(0, 10, 22, -14, pal.Shadow).Clip().
-			Children(func() {
-				// Panel Header
-				ui.Row(c).Padding(13, 18).Gap(10).AlignItems(ui.Center).
-					BorderWidth(0, 0, 1, 0).BorderColor(pal.Line).Children(func() {
-					ui.Box(c).Size(8, 8).Radius(4).Background(pal.Local).Shrink(0)
-					ui.Text(c, title).FontSize(15).FontWeight(750).TextColor(pal.Ink)
-					ui.Spacer(c)
-					ui.Box(c).Padding(2, 9).Radius(8).Background(pal.Track).Children(func() {
-						ui.Text(c, tag).Font("monospace").FontSize(11).TextColor(pal.Mute)
-					})
+	for _, grp := range groups {
+		ui.Column(c.Key("set-grp-"+grp.id)).Gap(12).Children(func() {
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, a.t("sections."+grp.id, nil)).FontSize(17).FontWeight(750).TextColor(pal.Ink)
+				ui.Box(c).Padding(2, 9).Radius(999).Background(pal.Track).Children(func() {
+					ui.Text(c, "modules/"+grp.id).Font("monospace").FontSize(11).FontWeight(650).TextColor(pal.Mute)
 				})
+			})
 
-				// Panel Rows
-				for i, r := range pan.Rows {
-					var bw float32 = 1
-					if i == len(pan.Rows)-1 {
-						bw = 0
-					}
-					if narrowRows {
-						ui.Column(c.Key(r.Key)).Padding(10, 18).Gap(4).
-							BorderWidth(0, 0, bw, 0).BorderColor(pal.Line).Children(func() {
-							ui.Text(c, a.ts(r.Key)).Font("monospace").FontSize(12).TextColor(pal.Mute)
-							a.renderSettingValue(c, pal, r.Key, r.Value)
-						})
-					} else {
-						ui.Row(c.Key(r.Key)).Padding(10, 18).Gap(16).AlignItems(ui.Start).
-							BorderWidth(0, 0, bw, 0).BorderColor(pal.Line).Children(func() {
-							ui.Text(c, a.ts(r.Key)).Width(210).Shrink(0).
-								Font("monospace").FontSize(12.5).TextColor(pal.Mute)
-							ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-								a.renderSettingValue(c, pal, r.Key, r.Value)
+			for _, pan := range grp.panels {
+				title := a.ts(pan.Key)
+				tag := a.ts(pan.Key + ".tag")
+
+				ui.Column(c.Key("panel-"+pan.Key)).Radius(22).
+					Background(pal.Card).Border(1, pal.Line).
+					Shadow(0, 10, 22, -14, pal.Shadow).Clip().
+					Children(func() {
+						// Panel Header
+						ui.Row(c).Padding(13, 18).Gap(10).AlignItems(ui.Center).
+							BorderWidth(0, 0, 1, 0).BorderColor(pal.Line).Children(func() {
+							ui.Box(c).Size(8, 8).Radius(4).Background(pal.Local).Shrink(0)
+							ui.Text(c, title).FontSize(15).FontWeight(750).TextColor(pal.Ink)
+							ui.Spacer(c)
+							ui.Box(c).Padding(2, 9).Radius(8).Background(pal.Track).Children(func() {
+								ui.Text(c, tag).Font("monospace").FontSize(11).TextColor(pal.Mute)
 							})
 						})
-					}
-				}
-			})
+
+						// Panel Rows
+						for i, r := range pan.Rows {
+							var bw float32 = 1
+							if i == len(pan.Rows)-1 {
+								bw = 0
+							}
+							if narrowRows {
+								ui.Column(c.Key(r.Key)).Padding(10, 18).Gap(4).
+									BorderWidth(0, 0, bw, 0).BorderColor(pal.Line).Children(func() {
+									ui.Text(c, a.ts(r.Key)).Font("monospace").FontSize(12).TextColor(pal.Mute)
+									a.renderSettingValue(c, pal, r.Key, r.Value)
+								})
+							} else {
+								ui.Row(c.Key(r.Key)).Padding(10, 18).Gap(16).AlignItems(ui.Start).
+									BorderWidth(0, 0, bw, 0).BorderColor(pal.Line).Children(func() {
+									ui.Text(c, a.ts(r.Key)).Width(210).Shrink(0).
+										Font("monospace").FontSize(12.5).TextColor(pal.Mute)
+									ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+										a.renderSettingValue(c, pal, r.Key, r.Value)
+									})
+								})
+							}
+						}
+					})
+			}
+		})
 	}
 
 	ui.Box(c).Padding(16, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.Line).Children(func() {
@@ -1628,6 +1764,7 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 						})
 					}
 					metaRow(a.t("detail.section", nil), a.t("sections."+pkg.Section, nil))
+					metaRow(a.t("detail.module", nil), strVal(pkg.Module))
 					metaRow(a.t("detail.license", nil), strings.Join(pkg.License, ", "))
 					metaRow(a.t("detail.homepage", nil), strVal(pkg.Homepage))
 				})

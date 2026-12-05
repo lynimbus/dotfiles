@@ -33,9 +33,26 @@ type Snapshot struct {
 	Meta      Meta              `json:"meta"`
 	Sections  []Section         `json:"sections"`
 	Total     int               `json:"total"`
+	Core      CoreConfig        `json:"core"`
 	Programs  Programs          `json:"programs"`
 	Desktop   DesktopConfig     `json:"desktop"`
+	AI        AIConfig          `json:"ai"`
+	Network   NetworkConfig     `json:"network"`
+	Gaming    GamingConfig      `json:"gaming"`
+	Media     MediaConfig       `json:"media"`
 	Toolchain map[string]string `json:"toolchain"`
+}
+
+type CoreConfig struct {
+	Kernel     string `json:"kernel"`
+	Bootloader string `json:"bootloader"`
+	Timezone   string `json:"timezone"`
+	Locale     string `json:"locale"`
+	EtcOverlay bool   `json:"etcOverlay"`
+	ZramSwap   bool   `json:"zramSwap"`
+	NixLd      bool   `json:"nixLd"`
+	Comma      bool   `json:"comma"`
+	Nh         bool   `json:"nh"`
 }
 
 type Meta struct {
@@ -62,6 +79,7 @@ type Package struct {
 	License     []string `json:"license"`
 	Local       bool     `json:"local"`
 	Section     string   `json:"section"`
+	Module      *string  `json:"module"`
 	Icon        *string  `json:"icon"`
 }
 
@@ -71,6 +89,7 @@ type Programs struct {
 	Jujutsu JujutsuConfig `json:"jujutsu"`
 	SSH     SSHConfig     `json:"ssh"`
 	Ghostty GhosttyConfig `json:"ghostty"`
+	Tmux    TmuxConfig    `json:"tmux"`
 	Zoxide  ZoxideConfig  `json:"zoxide"`
 	Direnv  DirenvConfig  `json:"direnv"`
 }
@@ -101,6 +120,13 @@ type GhosttyConfig struct {
 	Settings map[string]any `json:"settings"`
 }
 
+type TmuxConfig struct {
+	Enable   bool   `json:"enable"`
+	KeyMode  string `json:"keyMode"`
+	Terminal string `json:"terminal"`
+	Mouse    bool   `json:"mouse"`
+}
+
 type ZoxideConfig struct {
 	Enable  bool     `json:"enable"`
 	Options []string `json:"options"`
@@ -114,11 +140,40 @@ type DirenvConfig struct {
 type DesktopConfig struct {
 	WindowManagers   []WindowManager   `json:"windowManagers"`
 	Shell            string            `json:"shell"`
+	Greeter          string            `json:"greeter"`
 	SessionVariables map[string]string `json:"sessionVariables"`
 	UserServices     []string          `json:"userServices"`
 	UserTimers       []string          `json:"userTimers"`
 	InputMethod      string            `json:"inputMethod"`
 	Fonts            []string          `json:"fonts"`
+}
+
+type AIConfig struct {
+	Docker     bool `json:"docker"`
+	T3code     bool `json:"t3code"`
+	HyMt2      bool `json:"hyMt2"`
+	MemoDigest bool `json:"memoDigest"`
+}
+
+type NetworkConfig struct {
+	NetworkManager bool `json:"networkManager"`
+	SingBox        bool `json:"singBox"`
+	Wireshark      bool `json:"wireshark"`
+	OpenSSH        bool `json:"openssh"`
+}
+
+type GamingConfig struct {
+	Steam        bool `json:"steam"`
+	Gamescope    bool `json:"gamescope"`
+	Gamemode     bool `json:"gamemode"`
+	Ntsync       bool `json:"ntsync"`
+	DynamicBoost bool `json:"dynamicBoost"`
+}
+
+type MediaConfig struct {
+	Pipewire bool `json:"pipewire"`
+	RNNoise  bool `json:"rnnoise"`
+	Mpv      bool `json:"mpv"`
 }
 
 type WindowManager struct {
