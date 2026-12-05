@@ -270,6 +270,27 @@
           );
 
           homeCfg = self.nixosConfigurations.${hostname}.config.home-manager.users.${username};
+          hmOpts =
+            self.nixosConfigurations.${hostname}.options.home-manager.users.valueMeta.attrs.${username}.configuration.options;
+          pkgDefs = hmOpts.home.packages.definitionsWithLocations;
+          isRepoModule = f: lib.hasPrefix "${toString self}/modules/" (toString f);
+          hmManagedPkgs = builtins.concatMap (
+            d: if !(isRepoModule d.file) then map (p: p.pname or p.name or "") d.value else [ ]
+          ) pkgDefs;
+          dupHomePkgFailures = builtins.concatMap (
+            d:
+            if isRepoModule d.file then
+              builtins.concatMap (
+                p:
+                let
+                  n = p.pname or p.name or "";
+                in
+                lib.optional (n != "" && builtins.elem n hmManagedPkgs)
+                  "${stripSelf (toString d.file)}: '${n}' in home.packages duplicates a package already installed by a Home Manager module"
+              ) d.value
+            else
+              [ ]
+          ) pkgDefs;
           liveFilesForced = builtins.deepSeq (builtins.attrNames homeCfg.home.file) (
             builtins.deepSeq (builtins.attrNames homeCfg.xdg.configFile) (
               builtins.deepSeq (builtins.attrNames homeCfg.xdg.dataFile) true
@@ -309,27 +330,34 @@
           repo-hygiene =
             assert liveFilesForced;
             pkgs.runCommandLocal "check-repo-hygiene" { nativeBuildInputs = [ pkgs.python3 ]; } (
-              if wiringFailures != [ ] then
+              if wiringFailures != [ ] || dupHomePkgFailures != [ ] then
                 ''
                   cat >&2 <<'EOF'
-                  Module wiring check failed:
-                  ${lib.concatStringsSep "\n" wiringFailures}
+                  Module hygiene check failed:
+                  ${lib.concatStringsSep "\n" (wiringFailures ++ dupHomePkgFailures)}
                   EOF
                   exit 1
                 ''
               else
                 ''
-                  python3 - "${self}" <<'PY'
+                  python3 - "${self}" "${username}" <<'PY'
                   import json, pathlib, re, sys
 
                   root = pathlib.Path(sys.argv[1])
+                  username = sys.argv[2]
                   errors = []
 
-                  # 1. No markdown TODO / MEMORY drift files (use Beads instead).
-                  forbidden = {"todo.md", "tasks.md", "memory.md"}
+                  # 1. No markdown TODO / MEMORY drift files or stray agent rule files, and cap AGENTS.md size.
+                  forbidden = {"todo.md", "tasks.md", "memory.md", "claude.md", ".cursorrules"}
                   for p in sorted(root.rglob("*")):
-                      if p.is_file() and p.name.lower() in forbidden:
-                          errors.append(f"{p.relative_to(root)}: forbidden tracking file (use bd instead)")
+                      if p.is_file() and (
+                          p.name.lower() in forbidden
+                          or ".cursor/rules" in p.relative_to(root).as_posix()
+                      ):
+                          errors.append(f"{p.relative_to(root)}: forbidden tracking or stray agent-rule file")
+                  agents_md = root / "AGENTS.md"
+                  if agents_md.is_file() and agents_md.stat().st_size > 512:
+                      errors.append(f"AGENTS.md: {agents_md.stat().st_size}B exceeds 512B budget (encode rules in flake.nix checks instead)")
 
                   # 2. Every scenario folder under modules/ must be registered in overview data.nix & i18n.
                   scenarios = sorted(p.name for p in (root / "modules").iterdir() if p.is_dir())
@@ -347,14 +375,21 @@
                       if s not in en_sections:
                           errors.append(f"pkgs/overview/i18n/en.json: sections missing scenario '{s}'")
 
-                  # 3. No empty maintainers lists in pkgs/*.nix.
+                  # 3. No hardcoded /home/<username> paths in modules/**/*.nix (use homeDirectory / repoRoot).
+                  home_literal = f"/home/{username}"
+                  for p in sorted((root / "modules").rglob("*.nix")):
+                      for i, line in enumerate(p.read_text().splitlines(), 1):
+                          if home_literal in line:
+                              errors.append(f"{p.relative_to(root)}:{i}: hardcoded '{home_literal}' (use homeDirectory or repoRoot)")
+
+                  # 4. No empty maintainers lists in pkgs/*.nix.
                   empty_maint_re = re.compile(r'^\s*maintainers\s*=\s*(?:with\s+lib\.maintainers;\s*)?\[\s*\];')
                   for p in sorted((root / "pkgs").glob("*.nix")):
                       for i, line in enumerate(p.read_text().splitlines(), 1):
                           if empty_maint_re.search(line):
                               errors.append(f"{p.relative_to(root)}:{i}: omit empty meta.maintainers")
 
-                  # 4. Non-interactive flags for file/remote commands in repo shell scripts & justfile.
+                  # 5. Non-interactive flags for file/remote commands in repo shell scripts & justfile.
                   cmd_re = re.compile(r'(?:^|[;&|]\s*|\$\(\s*|trap\s+[\'"]\s*)\b(cp|mv|rm|ssh|scp)\b([^;&|)\'"]*)')
                   force_flag_re = re.compile(r'(?:^|\s)-[a-zA-Z]*f')
                   script_files = (
