@@ -37,8 +37,8 @@
   # node server with its prebuilt native modules, and the renderer bundle, none
   # of which is built here. Version and hash are the two literals `just bump
   # alma` (nix-update) moves to the latest release together.
-  version ? "0.4.1668",
-  hash ? "sha256-eq9JoT6iT6FYNdiwa/0PjJ66y+j2j86/igG/UzeXORM=",
+  version ? "0.4.1695",
+  hash ? "sha256-odq5RRlLu2DjS8f01VN2NNxSWh1fLanKGtwElMZs8DI=",
 }:
 
 let
