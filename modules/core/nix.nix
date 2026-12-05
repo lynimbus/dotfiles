@@ -44,9 +44,12 @@
       "@wheel"
     ];
     connect-timeout = 5;
-    keep-outputs = true;
     download-buffer-size = 524288000;
     warn-dirty = false;
+
+    # Reclaim store space automatically before a build can fill the 196G root partition.
+    min-free = 10737418240;
+    max-free = 21474836480;
 
     # This machine has 16 threads and 22G of memory. Letting Nix run every job
     # with every core oversubscribes both and makes a large build swap, so cap

@@ -14,6 +14,13 @@
       file
       libxml2
       shellcheck
+      btop
+      dust
+      duf
+      procs
+      tealdeer
+      hyperfine
+      xh
 
       # Archives.
       zip
