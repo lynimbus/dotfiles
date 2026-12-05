@@ -55,7 +55,7 @@ scaffold url version="":
 
 # Drive the memo commands through record, digest and search, both failure paths included.
 memo-verify:
-    bash home/programs/memo-verify.sh
+    bash modules/ai/memo-verify.sh
 
 # List the generations that `undo` can return to.
 gens:

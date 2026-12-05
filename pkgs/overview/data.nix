@@ -2,10 +2,10 @@
 # is configured, read out of the evaluated configuration rather than restated by
 # hand. The app evaluates this file directly on launch and on Refresh.
 #
-# Packages come from the derivations themselves and the settings come from the
-# home-manager module system, so a package added to packages.nix or a setting
-# changed in a program module reaches the page on the next build without the
-# page being edited.
+# Packages are classified automatically into the same scenario folders under
+# modules/<scenario>/ that declare them (using NixOS/Home Manager module
+# definition locations), so adding or moving a module reaches the page on the
+# next refresh without maintaining a manual list here.
 let
   flake = builtins.getFlake (toString ../..);
   repoSrc = toString flake;
@@ -16,14 +16,118 @@ let
   systemConfig = nixos.config;
   userName = builtins.head (builtins.attrNames systemConfig.home-manager.users);
   home = systemConfig.home-manager.users.${userName};
+  hmOpts = nixos.options.home-manager.users.valueMeta.attrs.${userName}.configuration.options;
 
   hasPrefix =
     prefix: str:
     builtins.stringLength str >= builtins.stringLength prefix
     && builtins.substring 0 (builtins.stringLength prefix) str == prefix;
 
+  stripPrefix =
+    prefix: str:
+    if hasPrefix prefix str then
+      builtins.substring (builtins.stringLength prefix) (
+        builtins.stringLength str - builtins.stringLength prefix
+      ) str
+    else
+      str;
+
+  # Extract scenario name and repo-relative module path from a module file path
+  # inside this flake's modules/<scenario>/ tree.
+  modulesPrefix = repoSrc + "/modules/";
+
+  originOf =
+    file:
+    if hasPrefix modulesPrefix file then
+      let
+        rel = stripPrefix modulesPrefix file;
+        m = builtins.match "([^/]+)(/.*)?" rel;
+      in
+      if m == null then
+        null
+      else
+        {
+          scenario = builtins.head m;
+          module = "modules/" + rel;
+        }
+    else
+      null;
+
+  originFromEnable =
+    opt:
+    let
+      defs = opt.definitionsWithLocations or [ ];
+      origins = builtins.filter (x: x != null) (map (d: originOf d.file) defs);
+    in
+    if origins == [ ] then null else builtins.head origins;
+
+  # Resolve the owning modules/<scenario>/ file for each home.packages
+  # definition: either directly from our repo module, or via the HM
+  # programs.<name>.enable / xdg.mimeApps.enable option that added it.
+  originForDef =
+    d:
+    let
+      direct = originOf d.file;
+      progMatch = builtins.match ".*/modules/programs/([^/.]+)(\\.nix)?" d.file;
+      progName = if progMatch == null then null else builtins.head progMatch;
+      fromProg =
+        if progName != null && hmOpts.programs ? ${progName} && hmOpts.programs.${progName} ? enable then
+          originFromEnable hmOpts.programs.${progName}.enable
+        else
+          null;
+      fromMime =
+        if builtins.match ".*/modules/misc/xdg/mime\\.nix" d.file != null then
+          originFromEnable hmOpts.xdg.mimeApps.enable
+        else
+          null;
+      fromFirstPkg =
+        if d.value != [ ] then
+          let
+            p0 = builtins.head d.value;
+            n = if builtins.isAttrs p0 then p0.pname or p0.name or "" else "";
+          in
+          if n != "" && hmOpts.programs ? ${n} && hmOpts.programs.${n} ? enable then
+            originFromEnable hmOpts.programs.${n}.enable
+          else
+            null
+        else
+          null;
+    in
+    if direct != null then
+      direct
+    else if fromProg != null then
+      fromProg
+    else if fromMime != null then
+      fromMime
+    else
+      fromFirstPkg;
+
+  originMap = builtins.listToAttrs (
+    builtins.concatMap (
+      d:
+      let
+        origin = originForDef d;
+      in
+      if origin == null then
+        [ ]
+      else
+        builtins.concatMap (
+          p:
+          if builtins.isAttrs p then
+            [
+              {
+                name = p.pname or p.name or "?";
+                value = origin;
+              }
+            ]
+          else
+            [ ]
+        ) d.value
+    ) hmOpts.home.packages.definitionsWithLocations
+  );
+
   # Local derivations are detected directly from their definition path inside
-  # this flake (covering pkgs/* and inline home/ derivations like memo or
+  # this flake (covering pkgs/* and inline modules/* derivations like memo or
   # hy-mt2-server), with bumpMatrix pnames as a fallback if position is absent.
   localBumpPnames = map (name: pkgs.${name}.pname or pkgs.${name}.name or name) (
     builtins.attrNames pkgs.bumpMatrix
@@ -45,47 +149,25 @@ let
 
   sectionOrder = [
     "desktop"
-    "local"
-    "cli"
-    "libs"
+    "shell"
+    "dev"
+    "ai"
+    "gaming"
+    "media"
+    "network"
+    "core"
   ];
 
   sectionLabels = {
-    desktop = "Desktop apps";
-    local = "Built in this repo";
-    cli = "CLI & toolchain";
-    libs = "Libraries & assets";
+    desktop = "Desktop";
+    shell = "Shell & CLI";
+    dev = "Development";
+    ai = "AI & Agents";
+    gaming = "Gaming";
+    media = "Media & Audio";
+    network = "Network";
+    core = "Core";
   };
-
-  # Classify every package from its derivation output and repo origin alone, so
-  # adding or removing packages never requires maintaining a manual list here.
-  sectionFor =
-    drv:
-    let
-      out = if drv.outPath or null == null then null else drv.outPath;
-      appsDir = if out == null then null else out + "/share/applications";
-      hasApps = appsDir != null && builtins.pathExists appsDir;
-      desktopFiles =
-        if hasApps then
-          builtins.filter (f: builtins.match ".*\\.desktop" f != null) (
-            builtins.attrNames (builtins.readDir appsDir)
-          )
-        else
-          [ ];
-      isTermDesktop =
-        f: builtins.match ".*Terminal=true.*" (builtins.readFile (appsDir + "/" + f)) != null;
-      isGuiApp = desktopFiles != [ ] && !(builtins.all isTermDesktop desktopFiles);
-      isWaylandSession = out != null && builtins.pathExists (out + "/share/wayland-sessions");
-      hasBin = out != null && builtins.pathExists (out + "/bin");
-    in
-    if isGuiApp || isWaylandSession then
-      "desktop"
-    else if isLocalDrv drv then
-      "local"
-    else if hasBin then
-      "cli"
-    else
-      "libs";
 
   # The icon a desktop package ships, if it ships one. Read from the store the
   # derivation points at, so it is the same icon the launcher shows.
@@ -126,6 +208,11 @@ let
     let
       pname = drv.pname or drv.name or "unknown";
       meta = drv.meta or { };
+      origin =
+        originMap.${pname} or {
+          scenario = "core";
+          module = null;
+        };
       licences =
         if meta.license or null == null then
           [ ]
@@ -141,7 +228,8 @@ let
       homepage = meta.homepage or null;
       license = licences;
       local = isLocalDrv drv;
-      section = sectionFor drv;
+      section = origin.scenario;
+      module = origin.module;
       icon = findIcon drv;
     };
 
@@ -179,6 +267,27 @@ in
   inherit sections;
   total = builtins.length (flatten sections);
 
+  core = {
+    kernel = "${systemConfig.boot.kernelPackages.kernel.pname or "linux"} ${
+      systemConfig.boot.kernelPackages.kernel.version or ""
+    }";
+    bootloader =
+      if systemConfig.boot.loader.systemd-boot.enable then
+        if systemConfig.boot.loader.systemd-boot.bootCounting.enable then
+          "systemd-boot (boot counting)"
+        else
+          "systemd-boot"
+      else
+        "other";
+    timezone = systemConfig.time.timeZone;
+    locale = systemConfig.i18n.defaultLocale;
+    etcOverlay = systemConfig.system.etc.overlay.enable;
+    zramSwap = systemConfig.zramSwap.enable;
+    nixLd = systemConfig.programs.nix-ld.enable;
+    comma = systemConfig.programs.comma.enable;
+    nh = systemConfig.programs.nh.enable;
+  };
+
   programs = {
     fish = {
       enable = home.programs.fish.enable;
@@ -204,6 +313,12 @@ in
       enable = home.programs.ghostty.enable;
       settings = home.programs.ghostty.settings;
     };
+    tmux = {
+      enable = home.programs.tmux.enable;
+      keyMode = home.programs.tmux.keyMode;
+      terminal = home.programs.tmux.terminal;
+      mouse = home.programs.tmux.mouse;
+    };
     zoxide = {
       enable = home.programs.zoxide.enable;
       options = home.programs.zoxide.options;
@@ -225,10 +340,12 @@ in
       }
     ];
     shell = "noctalia";
+    greeter =
+      if systemConfig.services.displayManager.noctalia-greeter.enable then "noctalia-greeter" else "";
     sessionVariables = home.home.sessionVariables;
     userServices = builtins.attrNames home.systemd.user.services;
     userTimers = builtins.attrNames home.systemd.user.timers;
-    inputMethod = "fcitx5";
+    inputMethod = systemConfig.i18n.inputMethod.type;
     fonts = [
       "Noto Sans / CJK / Color Emoji"
       "JetBrainsMono Nerd Font"
@@ -239,8 +356,37 @@ in
     ];
   };
 
+  ai = {
+    docker = systemConfig.virtualisation.docker.enable;
+    t3code = home.programs.t3code-jj.enable;
+    hyMt2 = home.systemd.user.services ? hy-mt2-server;
+    memoDigest = home.systemd.user.timers ? memo-digest;
+  };
+
+  network = {
+    networkManager = systemConfig.networking.networkmanager.enable;
+    singBox = systemConfig.services.sing-box.enable;
+    wireshark = systemConfig.programs.wireshark.enable;
+    openssh = systemConfig.services.openssh.enable;
+  };
+
+  gaming = {
+    steam = systemConfig.programs.steam.enable;
+    gamescope = systemConfig.programs.gamescope.enable;
+    gamemode = systemConfig.programs.gamemode.enable;
+    ntsync = builtins.elem "ntsync" systemConfig.boot.kernelModules;
+    dynamicBoost = systemConfig.hardware.nvidia.dynamicBoost.enable;
+  };
+
+  media = {
+    pipewire = systemConfig.services.pipewire.enable;
+    rnnoise = home.xdg.configFile ? "pipewire/pipewire.conf.d/99-rnnoise.conf";
+    mpv = home.programs.mpv.enable;
+  };
+
   toolchain = {
     go = pkgs.go.version;
+    rust = pkgs.rustc.version;
     node = pkgs.nodejs.version;
     python = pkgs.python3.version;
     zig = pkgs.zig.version;
