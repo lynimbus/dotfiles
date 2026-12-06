@@ -20,7 +20,9 @@ workspaces = ["1terminal", "2browser", "3chat", "4entertainment", "5utility", "0
 
 [appearance]
 prefer_no_csd = true
-border_width = 2
+# No window frame: a drawn border did not follow the rounded corners cleanly,
+# so borders are off and window edges come from the shadow alone.
+border_width = 0
 corner_radius = 20
 
 [appearance.shadow]
@@ -87,7 +89,9 @@ enabled = true
 curve = "m3_default_effects"
 
 [animation.border]
-enabled = true
+# Window borders are off (appearance.border_width = 0); keep their fade off as well
+# so no border animation state is driven.
+enabled = false
 curve = "m3_fast_effects"
 
 [animation.workspaces]
