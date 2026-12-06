@@ -352,7 +352,6 @@ in
 
   ai = {
     docker = systemConfig.virtualisation.docker.enable;
-    t3code = home.programs.t3code-jj.enable;
     hyMt2 = home.systemd.user.services ? hy-mt2-server;
   };
 
