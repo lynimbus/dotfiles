@@ -1155,7 +1155,6 @@ func (a *OverviewApp) buildSettingsPanels() []settingPanel {
 			Key:      "ai",
 			Rows: []settingRow{
 				{Key: "ai.docker", Value: ai.Docker},
-				{Key: "ai.t3code", Value: ai.T3code},
 				{Key: "ai.hyMt2", Value: ai.HyMt2},
 			},
 		},
