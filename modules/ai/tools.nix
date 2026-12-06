@@ -8,7 +8,6 @@
       amp-cli
       amp-desktop
       herdr-core
-      alma
       kero
       cindy
       paseo
