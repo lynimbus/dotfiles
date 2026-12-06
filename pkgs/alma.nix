@@ -156,6 +156,8 @@ stdenvNoCC.mkDerivation {
     rm -f $out/lib/alma/app-update.yml
 
     install -Dm644 alma.desktop $out/share/applications/alma.desktop
+    substituteInPlace $out/share/applications/alma.desktop \
+      --replace-fail "Exec=alma %U" "Exec=alma-desktop %U"
     install -Dm644 alma.png $out/share/icons/hicolor/512x512/apps/alma.png
     install -Dm644 alma-256x256.png $out/share/icons/hicolor/256x256/apps/alma.png
     install -Dm644 THIRD_PARTY_NOTICES.md $out/share/licenses/alma/THIRD_PARTY_NOTICES.md
@@ -169,13 +171,20 @@ stdenvNoCC.mkDerivation {
   # wrap $out/bin, which is why it wraps the executable in lib instead.
   dontWrapGApps = true;
 
-  # A GUI app that writes ~/.local/bin/alma for itself on first start is
-  # installing the command this package already puts in $out/bin, so the shim
-  # is told not to; ALMA_FA6_NO_CLI is the switch the shell reads for it.
+  # The upstream release puts the GUI under /opt/alma and installs the Node
+  # CLI script to ~/.local/bin/alma on first start. Expose both declaratively
+  # in $out/bin (alma-desktop for the GUI and alma for the CLI), tell the
+  # shell not to write ~/.local/bin/alma, and append the bundled bun/uv dirs
+  # to PATH so Live Preview and Python skills work without extra packages.
   preFixup = ''
-    makeWrapper $out/lib/alma/alma $out/bin/alma \
+    makeWrapper $out/lib/alma/alma $out/bin/alma-desktop \
       "''${gappsWrapperArgs[@]}" \
-      --set ALMA_FA6_NO_CLI 1
+      --set ALMA_FA6_NO_CLI 1 \
+      --suffix PATH : "$out/lib/alma/alma-server/resources/bun:$out/lib/alma/alma-server/resources/uv"
+
+    makeWrapper $out/lib/alma/alma-server/runtime/node $out/bin/alma \
+      --add-flags "$out/lib/alma/alma-server/resources/cli/alma" \
+      --suffix PATH : "$out/lib/alma/alma-server/runtime:$out/lib/alma/alma-server/resources/bun:$out/lib/alma/alma-server/resources/uv"
   '';
 
   # The patch order is the point: one autoPatchelf with stdenv's 0.15.2 covers
@@ -206,8 +215,10 @@ stdenvNoCC.mkDerivation {
     # Being told there is no display is the pass.
     export HOME=$TMPDIR/home
     mkdir -p "$HOME"
-    out=$(DISPLAY= WAYLAND_DISPLAY= $out/bin/alma --version 2>&1 || true)
-    grep -q 'cannot open display' <<<"$out"
+    gui_out=$(DISPLAY= WAYLAND_DISPLAY= $out/bin/alma-desktop --version 2>&1 || true)
+    grep -q 'cannot open display' <<<"$gui_out"
+
+    $out/bin/alma --help | grep -q '^Alma CLI'
 
     runHook postInstallCheck
   '';
@@ -220,7 +231,7 @@ stdenvNoCC.mkDerivation {
   ];
 
   meta = {
-    description = "Agent harness and GUI client for herdr, Claude Code, Codex and pi";
+    description = "Agent harness and GUI client for Claude Code, Codex, Antigravity and pi";
     homepage = "https://alma.now";
     changelog = "https://github.com/yetone/alma-releases/releases/tag/v${version}";
     # The download is free but the app itself ships under a custom licence with
