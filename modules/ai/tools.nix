@@ -5,16 +5,11 @@
     home.packages = with pkgs; [
       antigravity-cli
       antigravity-hub
-      amp-cli
-      amp-desktop
       herdr-core
       kero
       cindy
       paseo
-      beads
-      dolt
       obelisk-cli
-      agent-purge
     ];
   };
 }

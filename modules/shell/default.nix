@@ -4,7 +4,6 @@
     ./atuin.nix
     ./starship.nix
     ./ghostty.nix
-    ./tmux.nix
     ./fzf.nix
     ./zoxide.nix
     ./yazi.nix

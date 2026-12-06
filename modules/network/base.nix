@@ -1,4 +1,9 @@
-{ hostname, ... }:
+{
+  hostname,
+  pkgs,
+  username,
+  ...
+}:
 
 {
   networking.hostName = hostname;
@@ -26,4 +31,6 @@
     "net.core.default_qdisc" = "fq";
     "net.ipv4.tcp_congestion_control" = "bbr";
   };
+
+  home-manager.users.${username}.home.packages = [ pkgs.dig ];
 }
