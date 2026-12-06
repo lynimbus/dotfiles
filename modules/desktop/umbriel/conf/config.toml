@@ -316,7 +316,6 @@ default_maximize = false
 default_position = { x = 0, y = 60, anchor = "top" }
 default_floating_size_px = { width = 800, height = 520 }
 blur = true
-default_floating_size_px = { width = 800, height = 520 }
 
 [[window_rule]]
 match.app_id = ["^com\\.mitchellh\\.ghostty$", "^kero$"]

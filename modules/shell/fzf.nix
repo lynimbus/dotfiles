@@ -22,6 +22,8 @@
         command = "fd --type d --hidden --follow --exclude .git";
         options = [ "--preview='eza --tree --level=2 --color=always {}'" ];
       };
+      # Atuin owns Ctrl-R in fish; disable fzf's history widget to avoid conflict.
+      historyWidget.command = "";
     };
   };
 }
