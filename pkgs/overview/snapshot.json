@@ -1,8 +1,7 @@
 {
   "ai": {
     "docker": true,
-    "hyMt2": true,
-    "t3code": true
+    "hyMt2": true
   },
   "core": {
     "bootloader": "systemd-boot (boot counting)",
@@ -78,9 +77,9 @@
   "meta": {
     "homeManagerRev": "f06f91a",
     "hostname": "nixos",
-    "localCount": 17,
+    "localCount": 13,
     "nixpkgsRev": "c555305",
-    "packageCount": 117,
+    "packageCount": 112,
     "stateVersion": "26.05",
     "system": "x86_64-linux"
   },
@@ -470,7 +469,7 @@
         {
           "description": "Native MyGo desktop app that inspects what this NixOS flake installs and configures",
           "homepage": null,
-          "icon": "/nix/store/gnfgrf3jskjpnwfhsvy5vp5rj3l9hfc0-overview-0.1.0/share/icons/hicolor/scalable/apps/overview.svg",
+          "icon": "/nix/store/xga6j2ia18a9wmcjc9j4g4rf5b0ajjrb-overview-0.1.0/share/icons/hicolor/scalable/apps/overview.svg",
           "license": [
             "mit"
           ],
@@ -1338,19 +1337,6 @@
       "id": "ai",
       "items": [
         {
-          "description": "Minimal web GUI for coding agents (Jujutsu-enabled fork)",
-          "homepage": "https://github.com/lynimbus/t3code-jj",
-          "icon": "/nix/store/xmrd53jds3xv25vv75rfdi4159zwx48g-t3code-0.1.13-jj.8f658ac/share/icons/hicolor/scalable/apps/t3code.svg",
-          "license": [
-            "mit"
-          ],
-          "local": false,
-          "module": "modules/ai/t3code-jj.nix",
-          "pname": "t3code",
-          "section": "ai",
-          "version": "0.1.13-jj.8f658ac"
-        },
-        {
           "description": "Coding agent CLI with read, bash, edit, write tools and session management",
           "homepage": "https://pi.dev",
           "icon": null,
@@ -1478,19 +1464,6 @@
           "version": "2.38.0"
         },
         {
-          "description": "Terminals for coding agents that stay alive after you leave (hc)",
-          "homepage": "https://herdr.dev/core",
-          "icon": null,
-          "license": [
-            "asl20"
-          ],
-          "local": true,
-          "module": "modules/ai/tools.nix",
-          "pname": "herdr-core",
-          "section": "ai",
-          "version": "0.1.23"
-        },
-        {
           "description": "Native terminal for coding agents, whose sessions outlive the window",
           "homepage": "https://github.com/egoist/kero",
           "icon": "/nix/store/khrr49xm9zv6p4a3ilg6x6hry2giaqjq-kero-2.1.36/share/icons/hicolor/256x256/apps/kero.png",
@@ -1502,45 +1475,6 @@
           "pname": "kero",
           "section": "ai",
           "version": "2.1.36"
-        },
-        {
-          "description": "Open-source AI agent desktop client that works out of the box",
-          "homepage": "https://cindy.app",
-          "icon": "/nix/store/428is25gbj8g9w5vasw9d7hk5ybm0mx2-cindy-0.1.163-beta/share/icons/hicolor/512x512/apps/cindy.png",
-          "license": [
-            "asl20"
-          ],
-          "local": true,
-          "module": "modules/ai/tools.nix",
-          "pname": "cindy",
-          "section": "ai",
-          "version": "0.1.163-beta"
-        },
-        {
-          "description": "Self-hosted daemon and desktop app for AI coding agents",
-          "homepage": "https://paseo.sh",
-          "icon": "/nix/store/kf433vsi4kq8qxvi54f2rp16mkb91c1f-paseo-0.19.2/share/icons/hicolor/512x512/apps/Paseo.png",
-          "license": [
-            "asl20"
-          ],
-          "local": true,
-          "module": "modules/ai/tools.nix",
-          "pname": "paseo",
-          "section": "ai",
-          "version": "0.19.2"
-        },
-        {
-          "description": "Index past coding-agent sessions into one local SQLite database, queryable by agents",
-          "homepage": "https://github.com/tommy0103/obelisk",
-          "icon": null,
-          "license": [
-            "agpl3Only"
-          ],
-          "local": true,
-          "module": "modules/ai/tools.nix",
-          "pname": "obelisk-cli",
-          "section": "ai",
-          "version": "0.4.0"
         }
       ],
       "label": "AI & Agents"
@@ -1822,5 +1756,5 @@
     "python": "3.14.10",
     "rust": "1.99.1"
   },
-  "total": 117
+  "total": 112
 }

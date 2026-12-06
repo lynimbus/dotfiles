@@ -142,7 +142,6 @@ type DesktopConfig struct {
 
 type AIConfig struct {
 	Docker bool `json:"docker"`
-	T3code bool `json:"t3code"`
 	HyMt2  bool `json:"hyMt2"`
 }
 
