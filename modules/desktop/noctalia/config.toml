@@ -313,8 +313,6 @@ size = 20
 
 [shell.screenshot]
 annotate = true
-close_on_copy = true
-close_on_save = true
 copy_to_clipboard = true
 directory = "~/Pictures/Screenshots"
 save_to_file = true
