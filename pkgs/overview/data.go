@@ -89,7 +89,6 @@ type Programs struct {
 	Jujutsu JujutsuConfig `json:"jujutsu"`
 	SSH     SSHConfig     `json:"ssh"`
 	Ghostty GhosttyConfig `json:"ghostty"`
-	Tmux    TmuxConfig    `json:"tmux"`
 	Zoxide  ZoxideConfig  `json:"zoxide"`
 	Direnv  DirenvConfig  `json:"direnv"`
 }
@@ -120,13 +119,6 @@ type GhosttyConfig struct {
 	Settings map[string]any `json:"settings"`
 }
 
-type TmuxConfig struct {
-	Enable   bool   `json:"enable"`
-	KeyMode  string `json:"keyMode"`
-	Terminal string `json:"terminal"`
-	Mouse    bool   `json:"mouse"`
-}
-
 type ZoxideConfig struct {
 	Enable  bool     `json:"enable"`
 	Options []string `json:"options"`
@@ -149,16 +141,14 @@ type DesktopConfig struct {
 }
 
 type AIConfig struct {
-	Docker     bool `json:"docker"`
-	T3code     bool `json:"t3code"`
-	HyMt2      bool `json:"hyMt2"`
-	MemoDigest bool `json:"memoDigest"`
+	Docker bool `json:"docker"`
+	T3code bool `json:"t3code"`
+	HyMt2  bool `json:"hyMt2"`
 }
 
 type NetworkConfig struct {
 	NetworkManager bool `json:"networkManager"`
 	SingBox        bool `json:"singBox"`
-	Wireshark      bool `json:"wireshark"`
 	OpenSSH        bool `json:"openssh"`
 }
 

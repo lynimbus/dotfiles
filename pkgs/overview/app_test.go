@@ -80,8 +80,8 @@ func TestNoRawSettingKeysAndDescriptionsComplete(t *testing.T) {
 	for _, code := range []string{"zh", "en"} {
 		app.setLocale(code)
 		panels := app.filteredSettingsPanels()
-		if len(panels) < 15 {
-			t.Fatalf("locale %s: expected at least 15 settings panels, got %d", code, len(panels))
+		if len(panels) < 14 {
+			t.Fatalf("locale %s: expected at least 14 settings panels, got %d", code, len(panels))
 		}
 		for _, pan := range panels {
 			if rawKeyRe.MatchString(app.ts(pan.Key)) {
@@ -224,8 +224,8 @@ func TestSearchFilterSettingsAndLanguageSwitch(t *testing.T) {
 		t.Fatalf("expected viewSettings, got %v", app.viewMode)
 	}
 	panelsBefore := len(app.filteredSettingsPanels())
-	if panelsBefore < 15 {
-		t.Fatalf("expected >= 15 settings panels, got %d", panelsBefore)
+	if panelsBefore < 14 {
+		t.Fatalf("expected >= 14 settings panels, got %d", panelsBefore)
 	}
 
 	// Scenario filter narrows Settings view to that scenario's panels.
