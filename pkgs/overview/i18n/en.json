@@ -156,7 +156,6 @@
     "ai": "AI & Sandbox",
     "ai.tag": "modules/ai",
     "ai.docker": "docker daemon",
-    "ai.t3code": "t3code-jj",
     "ai.hyMt2": "Hy-MT2 local server",
     "gaming": "Gaming stack",
     "gaming.tag": "modules/gaming",

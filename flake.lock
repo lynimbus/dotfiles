@@ -242,22 +242,6 @@
         "type": "github"
       }
     },
-    "nixpkgs-darwin-x64_2": {
-      "locked": {
-        "lastModified": 1795387764,
-        "narHash": "sha256-c2VS34FJxgjfNbfKgh837LzPzx9S2FXTez+Th1iKDZ8=",
-        "owner": "NixOS",
-        "repo": "nixpkgs",
-        "rev": "f0b41a99f28c34ffeaff61d4b419afff0516a923",
-        "type": "github"
-      },
-      "original": {
-        "owner": "NixOS",
-        "ref": "nixpkgs-26.05-darwin",
-        "repo": "nixpkgs",
-        "type": "github"
-      }
-    },
     "nixpkgs-lib": {
       "locked": {
         "lastModified": 1795928076,
@@ -417,7 +401,6 @@
         "noctalia": "noctalia",
         "noctalia-greeter": "noctalia-greeter",
         "pi": "pi",
-        "t3code-jj": "t3code-jj",
         "umbriel": "umbriel"
       }
     },
@@ -433,27 +416,6 @@
       "original": {
         "owner": "nix-systems",
         "repo": "default",
-        "type": "github"
-      }
-    },
-    "t3code-jj": {
-      "inputs": {
-        "nixpkgs": [
-          "nixpkgs"
-        ],
-        "nixpkgs-darwin-x64": "nixpkgs-darwin-x64_2"
-      },
-      "locked": {
-        "lastModified": 1796487432,
-        "narHash": "sha256-Ugmzp5kT/fooBlmdWKu64bhEtx/4Ctb9vmiKJkW+LvI=",
-        "owner": "lynimbus",
-        "repo": "t3code-jj",
-        "rev": "8f658accb114a122387f2dfef67dca3d2404fe91",
-        "type": "github"
-      },
-      "original": {
-        "owner": "lynimbus",
-        "repo": "t3code-jj",
         "type": "github"
       }
     },
