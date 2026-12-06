@@ -431,6 +431,7 @@ pinned = [
     "kero-kero",
     "magpie",
     "wechat",
+    "Alma",
 ]
 
 [widget.workspaces]
