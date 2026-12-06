@@ -336,7 +336,7 @@
               else
                 ''
                   python3 - "${self}" "${username}" <<'PY'
-                  import json, pathlib, re, sys
+                  import json, pathlib, re, sys, tomllib
 
                   root = pathlib.Path(sys.argv[1])
                   username = sys.argv[2]
@@ -403,6 +403,13 @@
                                   errors.append(f"{p.relative_to(root)}:{i}: '{cmd}' must pass -f for non-interactive safety")
                               elif cmd in ("ssh", "scp") and "BatchMode=yes" not in args:
                                   errors.append(f"{p.relative_to(root)}:{i}: '{cmd}' must pass '-o BatchMode=yes'")
+
+                  # 6. Every *.toml file must parse as valid TOML (catches duplicate keys / syntax errors).
+                  for p in sorted(root.rglob("*.toml")):
+                      try:
+                          tomllib.loads(p.read_text())
+                      except tomllib.TOMLDecodeError as exc:
+                          errors.append(f"{p.relative_to(root)}: invalid TOML: {exc}")
 
                   if errors:
                       print("Repo hygiene check failed:", file=sys.stderr)
