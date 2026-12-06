@@ -15,6 +15,7 @@
   gdk-pixbuf,
   glib,
   glib-networking,
+  grim,
   gst_all_1,
   gtk3,
   webkitgtk_4_1,
@@ -33,6 +34,7 @@
   mesa,
   pango,
   shared-mime-info,
+  wtype,
   # The release archive is the only source: it carries the native shell, the
   # node server with its prebuilt native modules, and the renderer bundle, none
   # of which is built here. Version and hash are the two literals `just bump
@@ -175,12 +177,18 @@ stdenvNoCC.mkDerivation {
   # CLI script to ~/.local/bin/alma on first start. Expose both declaratively
   # in $out/bin (alma-desktop for the GUI and alma for the CLI), tell the
   # shell not to write ~/.local/bin/alma, and append the bundled bun/uv dirs
-  # to PATH so Live Preview and Python skills work without extra packages.
+  # plus grim/wtype (for Wayland mobile remote desktop via wlroots protocols)
+  # to PATH.
   preFixup = ''
     makeWrapper $out/lib/alma/alma $out/bin/alma-desktop \
       "''${gappsWrapperArgs[@]}" \
       --set ALMA_FA6_NO_CLI 1 \
-      --suffix PATH : "$out/lib/alma/alma-server/resources/bun:$out/lib/alma/alma-server/resources/uv"
+      --suffix PATH : "$out/lib/alma/alma-server/resources/bun:$out/lib/alma/alma-server/resources/uv:${
+        lib.makeBinPath [
+          grim
+          wtype
+        ]
+      }"
 
     makeWrapper $out/lib/alma/alma-server/runtime/node $out/bin/alma \
       --add-flags "$out/lib/alma/alma-server/resources/cli/alma" \
