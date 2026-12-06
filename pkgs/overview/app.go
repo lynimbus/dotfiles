@@ -1133,16 +1133,6 @@ func (a *OverviewApp) buildSettingsPanels() []settingPanel {
 		{Scenario: "shell", Key: "ghostty", Rows: ghosttyRows},
 		{
 			Scenario: "shell",
-			Key:      "tmux",
-			Rows: []settingRow{
-				{Key: "tmux.enable", Value: p.Tmux.Enable},
-				{Key: "tmux.keyMode", Value: p.Tmux.KeyMode},
-				{Key: "tmux.terminal", Value: p.Tmux.Terminal},
-				{Key: "tmux.mouse", Value: p.Tmux.Mouse},
-			},
-		},
-		{
-			Scenario: "shell",
 			Key:      "zoxide",
 			Rows: []settingRow{
 				{Key: "zoxide.enable", Value: p.Zoxide.Enable},
@@ -1167,7 +1157,6 @@ func (a *OverviewApp) buildSettingsPanels() []settingPanel {
 				{Key: "ai.docker", Value: ai.Docker},
 				{Key: "ai.t3code", Value: ai.T3code},
 				{Key: "ai.hyMt2", Value: ai.HyMt2},
-				{Key: "ai.memoDigest", Value: ai.MemoDigest},
 			},
 		},
 		{
@@ -1196,7 +1185,6 @@ func (a *OverviewApp) buildSettingsPanels() []settingPanel {
 			Rows: []settingRow{
 				{Key: "network.networkManager", Value: net.NetworkManager},
 				{Key: "network.singBox", Value: net.SingBox},
-				{Key: "network.wireshark", Value: net.Wireshark},
 				{Key: "network.openssh", Value: net.OpenSSH},
 			},
 		},

@@ -153,7 +153,6 @@ action = "overview-open"
 # spawning the wrapped noctalia CLI (~40-100ms linking 118 libraries).
 "Mod+Return" = { action = "spawn kero", repeat = false }
 "Mod+Shift+Return" = { action = "spawn ghostty --class=com.mitchellh.ghostty.float --maximize=false", repeat = false }
-"Mod+Shift+N" = { action = "spawn ghostty --class=com.mitchellh.ghostty.memo -e memo", repeat = false }
 "Mod+Y" = { action = "spawn ghostty --class=com.mitchellh.ghostty.float --maximize=false -e yazi", repeat = false }
 "Mod+B" = { action = "spawn chromium", repeat = false }
 "Mod+D" = { action = 'spawn printf %s "panel-toggle launcher" | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', repeat = false }
@@ -317,12 +316,6 @@ default_maximize = false
 default_position = { x = 0, y = 60, anchor = "top" }
 default_floating_size_px = { width = 800, height = 520 }
 blur = true
-
-[[window_rule]]
-match.app_id = "^com\\.mitchellh\\.ghostty\\.memo$"
-default_floating = true
-default_maximize = false
-default_position = { x = 0, y = 60, anchor = "top" }
 default_floating_size_px = { width = 800, height = 520 }
 
 [[window_rule]]
@@ -353,9 +346,7 @@ match.app_id = [
   "^steam$",
   "^steam_app_default$",
   "^gamescope$",
-  "^heroic$",
   "^net\\.lutris\\.Lutris$",
-  "^com\\.vysp3r\\.ProtonPlus$",
   "^moe\\.launcher",
   "\\.exe$",
   "^mpv$",

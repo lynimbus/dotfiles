@@ -25,7 +25,7 @@ in
   inherit names;
 
   overlay =
-    final: prev:
+    final: _prev:
     let
       buildMyGoApp = final.callPackage ./lib/build-mygo-app.nix { };
     in
@@ -34,10 +34,5 @@ in
         inherit name;
         value = call final buildMyGoApp name;
       }) names
-    )
-    // {
-      # Keep nixpkgs' cached beads derivation instead of rebuilding its ~9 min Go
-      # build + test suite whenever pkgs/dolt.nix overrides pkgs.dolt.
-      beads = prev.beads.override { dolt = prev.dolt; };
-    };
+    );
 }

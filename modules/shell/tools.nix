@@ -25,10 +25,7 @@
       # Archives.
       zip
       unzip
-      p7zip
       _7zz
-      unrar
-      unar
       ouch
       zstd
       xz

@@ -313,12 +313,6 @@ in
       enable = home.programs.ghostty.enable;
       settings = home.programs.ghostty.settings;
     };
-    tmux = {
-      enable = home.programs.tmux.enable;
-      keyMode = home.programs.tmux.keyMode;
-      terminal = home.programs.tmux.terminal;
-      mouse = home.programs.tmux.mouse;
-    };
     zoxide = {
       enable = home.programs.zoxide.enable;
       options = home.programs.zoxide.options;
@@ -360,13 +354,11 @@ in
     docker = systemConfig.virtualisation.docker.enable;
     t3code = home.programs.t3code-jj.enable;
     hyMt2 = home.systemd.user.services ? hy-mt2-server;
-    memoDigest = home.systemd.user.timers ? memo-digest;
   };
 
   network = {
     networkManager = systemConfig.networking.networkmanager.enable;
     singBox = systemConfig.services.sing-box.enable;
-    wireshark = systemConfig.programs.wireshark.enable;
     openssh = systemConfig.services.openssh.enable;
   };
 
@@ -389,9 +381,6 @@ in
     rust = pkgs.rustc.version;
     node = pkgs.nodejs.version;
     python = pkgs.python3.version;
-    zig = pkgs.zig.version;
-    java = pkgs.openjdk17.version;
-    koka = pkgs.koka.version;
     nixfmt = pkgs.nixfmt.version;
   };
 }
