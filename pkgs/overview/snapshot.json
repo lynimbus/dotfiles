@@ -470,7 +470,7 @@
         {
           "description": "Native MyGo desktop app that inspects what this NixOS flake installs and configures",
           "homepage": null,
-          "icon": "/nix/store/h7pc8f269nbd18q9qnrap9rjz58k4a1z-overview-0.1.0/share/icons/hicolor/scalable/apps/overview.svg",
+          "icon": "/nix/store/w71ap4y72xxlz9hgafls2nbwq4wb1rwp-overview-0.1.0/share/icons/hicolor/scalable/apps/overview.svg",
           "license": [
             "mit"
           ],
@@ -1414,9 +1414,9 @@
           "version": null
         },
         {
-          "description": "Agent harness and GUI client for herdr, Claude Code, Codex and pi",
+          "description": "Agent harness and GUI client for Claude Code, Codex, Antigravity and pi",
           "homepage": "https://alma.now",
-          "icon": "/nix/store/bs6hb1s54pgsizkvwg4zqwldnmpa2ixf-alma-0.4.1704/share/icons/hicolor/256x256/apps/alma.png",
+          "icon": "/nix/store/13nh0d4nvmhw9dg3waa65nz0r1l1dpg9-alma-0.4.1704/share/icons/hicolor/256x256/apps/alma.png",
           "license": [
             "unfree"
           ],
