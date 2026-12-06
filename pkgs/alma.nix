@@ -37,8 +37,8 @@
   # node server with its prebuilt native modules, and the renderer bundle, none
   # of which is built here. Version and hash are the two literals `just bump
   # alma` (nix-update) moves to the latest release together.
-  version ? "0.4.1695",
-  hash ? "sha256-odq5RRlLu2DjS8f01VN2NNxSWh1fLanKGtwElMZs8DI=",
+  version ? "0.4.1734",
+  hash ? "sha256-35v3x0zuHp1HtlTWu4NadCz7zwznLidSWPj1g7DqtMI=",
 }:
 
 let
@@ -212,7 +212,12 @@ stdenvNoCC.mkDerivation {
     runHook postInstallCheck
   '';
 
-  passthru.bump = [ "--build" ];
+  # Upstream shares yetone/alma-releases across desktop (v0.4.x) and mobile
+  # (android-v6.x) releases; restrict nix-update to desktop tags.
+  passthru.bump = [
+    "--version-regex=^v([0-9.]+)$"
+    "--build"
+  ];
 
   meta = {
     description = "Agent harness and GUI client for herdr, Claude Code, Codex and pi";
