@@ -23,7 +23,11 @@ prefer_no_csd = true
 # No window frame: a drawn border did not follow the rounded corners cleanly,
 # so borders are off and window edges come from the shadow alone.
 border_width = 0
-corner_radius = 20
+# With the L4 superellipse squircle patch applied, a 22px radius gives a more
+# relaxed, continuous curve without the empty corner halo of circular arcs on
+# this 2560x1600 @1.75 panel. Templates (gtk3/gtk4/firefox/fcitx5) only read
+# this value dynamically, so no extra template changes are needed.
+corner_radius = 22
 
 [appearance.shadow]
 enabled = true
