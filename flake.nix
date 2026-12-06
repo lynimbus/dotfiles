@@ -323,102 +323,233 @@
           );
 
           repo-hygiene =
+            let
+              allRepoFiles = lib.filesystem.listFilesRecursive self;
+              readLines = path: map (lib.removeSuffix "\r") (lib.splitString "\n" (builtins.readFile path));
+
+              # 1. No markdown TODO / MEMORY drift files or stray agent rule files, and cap AGENTS.md size.
+              forbiddenNames = [
+                "todo.md"
+                "tasks.md"
+                "memory.md"
+                "claude.md"
+                ".cursorrules"
+              ];
+              forbiddenFileFailures = builtins.concatMap (
+                p:
+                let
+                  rel = stripSelf (toString p);
+                  base = lib.toLower (builtins.baseNameOf rel);
+                in
+                lib.optional (
+                  builtins.elem base forbiddenNames || lib.hasInfix ".cursor/rules" rel
+                ) "${rel}: forbidden tracking or stray agent-rule file"
+              ) allRepoFiles;
+
+              agentsMdType = (builtins.readDir self)."AGENTS.md" or null;
+              agentsMdSize =
+                if agentsMdType == "regular" || agentsMdType == "symlink" then
+                  builtins.stringLength (builtins.readFile (self + "/AGENTS.md"))
+                else
+                  0;
+              agentsMdFailures =
+                lib.optional (agentsMdSize > 512)
+                  "AGENTS.md: ${toString agentsMdSize}B exceeds 512B budget (encode rules in flake.nix checks instead)";
+
+              # 2. Every scenario folder under modules/ must be registered in overview data.nix & i18n.
+              firstCapture =
+                pattern: str:
+                let
+                  parts = builtins.filter builtins.isList (builtins.split pattern str);
+                in
+                if parts == [ ] then null else builtins.head (builtins.head parts);
+              findall1 =
+                pattern: str:
+                builtins.concatMap (x: if builtins.isList x then [ (builtins.head x) ] else [ ]) (
+                  builtins.split pattern str
+                );
+
+              scenarios = builtins.attrNames (
+                lib.filterAttrs (_: t: t == "directory") (builtins.readDir (self + "/modules"))
+              );
+              dataNix = builtins.readFile (self + "/pkgs/overview/data.nix");
+              orderBlock = firstCapture "sectionOrder[[:space:]]*=[[:space:]]*\\[([^]]*)]" dataNix;
+              orderIds = if orderBlock == null then [ ] else findall1 "\"([^\"]+)\"" orderBlock;
+              labelsBlock = firstCapture "sectionLabels[[:space:]]*=[[:space:]]*\\{([^}]*)}" dataNix;
+              labelIds =
+                if labelsBlock == null then
+                  [ ]
+                else
+                  builtins.concatMap (
+                    line:
+                    let
+                      m = builtins.match "[ \t]*([a-zA-Z0-9_-]+)[ \t]*=.*" line;
+                    in
+                    if m == null then [ ] else [ (builtins.head m) ]
+                  ) (lib.splitString "\n" labelsBlock);
+              enJson = builtins.fromJSON (builtins.readFile (self + "/pkgs/overview/i18n/en.json"));
+              enSections =
+                if builtins.isAttrs (enJson.sections or null) then builtins.attrNames enJson.sections else [ ];
+              scenarioFailures = builtins.concatMap (
+                s:
+                lib.optional (
+                  !(builtins.elem s orderIds)
+                ) "pkgs/overview/data.nix: sectionOrder missing scenario '${s}'"
+                ++ lib.optional (
+                  !(builtins.elem s labelIds)
+                ) "pkgs/overview/data.nix: sectionLabels missing scenario '${s}'"
+                ++ lib.optional (
+                  !(builtins.elem s enSections)
+                ) "pkgs/overview/i18n/en.json: sections missing scenario '${s}'"
+              ) scenarios;
+
+              # 3. No hardcoded /home/<username> paths in modules/**/*.nix (use homeDirectory / repoRoot).
+              homeLiteral = "/home/${username}";
+              moduleNixFiles = builtins.filter (p: lib.hasSuffix ".nix" (toString p)) (
+                lib.filesystem.listFilesRecursive (self + "/modules")
+              );
+              hardcodedHomeFailures = builtins.concatMap (
+                p:
+                let
+                  rel = stripSelf (toString p);
+                in
+                builtins.concatLists (
+                  lib.imap1 (
+                    i: line:
+                    lib.optional (lib.hasInfix homeLiteral line) "${rel}:${toString i}: hardcoded '${homeLiteral}' (use homeDirectory or repoRoot)"
+                  ) (readLines p)
+                )
+              ) moduleNixFiles;
+
+              # 4. No empty maintainers lists in pkgs/*.nix.
+              pkgsNixFiles = map (name: self + "/pkgs/${name}") (
+                builtins.attrNames (
+                  lib.filterAttrs (name: type: type == "regular" && lib.hasSuffix ".nix" name) (
+                    builtins.readDir (self + "/pkgs")
+                  )
+                )
+              );
+              emptyMaintRe = "[ \t]*maintainers[ \t]*=[ \t]*(with[ \t]+lib\\.maintainers;[ \t]*)?\\[[ \t]*];.*";
+              emptyMaintFailures = builtins.concatMap (
+                p:
+                let
+                  rel = stripSelf (toString p);
+                in
+                builtins.concatLists (
+                  lib.imap1 (
+                    i: line:
+                    lib.optional (
+                      builtins.match emptyMaintRe line != null
+                    ) "${rel}:${toString i}: omit empty meta.maintainers"
+                  ) (readLines p)
+                )
+              ) pkgsNixFiles;
+
+              # 5. Non-interactive flags for file/remote commands in repo shell scripts & justfile.
+              shFilesUnder =
+                dir:
+                lib.optionals (builtins.pathExists dir) (
+                  builtins.filter (p: lib.hasSuffix ".sh" (toString p)) (lib.filesystem.listFilesRecursive dir)
+                );
+              scriptFiles =
+                shFilesUnder (self + "/scripts")
+                ++ shFilesUnder (self + "/modules")
+                ++ lib.optional (builtins.pathExists (self + "/justfile")) (self + "/justfile");
+              forceFlagRe = "(.*[ \t])?-[a-zA-Z]*f.*";
+              nonInteractiveFailures = builtins.concatMap (
+                p:
+                let
+                  rel = stripSelf (toString p);
+                in
+                builtins.concatLists (
+                  lib.imap1 (
+                    i: line:
+                    let
+                      stripped = lib.trim line;
+                    in
+                    if stripped == "" || lib.hasPrefix "#" stripped then
+                      [ ]
+                    else
+                      let
+                        segs = builtins.filter builtins.isString (builtins.split "([;&|]|\\$\\(|trap[ \t]+['\"])" stripped);
+                      in
+                      builtins.concatMap (
+                        seg:
+                        let
+                          clean = builtins.head (builtins.split "[;&|)'\"]" seg);
+                          m = builtins.match "[ \t]*(cp|mv|rm|ssh|scp)([^a-zA-Z0-9_].*)?" clean;
+                        in
+                        if m == null then
+                          [ ]
+                        else
+                          let
+                            cmd = builtins.elemAt m 0;
+                            rawArgs = builtins.elemAt m 1;
+                            args = if rawArgs == null then "" else rawArgs;
+                          in
+                          if
+                            builtins.elem cmd [
+                              "cp"
+                              "mv"
+                              "rm"
+                            ]
+                            && builtins.match forceFlagRe args == null
+                          then
+                            [ "${rel}:${toString i}: '${cmd}' must pass -f for non-interactive safety" ]
+                          else if
+                            builtins.elem cmd [
+                              "ssh"
+                              "scp"
+                            ]
+                            && !(lib.hasInfix "BatchMode=yes" args)
+                          then
+                            [ "${rel}:${toString i}: '${cmd}' must pass '-o BatchMode=yes'" ]
+                          else
+                            [ ]
+                      ) segs
+                  ) (readLines p)
+                )
+              ) scriptFiles;
+
+              # 6. Every *.toml file must parse as valid TOML (catches duplicate keys / syntax errors).
+              tomlFiles = builtins.filter (p: lib.hasSuffix ".toml" (toString p)) allRepoFiles;
+              tomlValid = builtins.all (
+                p:
+                builtins.addErrorContext "while validating TOML file ${stripSelf (toString p)}" (
+                  builtins.deepSeq (builtins.fromTOML (builtins.readFile p)) true
+                )
+              ) tomlFiles;
+
+              moduleFailures = wiringFailures ++ dupHomePkgFailures;
+              hygieneFailures =
+                forbiddenFileFailures
+                ++ agentsMdFailures
+                ++ scenarioFailures
+                ++ hardcodedHomeFailures
+                ++ emptyMaintFailures
+                ++ nonInteractiveFailures;
+            in
             assert liveFilesForced;
-            pkgs.runCommandLocal "check-repo-hygiene" { nativeBuildInputs = [ pkgs.python3 ]; } (
-              if wiringFailures != [ ] || dupHomePkgFailures != [ ] then
+            assert tomlValid;
+            pkgs.runCommandLocal "check-repo-hygiene" { } (
+              if moduleFailures != [ ] then
                 ''
                   cat >&2 <<'EOF'
                   Module hygiene check failed:
-                  ${lib.concatStringsSep "\n" (wiringFailures ++ dupHomePkgFailures)}
+                  ${lib.concatStringsSep "\n" moduleFailures}
+                  EOF
+                  exit 1
+                ''
+              else if hygieneFailures != [ ] then
+                ''
+                  cat >&2 <<'EOF'
+                  Repo hygiene check failed:
+                  ${lib.concatStringsSep "\n" (map (e: "  ${e}") hygieneFailures)}
                   EOF
                   exit 1
                 ''
               else
-                ''
-                  python3 - "${self}" "${username}" <<'PY'
-                  import json, pathlib, re, sys, tomllib
-
-                  root = pathlib.Path(sys.argv[1])
-                  username = sys.argv[2]
-                  errors = []
-
-                  # 1. No markdown TODO / MEMORY drift files or stray agent rule files, and cap AGENTS.md size.
-                  forbidden = {"todo.md", "tasks.md", "memory.md", "claude.md", ".cursorrules"}
-                  for p in sorted(root.rglob("*")):
-                      if p.is_file() and (
-                          p.name.lower() in forbidden
-                          or ".cursor/rules" in p.relative_to(root).as_posix()
-                      ):
-                          errors.append(f"{p.relative_to(root)}: forbidden tracking or stray agent-rule file")
-                  agents_md = root / "AGENTS.md"
-                  if agents_md.is_file() and agents_md.stat().st_size > 512:
-                      errors.append(f"AGENTS.md: {agents_md.stat().st_size}B exceeds 512B budget (encode rules in flake.nix checks instead)")
-
-                  # 2. Every scenario folder under modules/ must be registered in overview data.nix & i18n.
-                  scenarios = sorted(p.name for p in (root / "modules").iterdir() if p.is_dir())
-                  data_nix = (root / "pkgs" / "overview" / "data.nix").read_text()
-                  order_m = re.search(r'sectionOrder\s*=\s*\[([^\]]*)\]', data_nix, re.S)
-                  order_ids = set(re.findall(r'"([^"]+)"', order_m.group(1))) if order_m else set()
-                  labels_m = re.search(r'sectionLabels\s*=\s*\{([^}]*)\}', data_nix, re.S)
-                  label_ids = set(re.findall(r'^\s*([a-zA-Z0-9_-]+)\s*=', labels_m.group(1), re.M)) if labels_m else set()
-                  en_sections = set(json.loads((root / "pkgs" / "overview" / "i18n" / "en.json").read_text()).get("sections", {}).keys())
-                  for s in scenarios:
-                      if s not in order_ids:
-                          errors.append(f"pkgs/overview/data.nix: sectionOrder missing scenario '{s}'")
-                      if s not in label_ids:
-                          errors.append(f"pkgs/overview/data.nix: sectionLabels missing scenario '{s}'")
-                      if s not in en_sections:
-                          errors.append(f"pkgs/overview/i18n/en.json: sections missing scenario '{s}'")
-
-                  # 3. No hardcoded /home/<username> paths in modules/**/*.nix (use homeDirectory / repoRoot).
-                  home_literal = f"/home/{username}"
-                  for p in sorted((root / "modules").rglob("*.nix")):
-                      for i, line in enumerate(p.read_text().splitlines(), 1):
-                          if home_literal in line:
-                              errors.append(f"{p.relative_to(root)}:{i}: hardcoded '{home_literal}' (use homeDirectory or repoRoot)")
-
-                  # 4. No empty maintainers lists in pkgs/*.nix.
-                  empty_maint_re = re.compile(r'^\s*maintainers\s*=\s*(?:with\s+lib\.maintainers;\s*)?\[\s*\];')
-                  for p in sorted((root / "pkgs").glob("*.nix")):
-                      for i, line in enumerate(p.read_text().splitlines(), 1):
-                          if empty_maint_re.search(line):
-                              errors.append(f"{p.relative_to(root)}:{i}: omit empty meta.maintainers")
-
-                  # 5. Non-interactive flags for file/remote commands in repo shell scripts & justfile.
-                  cmd_re = re.compile(r'(?:^|[;&|]\s*|\$\(\s*|trap\s+[\'"]\s*)\b(cp|mv|rm|ssh|scp)\b([^;&|)\'"]*)')
-                  force_flag_re = re.compile(r'(?:^|\s)-[a-zA-Z]*f')
-                  script_files = (
-                      sorted((root / "scripts").rglob("*.sh"))
-                      + sorted((root / "modules").rglob("*.sh"))
-                      + [root / "justfile"]
-                  )
-                  for p in script_files:
-                      for i, line in enumerate(p.read_text().splitlines(), 1):
-                          stripped = line.strip()
-                          if not stripped or stripped.startswith("#"):
-                              continue
-                          for m in cmd_re.finditer(stripped):
-                              cmd, args = m.group(1), m.group(2)
-                              if cmd in ("cp", "mv", "rm") and not force_flag_re.search(args):
-                                  errors.append(f"{p.relative_to(root)}:{i}: '{cmd}' must pass -f for non-interactive safety")
-                              elif cmd in ("ssh", "scp") and "BatchMode=yes" not in args:
-                                  errors.append(f"{p.relative_to(root)}:{i}: '{cmd}' must pass '-o BatchMode=yes'")
-
-                  # 6. Every *.toml file must parse as valid TOML (catches duplicate keys / syntax errors).
-                  for p in sorted(root.rglob("*.toml")):
-                      try:
-                          tomllib.loads(p.read_text())
-                      except tomllib.TOMLDecodeError as exc:
-                          errors.append(f"{p.relative_to(root)}: invalid TOML: {exc}")
-
-                  if errors:
-                      print("Repo hygiene check failed:", file=sys.stderr)
-                      for e in errors:
-                          print(f"  {e}", file=sys.stderr)
-                      sys.exit(1)
-                  PY
-                  touch $out
-                ''
+                "touch $out"
             );
 
           overview = pkgs.overview;
