@@ -26,6 +26,18 @@ in
       almaBackup
     ];
 
+    xdg.configFile."autostart/com.yetone.alma.desktop" = {
+      force = true;
+      text = ''
+        [Desktop Entry]
+        Type=Application
+        Name=Alma
+        Exec="${pkgs.alma}/bin/alma-desktop" --mygo-opened-at-login
+        Terminal=false
+        X-GNOME-Autostart-enabled=true
+      '';
+    };
+
     systemd.user.services.alma-backup = {
       Unit = {
         Description = "Back up Alma data to lynimbus/backup";
