@@ -2,7 +2,6 @@
   "ai": {
     "docker": true,
     "hyMt2": true,
-    "memoDigest": true,
     "t3code": true
   },
   "core": {
@@ -42,20 +41,19 @@
       "SCCACHE_CACHE_SIZE": "20G",
       "SCCACHE_DIR": "/var/cache/sccache",
       "STARSHIP_CONFIG": "/home/lynimbus/.config/starship.toml",
-      "TMUX_TMPDIR": "${XDG_RUNTIME_DIR:-\"/run/user/$(id -u)\"}",
       "VISUAL": "hx"
     },
     "shell": "noctalia",
     "userServices": [
+      "alma-backup",
       "hourly-chime",
       "hy-mt2-server",
-      "memo-digest",
       "set-SSH_AUTH_SOCK",
       "ssh-agent"
     ],
     "userTimers": [
-      "hourly-chime",
-      "memo-digest"
+      "alma-backup",
+      "hourly-chime"
     ],
     "windowManagers": [
       {
@@ -78,19 +76,18 @@
     "rnnoise": true
   },
   "meta": {
-    "homeManagerRev": "40c962e",
+    "homeManagerRev": "f06f91a",
     "hostname": "nixos",
-    "localCount": 22,
+    "localCount": 17,
     "nixpkgsRev": "c555305",
-    "packageCount": 143,
+    "packageCount": 117,
     "stateVersion": "26.05",
     "system": "x86_64-linux"
   },
   "network": {
     "networkManager": true,
     "openssh": true,
-    "singBox": true,
-    "wireshark": true
+    "singBox": true
   },
   "programs": {
     "direnv": {
@@ -227,12 +224,6 @@
         "github.com"
       ]
     },
-    "tmux": {
-      "enable": true,
-      "keyMode": "vi",
-      "mouse": true,
-      "terminal": "tmux-256color"
-    },
     "zoxide": {
       "enable": true,
       "options": [
@@ -260,7 +251,7 @@
         {
           "description": "A sleek, customizable desktop shell crafted for Wayland.",
           "homepage": "https://github.com/noctalia-dev/noctalia",
-          "icon": "/nix/store/d96k5k5glhgzp551jqygvkgn1sppf70w-noctalia-5.6.0/share/icons/hicolor/scalable/apps/noctalia.svg",
+          "icon": "/nix/store/qn8qp41ry1dl83llqh9lfbavvqz5lcac-noctalia-5.6.0/share/icons/hicolor/scalable/apps/noctalia.svg",
           "license": [
             "mit"
           ],
@@ -273,7 +264,7 @@
         {
           "description": "Luciole, a native Wayland file manager using Noctalia rendering and controls (in development)",
           "homepage": "https://github.com/noctalia-dev/luciole",
-          "icon": "/nix/store/lys4jbdqlfw2g6iiw10ggalcfbjlf6qp-luciole-1.0.0/share/icons/hicolor/scalable/apps/dev.noctalia.luciole.svg",
+          "icon": "/nix/store/qm88qr20zsry2vjgsipgkpgi5inlk1a7-luciole-1.0.0/share/icons/hicolor/scalable/apps/dev.noctalia.luciole.svg",
           "license": [
             "mit"
           ],
@@ -479,7 +470,7 @@
         {
           "description": "Native MyGo desktop app that inspects what this NixOS flake installs and configures",
           "homepage": null,
-          "icon": "/nix/store/gmzw034l0vflaflnsvn1xs08xclilfaw-overview-0.1.0/share/icons/hicolor/scalable/apps/overview.svg",
+          "icon": "/nix/store/gnfgrf3jskjpnwfhsvy5vp5rj3l9hfc0-overview-0.1.0/share/icons/hicolor/scalable/apps/overview.svg",
           "license": [
             "mit"
           ],
@@ -520,19 +511,6 @@
           "pname": "yazi",
           "section": "shell",
           "version": "26.9.1"
-        },
-        {
-          "description": "Terminal multiplexer",
-          "homepage": "https://tmux.github.io/",
-          "icon": null,
-          "license": [
-            "bsd3"
-          ],
-          "local": false,
-          "module": "modules/shell/tmux.nix",
-          "pname": "tmux",
-          "section": "shell",
-          "version": "3.8"
         },
         {
           "description": "Minimal, blazing fast, and extremely customizable prompt for any shell",
@@ -848,20 +826,6 @@
           "version": "6.0"
         },
         {
-          "description": "New p7zip fork with additional codecs and improvements (forked from https://sourceforge.net/projects/p7zip/)",
-          "homepage": "https://github.com/p7zip-project/p7zip",
-          "icon": null,
-          "license": [
-            "lgpl2Plus",
-            "bsd3"
-          ],
-          "local": false,
-          "module": "modules/shell/tools.nix",
-          "pname": "p7zip",
-          "section": "shell",
-          "version": "17.06"
-        },
-        {
           "description": "Command line version of the 7-Zip archiver utility",
           "homepage": "https://7-zip.org",
           "icon": null,
@@ -874,32 +838,6 @@
           "pname": "7zz",
           "section": "shell",
           "version": "26.06"
-        },
-        {
-          "description": "Utility for RAR archives",
-          "homepage": "https://www.rarlab.com/",
-          "icon": null,
-          "license": [
-            "unfreeRedistributable"
-          ],
-          "local": false,
-          "module": "modules/shell/tools.nix",
-          "pname": "unrar",
-          "section": "shell",
-          "version": "7.3.2"
-        },
-        {
-          "description": "Archive unpacker program",
-          "homepage": "https://theunarchiver.com",
-          "icon": null,
-          "license": [
-            "lgpl21Plus"
-          ],
-          "local": false,
-          "module": "modules/shell/tools.nix",
-          "pname": "unar",
-          "section": "shell",
-          "version": "1.10.8"
         },
         {
           "description": "Command-line utility for easily compressing and decompressing files and directories",
@@ -1288,32 +1226,6 @@
           "version": "0.29.2"
         },
         {
-          "description": "General-purpose programming language and toolchain for maintaining robust, optimal, and reusable software",
-          "homepage": "https://ziglang.org/",
-          "icon": null,
-          "license": [
-            "mit"
-          ],
-          "local": false,
-          "module": "modules/dev/toolchains.nix",
-          "pname": "zig",
-          "section": "dev",
-          "version": "0.17.1"
-        },
-        {
-          "description": "Koka language compiler and interpreter",
-          "homepage": "https://github.com/koka-lang/koka",
-          "icon": null,
-          "license": [
-            "asl20"
-          ],
-          "local": false,
-          "module": "modules/dev/toolchains.nix",
-          "pname": "koka",
-          "section": "dev",
-          "version": "3.2.9"
-        },
-        {
           "description": "Go Programming language",
           "homepage": "https://go.dev/",
           "icon": null,
@@ -1379,71 +1291,6 @@
           "version": "12.9.0"
         },
         {
-          "description": "Java language server",
-          "homepage": "https://github.com/eclipse/eclipse.jdt.ls",
-          "icon": null,
-          "license": [
-            "epl20"
-          ],
-          "local": false,
-          "module": "modules/dev/toolchains.nix",
-          "pname": "jdt-language-server",
-          "section": "dev",
-          "version": "1.63.0"
-        },
-        {
-          "description": "Open-source Java Development Kit",
-          "homepage": "https://openjdk.java.net/",
-          "icon": null,
-          "license": [
-            "gpl2Only"
-          ],
-          "local": false,
-          "module": "modules/dev/toolchains.nix",
-          "pname": "openjdk",
-          "section": "dev",
-          "version": "17.0.21.1+2"
-        },
-        {
-          "description": "Fast and polyglot tool for code searching, linting, rewriting at large scale",
-          "homepage": "https://ast-grep.github.io/",
-          "icon": null,
-          "license": [
-            "mit"
-          ],
-          "local": false,
-          "module": "modules/dev/toolchains.nix",
-          "pname": "ast-grep",
-          "section": "dev",
-          "version": "0.51.3"
-        },
-        {
-          "description": "Source code spell checker",
-          "homepage": "https://github.com/crate-ci/typos",
-          "icon": null,
-          "license": [
-            "unknown"
-          ],
-          "local": false,
-          "module": "modules/dev/toolchains.nix",
-          "pname": "typos",
-          "section": "dev",
-          "version": "1.52.2"
-        },
-        {
-          "description": "Open-source static analysis engine (Semgrep fork) with no login and no telemetry",
-          "homepage": "https://github.com/opengrep/opengrep",
-          "icon": null,
-          "license": [
-            "lgpl21"
-          ],
-          "local": true,
-          "module": "modules/dev/toolchains.nix",
-          "pname": "opengrep",
-          "section": "dev",
-          "version": "2.1.0"
-        },
-        {
           "description": "Android SDK platform tools",
           "homepage": "https://github.com/nmeum/android-tools",
           "icon": null,
@@ -1457,19 +1304,6 @@
           "pname": "android-tools",
           "section": "dev",
           "version": "37.0.0p1"
-        },
-        {
-          "description": "Android OTA payload dumper written in Go",
-          "homepage": "https://github.com/ssut/payload-dumper-go",
-          "icon": null,
-          "license": [
-            "asl20"
-          ],
-          "local": false,
-          "module": "modules/dev/toolchains.nix",
-          "pname": "payload-dumper-go",
-          "section": "dev",
-          "version": "2.0.0"
         },
         {
           "description": "Tools for manipulating binaries (linker, assembler, etc.) (wrapper script)",
@@ -1496,58 +1330,6 @@
           "pname": "llvm",
           "section": "dev",
           "version": "21.1.8"
-        },
-        {
-          "description": "Dex to Java decompiler",
-          "homepage": "https://github.com/skylot/jadx",
-          "icon": "/nix/store/9k6bnshgg08qlb4znh98qf1gcc55lnkv-jadx-1.5.7/share/icons/hicolor/256x256/apps/jadx.png",
-          "license": [
-            "asl20"
-          ],
-          "local": false,
-          "module": "modules/dev/toolchains.nix",
-          "pname": "jadx",
-          "section": "dev",
-          "version": "1.5.7"
-        },
-        {
-          "description": "Tool for reverse engineering Android apk files",
-          "homepage": "https://apktool.org",
-          "icon": null,
-          "license": [
-            "asl20"
-          ],
-          "local": false,
-          "module": "modules/dev/toolchains.nix",
-          "pname": "apktool",
-          "section": "dev",
-          "version": "3.0.3"
-        },
-        {
-          "description": "Userspace utilities for linux-erofs file system",
-          "homepage": "https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.git/about/",
-          "icon": null,
-          "license": [
-            "gpl2Plus"
-          ],
-          "local": false,
-          "module": "modules/dev/toolchains.nix",
-          "pname": "erofs-utils",
-          "section": "dev",
-          "version": "1.9.4"
-        },
-        {
-          "description": "Android dexer (d8) and shrinker/optimizer (r8) from Google Maven",
-          "homepage": "https://r8.googlesource.com/r8",
-          "icon": null,
-          "license": [
-            "bsd3"
-          ],
-          "local": true,
-          "module": "modules/dev/toolchains.nix",
-          "pname": "r8",
-          "section": "dev",
-          "version": "9.5.34"
         }
       ],
       "label": "Development"
@@ -1598,7 +1380,7 @@
         {
           "description": "Pick the model each AI coding agent on your machine uses",
           "homepage": "https://usemagpie.ai/",
-          "icon": "/nix/store/0damfyq1bsnm8b67z22pjm8p4ak5jpwd-magpie-0.1.5762/share/icons/hicolor/scalable/apps/magpie.svg",
+          "icon": "/nix/store/wqjdn9w1xz5n2q45wj5384zcd87924l1-magpie-0.1.5821/share/icons/hicolor/scalable/apps/magpie.svg",
           "license": [
             "mit"
           ],
@@ -1606,7 +1388,7 @@
           "module": "modules/ai/magpie.nix",
           "pname": "magpie",
           "section": "ai",
-          "version": "0.1.5762"
+          "version": "0.1.5821"
         },
         {
           "description": "Run Claude Code in a Linux container with only the current project mounted",
@@ -1646,13 +1428,26 @@
           "version": null
         },
         {
-          "description": "Record a stray thought, then let a model group each day's records by theme",
+          "description": "Agent harness and GUI client for herdr, Claude Code, Codex and pi",
+          "homepage": "https://alma.now",
+          "icon": "/nix/store/jipijwxjprrp5hkmbldkh8z4bhyp5ca1-alma-0.4.1695/share/icons/hicolor/256x256/apps/alma.png",
+          "license": [
+            "unfree"
+          ],
+          "local": true,
+          "module": "modules/ai/alma.nix",
+          "pname": "alma",
+          "section": "ai",
+          "version": "0.4.1695"
+        },
+        {
+          "description": "Back up Alma memories, skills, config, and SQLite database to lynimbus/backup",
           "homepage": null,
           "icon": null,
           "license": [],
           "local": true,
-          "module": "modules/ai/memo.nix",
-          "pname": "memo",
+          "module": "modules/ai/alma.nix",
+          "pname": "alma-backup",
           "section": "ai",
           "version": null
         },
@@ -1683,32 +1478,6 @@
           "version": "2.38.0"
         },
         {
-          "description": "CLI for Amp, an agentic coding agent in research preview from Sourcegraph",
-          "homepage": "https://ampcode.com/",
-          "icon": null,
-          "license": [
-            "unfree"
-          ],
-          "local": false,
-          "module": "modules/ai/tools.nix",
-          "pname": "amp-cli",
-          "section": "ai",
-          "version": "0.0.1795176040-g0dd132"
-        },
-        {
-          "description": "Native desktop GUI application for Amp, the agentic coding agent",
-          "homepage": "https://ampcode.com/",
-          "icon": "/nix/store/b20ixc53mhpxia53s56vlzpsd56gijww-amp-desktop-0.1.29927281/share/icons/hicolor/256x256/apps/amp-desktop.png",
-          "license": [
-            "unfree"
-          ],
-          "local": true,
-          "module": "modules/ai/tools.nix",
-          "pname": "amp-desktop",
-          "section": "ai",
-          "version": "0.1.29927281"
-        },
-        {
           "description": "Terminals for coding agents that stay alive after you leave (hc)",
           "homepage": "https://herdr.dev/core",
           "icon": null,
@@ -1720,19 +1489,6 @@
           "pname": "herdr-core",
           "section": "ai",
           "version": "0.1.23"
-        },
-        {
-          "description": "Agent harness and GUI client for herdr, Claude Code, Codex and pi",
-          "homepage": "https://alma.now",
-          "icon": "/nix/store/ssfs6w5fk780b2gj1dgp089afs2ddg2m-alma-0.4.1672/share/icons/hicolor/256x256/apps/alma.png",
-          "license": [
-            "unfree"
-          ],
-          "local": true,
-          "module": "modules/ai/tools.nix",
-          "pname": "alma",
-          "section": "ai",
-          "version": "0.4.1672"
         },
         {
           "description": "Native terminal for coding agents, whose sessions outlive the window",
@@ -1750,7 +1506,7 @@
         {
           "description": "Open-source AI agent desktop client that works out of the box",
           "homepage": "https://cindy.app",
-          "icon": "/nix/store/fj52vibqfns3fvy4pj7zr54cqjpxxmxw-cindy-0.1.162-beta/share/icons/hicolor/512x512/apps/cindy.png",
+          "icon": "/nix/store/428is25gbj8g9w5vasw9d7hk5ybm0mx2-cindy-0.1.163-beta/share/icons/hicolor/512x512/apps/cindy.png",
           "license": [
             "asl20"
           ],
@@ -1758,7 +1514,7 @@
           "module": "modules/ai/tools.nix",
           "pname": "cindy",
           "section": "ai",
-          "version": "0.1.162-beta"
+          "version": "0.1.163-beta"
         },
         {
           "description": "Self-hosted daemon and desktop app for AI coding agents",
@@ -1774,32 +1530,6 @@
           "version": "0.19.2"
         },
         {
-          "description": "Lightweight memory system for AI coding agents with graph-based issue tracking",
-          "homepage": "https://github.com/gastownhall/beads",
-          "icon": null,
-          "license": [
-            "mit"
-          ],
-          "local": false,
-          "module": "modules/ai/tools.nix",
-          "pname": "beads",
-          "section": "ai",
-          "version": "1.3.4"
-        },
-        {
-          "description": "SQL database with Git-style versioning",
-          "homepage": "https://github.com/dolthub/dolt",
-          "icon": null,
-          "license": [
-            "asl20"
-          ],
-          "local": true,
-          "module": "modules/ai/tools.nix",
-          "pname": "dolt",
-          "section": "ai",
-          "version": "2.8.0"
-        },
-        {
           "description": "Index past coding-agent sessions into one local SQLite database, queryable by agents",
           "homepage": "https://github.com/tommy0103/obelisk",
           "icon": null,
@@ -1811,19 +1541,6 @@
           "pname": "obelisk-cli",
           "section": "ai",
           "version": "0.4.0"
-        },
-        {
-          "description": "Local persona and prompt console for multiple coding agents",
-          "homepage": "https://github.com/ZiChuanLan/agent-purge",
-          "icon": null,
-          "license": [
-            "mit"
-          ],
-          "local": true,
-          "module": "modules/ai/tools.nix",
-          "pname": "agent-purge",
-          "section": "ai",
-          "version": "0.2.41"
         }
       ],
       "label": "AI & Agents"
@@ -1843,32 +1560,6 @@
           "pname": "lutris",
           "section": "gaming",
           "version": "0.5.23"
-        },
-        {
-          "description": "Native GOG, Epic, and Amazon Games Launcher for Linux, Windows and Mac",
-          "homepage": "https://heroicgameslauncher.com/",
-          "icon": "/nix/store/2yyhcqb2gmiybga70dsd430ay4r8jf5d-heroic-2.22.4/share/icons/hicolor/scalable/apps/com.heroicgameslauncher.hgl.svg",
-          "license": [
-            "gpl3Only"
-          ],
-          "local": false,
-          "module": "modules/gaming/tools.nix",
-          "pname": "heroic",
-          "section": "gaming",
-          "version": "2.22.4"
-        },
-        {
-          "description": "Simple Wine and Proton-based compatibility tools manager",
-          "homepage": "https://github.com/Vysp3r/ProtonPlus",
-          "icon": "/nix/store/9a65r3zpfd5qsj3l2xbs8dhsmc87hmpz-protonplus-0.6.8/share/icons/hicolor/256x256/apps/com.vysp3r.ProtonPlus.png",
-          "license": [
-            "gpl3Only"
-          ],
-          "local": false,
-          "module": "modules/gaming/tools.nix",
-          "pname": "protonplus",
-          "section": "gaming",
-          "version": "0.6.8"
         },
         {
           "description": "Vulkan and OpenGL overlay for monitoring FPS, temperatures, CPU/GPU load and more",
@@ -2076,6 +1767,19 @@
       "id": "network",
       "items": [
         {
+          "description": "Domain name server",
+          "homepage": "https://www.isc.org/bind/",
+          "icon": null,
+          "license": [
+            "mpl20"
+          ],
+          "local": false,
+          "module": "modules/network/base.nix",
+          "pname": "bind",
+          "section": "network",
+          "version": "9.20.31"
+        },
+        {
           "description": "Universal proxy platform (upstream unstable prerelease binaries)",
           "homepage": "https://sing-box.sagernet.org",
           "icon": null,
@@ -2086,59 +1790,7 @@
           "module": "modules/network/sing-box.nix",
           "pname": "sing-box",
           "section": "network",
-          "version": "1.15.0-alpha.16"
-        },
-        {
-          "description": "Powerful network protocol analyzer",
-          "homepage": "https://www.wireshark.org",
-          "icon": null,
-          "license": [
-            "gpl2Plus"
-          ],
-          "local": false,
-          "module": "modules/network/capture.nix",
-          "pname": "wireshark-cli",
-          "section": "network",
-          "version": "4.6.10"
-        },
-        {
-          "description": "Terminal UI for wireshark-cli, inspired by Wireshark",
-          "homepage": "https://termshark.io/",
-          "icon": null,
-          "license": [
-            "mit"
-          ],
-          "local": false,
-          "module": "modules/network/capture.nix",
-          "pname": "termshark",
-          "section": "network",
-          "version": "2.4.0"
-        },
-        {
-          "description": "Man-in-the-middle proxy",
-          "homepage": "https://mitmproxy.org/",
-          "icon": null,
-          "license": [
-            "mit"
-          ],
-          "local": false,
-          "module": "modules/network/capture.nix",
-          "pname": "mitmproxy",
-          "section": "network",
-          "version": "12.3.1"
-        },
-        {
-          "description": "Domain name server",
-          "homepage": "https://www.isc.org/bind/",
-          "icon": null,
-          "license": [
-            "mpl20"
-          ],
-          "local": false,
-          "module": "modules/network/capture.nix",
-          "pname": "bind",
-          "section": "network",
-          "version": "9.20.31"
+          "version": "1.15.0-alpha.17"
         }
       ],
       "label": "Network"
@@ -2165,13 +1817,10 @@
   ],
   "toolchain": {
     "go": "1.27.4",
-    "java": "17.0.21.1+2",
-    "koka": "3.2.9",
     "nixfmt": "1.5.0",
     "node": "24.22.3",
     "python": "3.14.10",
-    "rust": "1.99.1",
-    "zig": "0.17.1"
+    "rust": "1.99.1"
   },
-  "total": 143
+  "total": 117
 }
