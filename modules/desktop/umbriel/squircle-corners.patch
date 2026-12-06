@@ -1,0 +1,38 @@
+--- a/umbrielfx/render/fx_renderer/shaders/corner_alpha.frag
++++ b/umbrielfx/render/fx_renderer/shaders/corner_alpha.frag
+@@ -11,8 +11,34 @@
+     radius = centered_pos.y < 0.0 ? radius_tr : radius_br;
+   }
+ 
++  if (radius <= 0.0) {
++    vec2 q = abs(centered_pos) - size * 0.5;
++    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0));
++  }
++
++  // Continuous-curvature squircle (L4 superellipse, matching rounding_power = 4.0).
++  // Scaled by max component and computed with sqrt(sqrt(...)) instead of pow()
++  // so max(q, 0.0) == 0 never hits GLSL pow(0.0, ...) undefined behavior.
+   vec2 q = abs(centered_pos) - size * 0.5 + radius;
+-  return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - radius;
++  vec2 v = max(q, 0.0);
++  float m = max(v.x, v.y);
++  if (m <= 0.0) {
++    return min(max(q.x, q.y), 0.0) - radius;
++  }
++
++  vec2 vn = v / m;
++  vec2 vn2 = vn * vn;
++  float k = sqrt(sqrt(vn2.x * vn2.x + vn2.y * vn2.y));
++  float l4 = m * k;
++
++  // Normalize by the analytic L4 gradient norm near/outside the boundary so
++  // smoothstep(0.0, 1.0, dist) keeps a uniform 1px anti-aliased edge, while
++  // blending to 1.0 as l4 -> 0 to keep the interior distance continuous.
++  vec2 u = vn / k;
++  float grad_len = length(u * u * u);
++  float t = l4 >= radius ? 1.0 : l4 / radius;
++  float eff_grad = mix(1.0, grad_len, t);
++  return (l4 - radius) / eff_grad;
+ }
+ 
+ // Returns 0.0 outside and 1.0 inside the rounded rectangle. A cutout reverses
