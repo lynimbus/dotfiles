@@ -56,6 +56,11 @@
       url = "github:earendil-works/pi";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    alma-nix = {
+      url = "git+https://github.com/lynimbus/alma.nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =

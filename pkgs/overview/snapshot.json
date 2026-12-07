@@ -7,7 +7,7 @@
     "bootloader": "systemd-boot (boot counting)",
     "comma": true,
     "etcOverlay": true,
-    "kernel": "linux-cachyos-latest-lto-zen4 7.3.7",
+    "kernel": "linux-cachyos-latest-lto-zen4 7.3.8",
     "locale": "en_SG.UTF-8",
     "nh": true,
     "nixLd": true,
@@ -46,6 +46,7 @@
     "shell": "noctalia",
     "userServices": [
       "alma-backup",
+      "alma-memory-distill",
       "hourly-chime",
       "hy-mt2-server",
       "set-SSH_AUTH_SOCK",
@@ -53,6 +54,7 @@
     ],
     "userTimers": [
       "alma-backup",
+      "alma-memory-distill",
       "hourly-chime"
     ],
     "windowManagers": [
@@ -76,11 +78,11 @@
     "rnnoise": true
   },
   "meta": {
-    "homeManagerRev": "f06f91a",
+    "homeManagerRev": "b477e68",
     "hostname": "nixos",
-    "localCount": 12,
+    "localCount": 10,
     "nixpkgsRev": "c555305",
-    "packageCount": 112,
+    "packageCount": 113,
     "stateVersion": "26.05",
     "system": "x86_64-linux"
   },
@@ -251,7 +253,7 @@
         {
           "description": "A sleek, customizable desktop shell crafted for Wayland.",
           "homepage": "https://github.com/noctalia-dev/noctalia",
-          "icon": "/nix/store/bb35hya7bc5w8bbxr4lfw6hdkhy279nv-noctalia-5.6.0/share/icons/hicolor/scalable/apps/noctalia.svg",
+          "icon": "/nix/store/6pib2xwk8cfp900zqddax0jqc648msll-noctalia-5.6.0/share/icons/hicolor/scalable/apps/noctalia.svg",
           "license": [
             "mit"
           ],
@@ -264,7 +266,7 @@
         {
           "description": "Luciole, a native Wayland file manager using Noctalia rendering and controls (in development)",
           "homepage": "https://github.com/noctalia-dev/luciole",
-          "icon": "/nix/store/iv7nliah6xwzbnd3ammrilkqy37dya3l-luciole-1.0.0/share/icons/hicolor/scalable/apps/dev.noctalia.luciole.svg",
+          "icon": "/nix/store/pb6wqlw3gij8dhmjcysm9bqvq2lg5sc7-luciole-1.0.0/share/icons/hicolor/scalable/apps/dev.noctalia.luciole.svg",
           "license": [
             "mit"
           ],
@@ -470,7 +472,7 @@
         {
           "description": "Native MyGo desktop app that inspects what this NixOS flake installs and configures",
           "homepage": null,
-          "icon": "/nix/store/w71ap4y72xxlz9hgafls2nbwq4wb1rwp-overview-0.1.0/share/icons/hicolor/scalable/apps/overview.svg",
+          "icon": "/nix/store/d8vbvxc2f6b4w09gl4syqia5bzvy415y-overview-0.1.0/share/icons/hicolor/scalable/apps/overview.svg",
           "license": [
             "mit"
           ],
@@ -1338,6 +1340,41 @@
       "id": "ai",
       "items": [
         {
+          "description": "Agent harness and GUI client for Claude Code, Codex, Antigravity and pi",
+          "homepage": "https://alma.now",
+          "icon": "/nix/store/shbpf324hii4nv82mxz1nj7v7x26gspn-alma-0.4.1806/share/icons/hicolor/256x256/apps/alma.png",
+          "license": [
+            "unfree"
+          ],
+          "local": false,
+          "module": "modules/ai/alma.nix",
+          "pname": "alma",
+          "section": "ai",
+          "version": "0.4.1806"
+        },
+        {
+          "description": "Back up Alma memories, skills, config, and SQLite database",
+          "homepage": null,
+          "icon": null,
+          "license": [],
+          "local": false,
+          "module": "modules/ai/alma.nix",
+          "pname": "alma-backup",
+          "section": "ai",
+          "version": null
+        },
+        {
+          "description": "Incremental read-only memory distiller from Alma chat_threads.db to MEMORY.md",
+          "homepage": null,
+          "icon": null,
+          "license": [],
+          "local": false,
+          "module": "modules/ai/alma.nix",
+          "pname": "alma-memory-distill",
+          "section": "ai",
+          "version": "0.2.0"
+        },
+        {
           "description": "Coding agent CLI with read, bash, edit, write tools and session management",
           "homepage": "https://pi.dev",
           "icon": null,
@@ -1366,7 +1403,7 @@
         {
           "description": "Pick the model each AI coding agent on your machine uses",
           "homepage": "https://usemagpie.ai/",
-          "icon": "/nix/store/4g4p9jxwf66n4sam59i3d2x8jzqk705l-magpie-0.1.5834/share/icons/hicolor/scalable/apps/magpie.svg",
+          "icon": "/nix/store/5rllqfm8mg3nl5d30k54k7s66qsh0mn2-magpie-0.1.5889/share/icons/hicolor/scalable/apps/magpie.svg",
           "license": [
             "mit"
           ],
@@ -1374,7 +1411,7 @@
           "module": "modules/ai/magpie.nix",
           "pname": "magpie",
           "section": "ai",
-          "version": "0.1.5834"
+          "version": "0.1.5889"
         },
         {
           "description": "Run Claude Code in a Linux container with only the current project mounted",
@@ -1410,30 +1447,6 @@
           "local": true,
           "module": "modules/ai/hy-mt2.nix",
           "pname": "hy-mt2-server",
-          "section": "ai",
-          "version": null
-        },
-        {
-          "description": "Agent harness and GUI client for Claude Code, Codex, Antigravity and pi",
-          "homepage": "https://alma.now",
-          "icon": "/nix/store/13nh0d4nvmhw9dg3waa65nz0r1l1dpg9-alma-0.4.1704/share/icons/hicolor/256x256/apps/alma.png",
-          "license": [
-            "unfree"
-          ],
-          "local": true,
-          "module": "modules/ai/alma.nix",
-          "pname": "alma",
-          "section": "ai",
-          "version": "0.4.1704"
-        },
-        {
-          "description": "Back up Alma memories, skills, config, and SQLite database to lynimbus/backup",
-          "homepage": null,
-          "icon": null,
-          "license": [],
-          "local": true,
-          "module": "modules/ai/alma.nix",
-          "pname": "alma-backup",
           "section": "ai",
           "version": null
         },
@@ -1756,5 +1769,5 @@
     "python": "3.14.10",
     "rust": "1.99.1"
   },
-  "total": 112
+  "total": 113
 }
