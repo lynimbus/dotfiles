@@ -1,0 +1,15 @@
+# Rime dictionary
+# encoding: utf-8
+#
+# 雾凇拼音里英文次翻译器（table_translator@melt_eng）的装载表：用
+# rime-qwen-freq 校准词频的 rime_ice.en / rime_ice.en_ext 替换原版
+# en_dicts/en / en_ext。rime_ice.custom.yaml 把 melt_eng/dictionary 指到这里；
+# en_ext 在上，重复词条以它为准（与原版 melt_eng.dict.yaml 的顺序一致）。
+---
+name: melt_eng_qwen
+version: "0.4.1"
+sort: by_weight
+import_tables:
+  - qwen/rime_ice.en_ext
+  - qwen/rime_ice.en
+...
