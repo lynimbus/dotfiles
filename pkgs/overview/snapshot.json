@@ -88,7 +88,7 @@
   },
   "network": {
     "networkManager": true,
-    "openssh": true,
+    "openssh": false,
     "singBox": true
   },
   "programs": {
