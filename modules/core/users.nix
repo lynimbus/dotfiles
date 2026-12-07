@@ -1,7 +1,6 @@
 {
   username,
   homeDirectory,
-  sshPublicKey,
   ...
 }:
 
@@ -11,9 +10,6 @@
     description = username;
     home = homeDirectory;
     hashedPasswordFile = "/var/lib/nixos/user-password-hash";
-    openssh.authorizedKeys.keys = [
-      sshPublicKey
-    ];
     extraGroups = [
       "networkmanager"
       "wheel"
