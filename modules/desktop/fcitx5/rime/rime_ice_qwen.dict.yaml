@@ -1,0 +1,25 @@
+# Rime dictionary
+# encoding: utf-8
+#
+# 雾凇拼音挂 rime-qwen-freq 扩展词库的装载表。rime_ice.custom.yaml 把
+# translator/dictionary 指到这里，原版 rime_ice.dict.yaml 及其 cn_dicts/* 原样
+# 保留（词库名不同，互不覆盖），qwen 校准过的表从 fcitx5-rime 的共享数据目录
+# qwen/ 子目录解析。权重重复的词条以靠上的表生效（雾凇字典头注释）。
+---
+name: rime_ice_qwen
+version: "0.4.1"
+sort: by_weight
+import_tables:
+  - cn_dicts/8105
+  - cn_dicts/base
+  - cn_dicts/ext
+  - cn_dicts/tencent
+  - cn_dicts/others
+  # rime-qwen-freq 校准词库（权重按 Qwen3-14B 词频蒸馏，与基础库同尺度）
+  - qwen/cs_ai
+  - qwen/web_slang
+  - qwen/wanxiang_mixed
+  - qwen/zhwiktionary
+  - qwen/moegirl
+  - qwen/zhwiki
+...

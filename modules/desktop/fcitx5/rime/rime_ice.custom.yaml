@@ -1,0 +1,13 @@
+# 雾凇拼音挂 rime-qwen-freq：octagram 语法模型 + 校准扩展词库。
+#
+# qwen14b-zh-hans.gram 由 librime 的 octagram 插件按 grammar/language 加载
+# （nixpkgs librime 默认启用 octagram，无需 override）；contextual_suggestions
+# 打开后翻译器按上文对候选重新打分。词库装载见 *_qwen.dict.yaml。
+patch:
+  # 主词库换成带 qwen 扩展表的装载表（原 cn_dicts/* 原样保留在表内）。
+  translator/dictionary: rime_ice_qwen
+  # 英文次翻译器换成校准词频的 rime_ice.en / rime_ice.en_ext。
+  melt_eng/dictionary: melt_eng_qwen
+  # 整句上下文建模（librime-octagram）。
+  translator/contextual_suggestions: true
+  grammar/language: qwen14b-zh-hans
