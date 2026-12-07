@@ -1,0 +1,5 @@
+# melt_eng 是独立部署的方案（rime_ice 的 dependencies 拉进来编译）。它自己的
+# translator/dictionary 也要指到 melt_eng_qwen，部署器才会为 melt_eng_qwen 编译
+# .table.bin；rime_ice 方案里 table_translator@melt_eng 才能加载到同一份词库。
+patch:
+  translator/dictionary: melt_eng_qwen
