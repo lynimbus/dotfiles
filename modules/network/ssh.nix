@@ -8,6 +8,10 @@
       PermitRootLogin = "no";
       PasswordAuthentication = false;
       KbdInteractiveAuthentication = false;
+      KexAlgorithms = [
+        "mlkem768x25519-sha256"
+        "sntrup761x25519-sha512"
+      ];
     };
 
     hostKeys = [
@@ -32,6 +36,10 @@
       settings = {
         "*" = {
           addKeysToAgent = "yes";
+          KexAlgorithms = [
+            "mlkem768x25519-sha256"
+            "sntrup761x25519-sha512"
+          ];
         };
         "github.com" = {
           hostname = "github.com";
