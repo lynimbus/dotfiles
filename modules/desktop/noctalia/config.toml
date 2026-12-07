@@ -65,7 +65,6 @@ enabled = true
 schema_version = 2
 widget_order = [
     "m3_cookie_clock",
-    "m3_media",
     "m3_lyrics",
     "m3_resources",
     "m3_calendar",
@@ -90,33 +89,11 @@ type = "lynimbus/m3-expressive:cookie_clock"
 [desktop_widgets.widget.m3_cookie_clock.settings]
 background = false
 
-[desktop_widgets.widget.m3_media]
-box_height = 108.0
-box_width = 336.0
-cx = 731.0
-cy = 842.0
-output = "eDP-1"
-rotation = 0.0
-type = "media_player"
-
-[desktop_widgets.widget.m3_media.settings]
-album_art_background = true
-album_art_blur = 28
-audio_visualizer = true
-background = true
-background_color = "surface"
-background_opacity = 0.86
-background_padding = 12.0
-background_radius = 6.0
-hide_when_no_media = true
-layout = "horizontal"
-shadow = false
-
 [desktop_widgets.widget.m3_lyrics]
 box_height = 0.0
 box_width = 0.0
 cx = 731.0
-cy = 746.0
+cy = 798.0
 output = "eDP-1"
 rotation = 0.0
 type = "noctalia/lyrics:desktop"
