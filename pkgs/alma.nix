@@ -51,6 +51,11 @@ let
     inherit hash;
   };
 
+  readabilitySrc = fetchurl {
+    url = "https://registry.npmjs.org/@mozilla/readability/-/readability-0.6.0.tgz";
+    hash = "sha256-bTw8xQ2tUbVDkl3q3GbVtYzSJi0dWF8q4KRJdWJ62Rk=";
+  };
+
   # The release's two big binaries need different patchelf: 0.15.2 writes a
   # --set-rpath into the ~77MB Go shell that leaves it dying with SIGSEGV,
   # while patchelfUnstable (0.19.x) rewrites it cleanly; on the ~121MB node
@@ -152,6 +157,16 @@ stdenvNoCC.mkDerivation {
     install -Dm755 alma $out/lib/alma/alma
     cp -r alma-server $out/lib/alma/
 
+    # Upstream omits @mozilla/readability from alma-server's bundled node_modules,
+    # causing `alma browser read` (readability-source) to fail with HTTP 500.
+    # Install it declaratively only when absent so upstream inclusion won't collide.
+    if [ ! -e "$out/lib/alma/alma-server/lib/node_modules/@mozilla/readability/Readability.js" ] &&
+       [ ! -e "$out/lib/alma/alma-server/node_modules/@mozilla/readability/Readability.js" ]; then
+      mkdir -p "$out/lib/alma/alma-server/node_modules/@mozilla/readability"
+      tar -xzf ${readabilitySrc} --strip-components=1 --no-same-owner \
+        -C "$out/lib/alma/alma-server/node_modules/@mozilla/readability"
+    fi
+
     # The app's own updater would download a release and rewrite the files
     # under $out, which the store does not allow and which a rebuild has to do
     # anyway. Without the feed file the update check stays off.
@@ -227,6 +242,9 @@ stdenvNoCC.mkDerivation {
     grep -q 'cannot open display' <<<"$gui_out"
 
     $out/bin/alma --help | grep -q '^Alma CLI'
+
+    $out/lib/alma/alma-server/runtime/node --input-type=module -e \
+      "import { createRequire } from 'node:module'; createRequire('$out/lib/alma/alma-server/lib/server.mjs').resolve('@mozilla/readability/Readability.js');"
 
     runHook postInstallCheck
   '';
