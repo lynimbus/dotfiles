@@ -1,5 +1,6 @@
 {
   inputs,
+  lib,
   pkgs,
   username,
   ...
@@ -12,6 +13,12 @@
 
   # Installs qq itself (programs.linuxqq-wayland-fix.qq defaults to pkgs.qq).
   programs.linuxqq-wayland-fix.enable = true;
+
+  # Installs pkgs.todesk (unfree, allowed globally in flake.nix) and registers
+  # todeskd.service; clear wantedBy so the daemon stays stopped at boot and runs
+  # only on demand (`sudo systemctl start todeskd`).
+  services.todesk.enable = true;
+  systemd.services.todeskd.wantedBy = lib.mkForce [ ];
 
   home-manager.users.${username} = {
     programs.zathura = {
@@ -37,6 +44,7 @@
       wechat-uos
       file-roller
       qbittorrent-enhanced
+      rustdesk-flutter
       overview
     ];
   };
