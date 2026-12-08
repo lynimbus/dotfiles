@@ -82,7 +82,7 @@
     "hostname": "nixos",
     "localCount": 10,
     "nixpkgsRev": "c555305",
-    "packageCount": 113,
+    "packageCount": 114,
     "stateVersion": "26.05",
     "system": "x86_64-linux"
   },
@@ -468,6 +468,19 @@
           "pname": "qbittorrent-enhanced",
           "section": "desktop",
           "version": "5.2.3.10"
+        },
+        {
+          "description": "Virtual / remote desktop infrastructure for everyone! Open source TeamViewer / Citrix alternative",
+          "homepage": "https://rustdesk.com",
+          "icon": null,
+          "license": [
+            "agpl3Only"
+          ],
+          "local": false,
+          "module": "modules/desktop/apps.nix",
+          "pname": "rustdesk",
+          "section": "desktop",
+          "version": "1.5.0"
         },
         {
           "description": "Native MyGo desktop app that inspects what this NixOS flake installs and configures",
@@ -1769,5 +1782,5 @@
     "python": "3.14.10",
     "rust": "1.99.1"
   },
-  "total": 113
+  "total": 114
 }
