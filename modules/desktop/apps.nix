@@ -46,6 +46,7 @@
       qbittorrent-enhanced
       rustdesk-flutter
       overview
+      oopz
     ];
   };
 }
