@@ -11,9 +11,9 @@
   # tag is the only version there is to track. `just bump mygo`
   # (nix-update) moves the version, the source hash and vendorHash in
   # lockstep.
-  version ? "0.11.1",
-  hash ? "sha256-nC7QwDhhMMjNg8Mr4ZhxsCtLQC8UmM7/RY3auH1uP/k=",
-  vendorHash ? "sha256-+Ti34tEPAXqrJl4blDi0U2r44vhMh1tVq6FgyvVekjo=",
+  version ? "1.0.0-beta.11",
+  hash ? "sha256-Vwo9cyDGjphj/JGjP+YW/CbeYft53xC1s9upC1InhNM=",
+  vendorHash ? "sha256-+Srqu1s8ejSvahHmhVVPP/UHOz74FFBYAGy+BDWc+mE=",
 }:
 
 let
@@ -65,7 +65,16 @@ buildGoModule {
   doInstallCheck = true;
   nativeInstallCheckInputs = [ versionCheckHook ];
 
-  passthru.bump = [ ];
+  # Upstream is mid a 1.0.0 prerelease cycle with no stable release after
+  # 0.11.1, so the channel is "latest release, prereleases allowed":
+  # --version=unstable only stops nix-update filtering prereleases out, and
+  # a stable tag still wins when it is newest, so unlike sing-box there is
+  # no channel-locking regex. --build reruns versionCheckHook at bump time,
+  # so a broken beta fails the bump rather than the next switch.
+  passthru.bump = [
+    "--version=unstable"
+    "--build"
+  ];
 
   meta = {
     description = "CLI that scaffolds, develops and packages MyGo desktop apps";
