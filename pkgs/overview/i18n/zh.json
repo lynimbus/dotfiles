@@ -218,7 +218,6 @@
   "descriptions": {
     "magpie": "本地网关，为每个 AI 编码工具挑选模型",
     "pi": "支持多模型与 TypeScript 扩展的终端编码智能体",
-    "rtk": "在命令输出交给模型前进行压缩以节省 token 的命令行代理",
     "antigravity-cli": "Google 的 Antigravity 终端智能体客户端",
     "kero": "面向编码智能体的原生终端，会话比窗口活得更久",
     "blackhole": "把 Claude Code 关进只挂载当前项目目录的容器里运行",
