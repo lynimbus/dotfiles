@@ -17,6 +17,7 @@ let
       "npm:@aliou/pi-processes"
       "npm:@ff-labs/pi-fff"
       "npm:pi-web-access"
+      "npm:pi-autoresearch"
     ];
   };
 in
