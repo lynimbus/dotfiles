@@ -25,10 +25,9 @@ in
     { lib, ... }:
     {
       # pi (from the upstream flake) keeps settings, sessions, extensions, and npm
-      # packages in ~/.pi/agent. rtk on PATH serves extensions/rtk.ts.
+      # packages in ~/.pi/agent.
       home.packages = [
         pkgs.pi
-        pkgs.rtk
       ];
 
       # Upstream pi is store-managed, so suppress npm update checks at startup.
