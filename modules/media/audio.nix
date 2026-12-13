@@ -34,19 +34,29 @@
                 }
                 {
                   type = ladspa
+                  name = mic_gain
+                  plugin = "${pkgs.ladspaPlugins}/lib/ladspa/amp_1181.so"
+                  label = amp
+                  control = {
+                    "Amps gain (dB)" = 10.0
+                  }
+                }
+                {
+                  type = ladspa
                   name = gain_control
                   plugin = "${pkgs.ladspaPlugins}/lib/ladspa/dyson_compress_1403.so"
                   label = dysonCompress
                   control = {
-                    "Peak limit (dB)" = -6.0
+                    "Peak limit (dB)" = -3.0
                     "Release time (s)" = 0.4
-                    "Fast compression ratio" = 0.3
-                    "Compression ratio" = 0.3
+                    "Fast compression ratio" = 0.4
+                    "Compression ratio" = 0.4
                   }
                 }
               ]
               links = [
-                { output = "rnnoise:Output" input = "gain_control:Input" }
+                { output = "rnnoise:Output" input = "mic_gain:Input" }
+                { output = "mic_gain:Output" input = "gain_control:Input" }
               ]
               inputs = [ "rnnoise:Input" ]
               outputs = [ "gain_control:Output" ]
