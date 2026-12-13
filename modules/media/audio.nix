@@ -23,40 +23,47 @@
               nodes = [
                 {
                   type = ladspa
+                  name = rnnoise
+                  plugin = "${pkgs.rnnoise-plugin}/lib/ladspa/librnnoise_ladspa.so"
+                  label = noise_suppressor_mono
+                  control = {
+                    "VAD Threshold (%)" = 50.0
+                    "VAD Grace Period (ms)" = 200
+                    "Retroactive VAD Grace (ms)" = 0
+                  }
+                }
+                {
+                  type = ladspa
                   name = gain_control
                   plugin = "${pkgs.ladspaPlugins}/lib/ladspa/dyson_compress_1403.so"
                   label = dysonCompress
                   control = {
                     "Peak limit (dB)" = -6.0
-                    "Release time (s)" = 0.2
-                    "Fast compression ratio" = 0.6
-                    "Compression ratio" = 0.6
-                  }
-                }
-                {
-                  type = ladspa
-                  name = rnnoise
-                  plugin = "${pkgs.rnnoise-plugin}/lib/ladspa/librnnoise_ladspa.so"
-                  label = noise_suppressor_mono
-                  control = {
-                    "VAD Threshold (%)" = 80.0
-                    "VAD Grace Period (ms)" = 200
-                    "Retroactive VAD Grace (ms)" = 0
+                    "Release time (s)" = 0.4
+                    "Fast compression ratio" = 0.3
+                    "Compression ratio" = 0.3
                   }
                 }
               ]
+              links = [
+                { output = "rnnoise:Output" input = "gain_control:Input" }
+              ]
+              inputs = [ "rnnoise:Input" ]
+              outputs = [ "gain_control:Output" ]
             }
+
+            audio.rate = 48000
+            audio.channels = 1
+            audio.position = [ MONO ]
 
             capture.props = {
               node.name = capture.rnnoise_source
               node.passive = true
-              audio.rate = 48000
             }
 
             playback.props = {
               node.name = rnnoise_source
               media.class = Audio/Source
-              audio.rate = 48000
             }
           }
         }
