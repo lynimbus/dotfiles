@@ -8,7 +8,6 @@
 
     programs.alma = {
       enable = true;
-      autostart.enable = true;
       backup.enable = true;
       memory.enable = true;
     };
