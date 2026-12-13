@@ -61,6 +61,11 @@
       url = "git+https://github.com/lynimbus/alma.nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    obelisk = {
+      url = "github:tommy0103/obelisk";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =

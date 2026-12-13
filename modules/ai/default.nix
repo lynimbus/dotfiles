@@ -5,6 +5,7 @@
     ./blackhole.nix
     ./hy-mt2.nix
     ./alma.nix
+    ./obelisk.nix
     ./tools.nix
   ];
 }

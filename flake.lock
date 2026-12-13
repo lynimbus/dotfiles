@@ -399,6 +399,26 @@
         "type": "github"
       }
     },
+    "obelisk": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797116344,
+        "narHash": "sha256-C2dFyI8ulGE9JsvCC2yxZPLWHs3gtSldWEAuVSMGI9c=",
+        "owner": "tommy0103",
+        "repo": "obelisk",
+        "rev": "b0847c1e79bad6321407fa7b60a0543e9d6b1edd",
+        "type": "github"
+      },
+      "original": {
+        "owner": "tommy0103",
+        "repo": "obelisk",
+        "type": "github"
+      }
+    },
     "pi": {
       "inputs": {
         "nixpkgs": [
@@ -434,6 +454,7 @@
         "nixpkgs": "nixpkgs_3",
         "noctalia": "noctalia",
         "noctalia-greeter": "noctalia-greeter",
+        "obelisk": "obelisk",
         "pi": "pi",
         "umbriel": "umbriel"
       }
