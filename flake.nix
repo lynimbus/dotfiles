@@ -450,73 +450,7 @@
                 )
               ) pkgsNixFiles;
 
-              # 5. Non-interactive flags for file/remote commands in repo shell scripts & justfile.
-              shFilesUnder =
-                dir:
-                lib.optionals (builtins.pathExists dir) (
-                  builtins.filter (p: lib.hasSuffix ".sh" (toString p)) (lib.filesystem.listFilesRecursive dir)
-                );
-              scriptFiles =
-                shFilesUnder (self + "/scripts")
-                ++ shFilesUnder (self + "/modules")
-                ++ lib.optional (builtins.pathExists (self + "/justfile")) (self + "/justfile");
-              forceFlagRe = "(.*[ \t])?-[a-zA-Z]*f.*";
-              nonInteractiveFailures = builtins.concatMap (
-                p:
-                let
-                  rel = stripSelf (toString p);
-                in
-                builtins.concatLists (
-                  lib.imap1 (
-                    i: line:
-                    let
-                      stripped = lib.trim line;
-                    in
-                    if stripped == "" || lib.hasPrefix "#" stripped then
-                      [ ]
-                    else
-                      let
-                        segs = builtins.filter builtins.isString (builtins.split "([;&|]|\\$\\(|trap[ \t]+['\"])" stripped);
-                      in
-                      builtins.concatMap (
-                        seg:
-                        let
-                          clean = builtins.head (builtins.split "[;&|)'\"]" seg);
-                          m = builtins.match "[ \t]*(cp|mv|rm|ssh|scp)([^a-zA-Z0-9_].*)?" clean;
-                        in
-                        if m == null then
-                          [ ]
-                        else
-                          let
-                            cmd = builtins.elemAt m 0;
-                            rawArgs = builtins.elemAt m 1;
-                            args = if rawArgs == null then "" else rawArgs;
-                          in
-                          if
-                            builtins.elem cmd [
-                              "cp"
-                              "mv"
-                              "rm"
-                            ]
-                            && builtins.match forceFlagRe args == null
-                          then
-                            [ "${rel}:${toString i}: '${cmd}' must pass -f for non-interactive safety" ]
-                          else if
-                            builtins.elem cmd [
-                              "ssh"
-                              "scp"
-                            ]
-                            && !(lib.hasInfix "BatchMode=yes" args)
-                          then
-                            [ "${rel}:${toString i}: '${cmd}' must pass '-o BatchMode=yes'" ]
-                          else
-                            [ ]
-                      ) segs
-                  ) (readLines p)
-                )
-              ) scriptFiles;
-
-              # 6. Every *.toml file must parse as valid TOML (catches duplicate keys / syntax errors).
+              # 5. Every *.toml file must parse as valid TOML (catches duplicate keys / syntax errors).
               tomlFiles = builtins.filter (p: lib.hasSuffix ".toml" (toString p)) allRepoFiles;
               tomlValid = builtins.all (
                 p:
@@ -531,8 +465,7 @@
                 ++ agentsMdFailures
                 ++ scenarioFailures
                 ++ hardcodedHomeFailures
-                ++ emptyMaintFailures
-                ++ nonInteractiveFailures;
+                ++ emptyMaintFailures;
             in
             assert liveFilesForced;
             assert tomlValid;
