@@ -6,7 +6,6 @@
 
 let
   ownedSettings = (pkgs.formats.json { }).generate "pi-owned-settings.json" {
-    enableAnalytics = false;
     quietStartup = "header";
     defaultTools = [
       "+codemode"
