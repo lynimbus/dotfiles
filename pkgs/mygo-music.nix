@@ -35,6 +35,8 @@ buildMyGoApp {
     ;
   packageName = "MyGo Music";
   packageIdentifier = "dev.egoist.music";
+  # 0.1.27 moved the MyGo runtime to GTK 4 and WebKitGTK 6.0.
+  useGtk4 = true;
   tarballResources = [
     "icon.png"
     "mygo-music.png"

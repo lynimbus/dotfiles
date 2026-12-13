@@ -8,6 +8,7 @@
   imagemagick,
   makeWrapper,
   wrapGAppsHook3,
+  wrapGAppsHook4,
   alsa-lib,
   at-spi2-atk,
   at-spi2-core,
@@ -19,6 +20,8 @@
   glib-networking,
   gtk-layer-shell,
   gtk3,
+  gtk4,
+  gtk4-layer-shell,
   harfbuzz,
   hicolor-icon-theme,
   libayatana-appindicator,
@@ -30,35 +33,53 @@
   pango,
   shared-mime-info,
   webkitgtk_4_1,
+  webkitgtk_6_0,
 }:
 
 let
   # MyGo loads GTK, WebKit, audio, and tray libraries via purego/dlopen rather
   # than DT_NEEDED, so they must live on the binary's rpath via runtimeDependencies.
-  defaultRuntimeLibs = map lib.getLib [
-    alsa-lib
-    at-spi2-atk
-    at-spi2-core
-    cairo
-    fontconfig
-    freetype
-    gdk-pixbuf
-    glib
-    glib-networking
-    gtk-layer-shell
-    gtk3
-    harfbuzz
-    hicolor-icon-theme
-    libayatana-appindicator
-    libepoxy
-    libpulseaudio
-    libsecret
-    libx11
-    libxtst
-    pango
-    shared-mime-info
-    webkitgtk_4_1
-  ];
+  # GTK 3 and GTK 4 expose different sonames, layer-shell variants, and WebKit
+  # ABIs, so each app picks one generation with useGtk4.
+  runtimeLibsFor =
+    useGtk4:
+    map lib.getLib (
+      [
+        alsa-lib
+        at-spi2-core
+        cairo
+        fontconfig
+        freetype
+        gdk-pixbuf
+        glib
+        glib-networking
+        harfbuzz
+        hicolor-icon-theme
+        libayatana-appindicator
+        libepoxy
+        libpulseaudio
+        libsecret
+        libx11
+        libxtst
+        pango
+        shared-mime-info
+      ]
+      ++ (
+        if useGtk4 then
+          [
+            gtk4
+            gtk4-layer-shell
+            webkitgtk_6_0
+          ]
+        else
+          [
+            at-spi2-atk
+            gtk-layer-shell
+            gtk3
+            webkitgtk_4_1
+          ]
+      )
+    );
 in
 {
   pname,
@@ -69,7 +90,8 @@ in
   packageIdentifier,
   subPackages ? [ "." ],
   extraLdflags ? [ ],
-  runtimeLibs ? defaultRuntimeLibs,
+  useGtk4 ? false,
+  runtimeLibs ? runtimeLibsFor useGtk4,
   extraNativeBuildInputs ? [ ],
   tarball ? null,
   tarballResources ? [ ],
@@ -88,6 +110,7 @@ let
     "packageName"
     "packageIdentifier"
     "extraLdflags"
+    "useGtk4"
     "runtimeLibs"
     "extraNativeBuildInputs"
     "tarball"
@@ -99,6 +122,8 @@ let
   tarballCopyArgs = lib.concatMapStringsSep " " (
     r: ''"$TMPDIR"/${lib.escapeShellArg r}''
   ) tarballResources;
+
+  wrapGAppsHook = if useGtk4 then wrapGAppsHook4 else wrapGAppsHook3;
 in
 buildGoModule (
   {
@@ -125,7 +150,7 @@ buildGoModule (
     nativeBuildInputs = [
       autoPatchelfHook
       makeWrapper
-      wrapGAppsHook3
+      wrapGAppsHook
     ]
     ++ lib.optional (tarball != null) imagemagick
     ++ extraNativeBuildInputs;
