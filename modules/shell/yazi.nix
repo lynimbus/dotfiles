@@ -25,7 +25,6 @@
           smart-enter
           chmod
           mount
-          restore
           git
           mediainfo
           piper
