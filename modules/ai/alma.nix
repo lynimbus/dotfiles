@@ -12,6 +12,7 @@
       memory = {
         enable = true;
         cold.obeliskDbPath = "~/.obelisk/obelisk.sqlite";
+        mcp.configureAlmaMemory.enable = true;
       };
     };
   };
