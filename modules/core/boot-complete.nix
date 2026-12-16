@@ -45,6 +45,13 @@ in
       # blessing. The retry loop covers the units that start in parallel.
       unitConfig.DefaultDependencies = false;
 
+      # A switch must not restart this: restarting it bounces
+      # boot-complete.target, which pulls systemd-bless-boot.service back up
+      # to bless the boot that already finished. If the entry of the running
+      # generation was since pruned from the ESP (configurationLimit), the
+      # blessing fails and aborts the whole switch.
+      restartIfChanged = false;
+
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
@@ -52,5 +59,22 @@ in
         TimeoutStartSec = "90s";
       };
     };
+
+    # A switch that reactivates sysinit units re-reaches boot-complete.target,
+    # which re-runs this unit. `systemd-bless-boot good` renames the counter
+    # file systemd-boot named in LoaderBootCountPath away, so on every run
+    # after the first it exits 1 ("Can't find boot counter source file"), as it
+    # also does when configurationLimit pruned the running entry.
+    # switch-to-configuration turns any failed unit into a failed switch. Skip
+    # when the counter file is gone: there is nothing left to bless.
+    systemd.services.systemd-bless-boot.serviceConfig.ExecCondition =
+      pkgs.writeShellScript "bless-boot-condition" ''
+        set -eu
+        countPath=/sys/firmware/efi/efivars/LoaderBootCountPath-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
+        [ -r "$countPath" ] || exit 1
+        # Four bytes of EFI attributes, then a NUL-terminated path with `\'.
+        entry=$(tail -c +5 "$countPath" | tr -d '\0' | sed 's|\\|/|g')
+        [ -e "${config.boot.loader.efi.efiSysMountPoint}$entry" ]
+      '';
   };
 }
