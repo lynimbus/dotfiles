@@ -6,9 +6,7 @@
 }:
 
 let
-  umbriel = inputs.umbriel.packages.${pkgs.stdenv.hostPlatform.system}.default.overrideAttrs (old: {
-    patches = (old.patches or [ ]) ++ [ ./squircle-corners.patch ];
-  });
+  umbriel = inputs.umbriel.packages.${pkgs.stdenv.hostPlatform.system}.default;
 in
 {
   imports = [
