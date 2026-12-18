@@ -5,11 +5,11 @@
   fetchurl,
   # The release archive supplies icons and mygo-music.desktop.
   # `just bump mygo-music` (nix-update --custom-dep tarball) moves all hashes together.
-  version ? "0.1.26",
-  hash ? "sha256-mZAOGMnOSLmxR61iEjt7pp0TosA0oBwMel9xvuQHyws=",
+  version ? "0.1.27",
+  hash ? "sha256-Lq1DJPyPB53yysg06Kh6ISQQk8rbS9VhWrOKIITaJ8w=",
   archiveSuffix ? "linux-amd64",
-  archiveHash ? "sha256-iy7D/U7xhP9vt/RhTdSPGQcap7j3U5LKiD87QpKl2kA=",
-  vendorHash ? "sha256-CgAnPtjfDxOxjVvIG8zvMXwbrqjhF3spEqXEagQSIvE=",
+  archiveHash ? "sha256-QIt7jaCBLZ3rFHHhbFapbGjytKaGgVCJF50ICjA5LI0=",
+  vendorHash ? "sha256-hok43kzWevHpztEFCvWChfymeIhaQ1Jbvlj+ZaJ858A=",
 }:
 
 let
