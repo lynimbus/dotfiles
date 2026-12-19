@@ -144,9 +144,10 @@ stdenv.mkDerivation {
   '';
 
   # wrapGAppsHook3 provides makeBinaryWrapper, which cannot expand the shell
-  # variables in --add-flags, hence makeShellWrapper.
+  # variables in --add-flags, hence makeShellWrapper. Upstream ships the binary
+  # as antigravity-app since 2.42.0.
   postFixup = ''
-    makeShellWrapper $out/share/antigravity/antigravity $out/bin/antigravity \
+    makeShellWrapper $out/share/antigravity/antigravity-app $out/bin/antigravity \
       "''${gappsWrapperArgs[@]}" \
       --add-flags "\''${NIXOS_OZONE_WL:+\''${WAYLAND_DISPLAY:+--ozone-platform-hint=auto --enable-features=WaylandWindowDecorations}}"
   '';
