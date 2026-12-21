@@ -42,15 +42,12 @@
   };
 
   fileSystems."/mnt/data" = {
-    device = "/dev/disk/by-uuid/466A71B2AC3E8697";
-    fsType = "ntfs3";
+    device = "/dev/disk/by-uuid/fa95be55-f27f-4806-b109-8616fbdffcb3";
+    fsType = "btrfs";
     options = [
-      "uid=1000"
-      "gid=100"
-      "windows_names"
-      "nofail"
+      "compress=zstd:3"
       "noatime"
-      "prealloc"
+      "nofail"
     ];
   };
 
