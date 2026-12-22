@@ -32,6 +32,7 @@
     device = "/dev/disk/by-uuid/24224C5D224C3658";
     fsType = "ntfs3";
     options = [
+      "ro"
       "uid=1000"
       "gid=100"
       "windows_names"
