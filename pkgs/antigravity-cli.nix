@@ -2,33 +2,35 @@
   lib,
   stdenvNoCC,
   fetchurl,
+  autoPatchelfHook,
   versionCheckHook,
   # The version and the archive hash come from the same release tag;
   # "just bump antigravity-cli" (nix-update) rewrites these literals together.
   # nixpkgs carries this package too, but its version trails upstream's latest
   # release, and overlay.nix replaces the nixpkgs attribute in place.
-  version ? "1.6.1",
-  hash ? "sha256-Dlsi2StLEZiqXQTEgMKa8uY8W0Cl21HOI6hU5ebPidg=",
+  version ? "1.6.2",
+  hash ? "sha256-XSeysl+KFCgVv0Etmgu95eDLpIOfBGFuYDLxQrGQc2o=",
 }:
 
 stdenvNoCC.mkDerivation {
   pname = "antigravity-cli";
   inherit version;
 
-  # Upstream publishes the same build three ways. The glibc asset is a
-  # dynamically linked ELF that needs patchelf against the store; the musl asset
-  # is one static ELF that runs as it is. The archive holds a single file named
-  # antigravity, which upstream's install.sh puts on PATH as agy.
+  # Upstream publishes a single dynamically linked glibc ELF per platform, so
+  # patchelf is needed to point it at the store. The archive holds one file
+  # named antigravity, which upstream's install.sh puts on PATH as agy.
   #
   # --build is what bump-packages.sh asks for on a release-asset package: a
   # fetchurl src carries no rev, so nix-update re-fetches on every run and only
   # the build proves the new hash and the version check.
   src = fetchurl {
-    url = "https://github.com/google-antigravity/antigravity-cli/releases/download/${version}/agy_cli_linux_x64_musl.tar.gz";
+    url = "https://github.com/google-antigravity/antigravity-cli/releases/download/${version}/agy_cli_linux_x64.tar.gz";
     inherit hash;
   };
 
   sourceRoot = ".";
+
+  nativeBuildInputs = [ autoPatchelfHook ];
 
   dontConfigure = true;
   dontBuild = true;
