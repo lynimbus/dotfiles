@@ -20,39 +20,6 @@
         "type": "github"
       }
     },
-    "alma-nix": {
-      "inputs": {
-        "alma-release": "alma-release",
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1797562933,
-        "narHash": "sha256-2JLAGtwi2GccmbIexj5+T/E9mf9EEa1ThgnNt79BaIg=",
-        "ref": "refs/heads/main",
-        "rev": "9c9ec8298b974b4b078dfb1f58f11fdae2f8fa37",
-        "revCount": 14,
-        "type": "git",
-        "url": "https://github.com/lynimbus/alma.nix"
-      },
-      "original": {
-        "type": "git",
-        "url": "https://github.com/lynimbus/alma.nix"
-      }
-    },
-    "alma-release": {
-      "flake": false,
-      "locked": {
-        "narHash": "sha256-UuuUaIKOH+dJiCMzFc1axkqMRVAZ9CsRfVC/y97ADs4=",
-        "type": "file",
-        "url": "https://updates.alma.now/latest-linux.yml"
-      },
-      "original": {
-        "type": "file",
-        "url": "https://updates.alma.now/latest-linux.yml"
-      }
-    },
     "flake-compat": {
       "flake": false,
       "locked": {
@@ -483,7 +450,6 @@
     "root": {
       "inputs": {
         "agent-memory": "agent-memory",
-        "alma-nix": "alma-nix",
         "home-manager": "home-manager",
         "linuxqq-wayland-fix": "linuxqq-wayland-fix",
         "luciole": "luciole",

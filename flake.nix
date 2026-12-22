@@ -57,11 +57,6 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    alma-nix = {
-      url = "git+https://github.com/lynimbus/alma.nix";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-
     agent-memory = {
       url = "github:lynimbus/agent-memory";
       inputs.nixpkgs.follows = "nixpkgs";
