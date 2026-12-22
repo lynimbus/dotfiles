@@ -62,6 +62,11 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    agent-memory = {
+      url = "github:lynimbus/agent-memory";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     obelisk = {
       url = "github:tommy0103/obelisk";
       inputs.nixpkgs.follows = "nixpkgs";
