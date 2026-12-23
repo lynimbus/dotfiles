@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -525,5 +526,254 @@ func TestAutoTranslateDescriptionsAndCache(t *testing.T) {
 	origPkg := Package{Pname: "synthetic-auto-pkg", Description: &enDesc, Section: "shell"}
 	if got := tr2.Describe("zh", origPkg); got != "用于测试的命令行工具" {
 		t.Fatalf("expected cached translation after reload, got %q", got)
+	}
+}
+
+func assertNoSkippedHeadingLevels(t *testing.T, label string, headings []ui.AccessInfo) {
+	t.Helper()
+	if len(headings) == 0 {
+		t.Fatalf("%s: expected at least one RoleHeading node", label)
+	}
+	if headings[0].Level != 1 {
+		t.Errorf("%s: first heading %q has level %d, want 1", label, headings[0].Name, headings[0].Level)
+	}
+	for i := 1; i < len(headings); i++ {
+		prev, curr := headings[i-1], headings[i]
+		if curr.Level < 1 || curr.Level > 6 {
+			t.Errorf("%s: heading %q has invalid level %d", label, curr.Name, curr.Level)
+		}
+		if curr.Level > prev.Level+1 {
+			t.Errorf("%s: skipped heading level from H%d (%q) to H%d (%q)",
+				label, prev.Level, prev.Name, curr.Level, curr.Name)
+		}
+	}
+}
+
+func TestAccessibilityHeadingsAndLandmarks(t *testing.T) {
+	for _, vp := range []struct {
+		name string
+		w, h int
+	}{
+		{"wide-1280", 1280, 900},
+		{"narrow-720", 720, 900},
+	} {
+		t.Run(vp.name, func(t *testing.T) {
+			app := mustTestApp(t)
+			tt := ui.NewTesterWith(app.view, vp.w, vp.h, ui.TesterOptions{
+				Preferences: ui.Preferences{ReduceMotion: true},
+			})
+
+			checkLandmarks := func(viewName string) []ui.AccessInfo {
+				all := tt.AccessAll()
+				counts := map[ui.Role]int{}
+				var navLabels []string
+				for _, n := range all {
+					counts[n.Role]++
+					if n.Role == ui.RoleNavigation {
+						navLabels = append(navLabels, n.Name)
+					}
+				}
+				for _, role := range []ui.Role{ui.RoleNavigation, ui.RoleMain, ui.RoleSearch, ui.RoleContentInfo, ui.RoleRegion, ui.RoleStatus} {
+					if counts[role] < 1 {
+						t.Errorf("%s/%s: expected at least 1 node with role %v, got 0", vp.name, viewName, role)
+					}
+				}
+				if len(navLabels) == 0 || navLabels[0] == "" {
+					t.Errorf("%s/%s: expected RoleNavigation landmark to have a localized label", vp.name, viewName)
+				}
+				return all
+			}
+
+			// Packages view: H1 page title + H2 section titles, no skipped levels.
+			pkgNodes := checkLandmarks("packages")
+			var pkgHeadings []ui.AccessInfo
+			pkgLevels := map[int]int{}
+			for _, n := range pkgNodes {
+				if n.Role == ui.RoleHeading {
+					pkgHeadings = append(pkgHeadings, n)
+					pkgLevels[n.Level]++
+				}
+			}
+			assertNoSkippedHeadingLevels(t, vp.name+"/packages", pkgHeadings)
+			if pkgLevels[1] != 1 {
+				t.Errorf("%s/packages: expected 1 H1 heading, got %d", vp.name, pkgLevels[1])
+			}
+			if pkgLevels[2] < 1 {
+				t.Errorf("%s/packages: expected >= 1 H2 section headings, got %d", vp.name, pkgLevels[2])
+			}
+
+			// Settings view: H1 page title + H2 scenario titles + H3 panel titles, no skipped levels.
+			app.viewMode = viewSettings
+			tt.Frame()
+			setNodes := checkLandmarks("settings")
+			var setHeadings []ui.AccessInfo
+			setLevels := map[int]int{}
+			for _, n := range setNodes {
+				if n.Role == ui.RoleHeading {
+					setHeadings = append(setHeadings, n)
+					setLevels[n.Level]++
+				}
+			}
+			assertNoSkippedHeadingLevels(t, vp.name+"/settings", setHeadings)
+			if setLevels[1] != 1 {
+				t.Errorf("%s/settings: expected 1 H1 heading, got %d", vp.name, setLevels[1])
+			}
+			if setLevels[2] < 1 {
+				t.Errorf("%s/settings: expected >= 1 H2 scenario headings, got %d", vp.name, setLevels[2])
+			}
+			if setLevels[3] < 14 {
+				t.Errorf("%s/settings: expected >= 14 H3 panel headings, got %d", vp.name, setLevels[3])
+			}
+		})
+	}
+
+	// Detail Sheet modal exposes RoleDialog and an H2 heading for pkg.Pname.
+	app := mustTestApp(t)
+	tt := ui.NewTesterWith(app.view, 1280, 900, ui.TesterOptions{
+		Preferences: ui.Preferences{ReduceMotion: true},
+	})
+	pkg := app.snap.Sections[0].Items[0]
+	app.selectedPkg = &pkg
+	app.sheetOpenAt = tt.Now()
+	tt.Frame()
+
+	if _, ok := tt.AccessByRole(ui.RoleDialog, pkg.Pname); !ok {
+		t.Fatalf("detail sheet: expected RoleDialog labeled %q", pkg.Pname)
+	}
+	h, ok := tt.AccessByRole(ui.RoleHeading, pkg.Pname)
+	if !ok {
+		t.Fatalf("detail sheet: expected RoleHeading labeled %q", pkg.Pname)
+	}
+	if h.Level != 2 {
+		t.Errorf("detail sheet: heading %q level = %d, want 2", h.Name, h.Level)
+	}
+}
+
+func TestAccessibilityIslandProgressAndLiveRegions(t *testing.T) {
+	app := mustTestApp(t)
+	tt := ui.NewTesterWith(app.view, 1280, 900, ui.TesterOptions{
+		Preferences: ui.Preferences{ReduceMotion: true},
+	})
+
+	// Expand Caramel Island and verify RoleProgress bounds and labels.
+	islandLabel := app.snap.Meta.Hostname + " status island"
+	if err := tt.Click(islandLabel); err != nil {
+		t.Fatalf("click island to expand: %v", err)
+	}
+	if !app.island.expanded {
+		t.Fatalf("expected island to be expanded")
+	}
+
+	prog, ok := tt.AccessByRole(ui.RoleProgress, "")
+	if !ok {
+		t.Fatalf("expanded island: expected RoleProgress node in accessibility tree")
+	}
+	if prog.Min != 0 || prog.Max != float64(app.snap.Meta.PackageCount) || prog.Now != float64(app.snap.Meta.LocalCount) {
+		t.Errorf("expanded island: RoleProgress range = [%.0f, %.0f] now=%.0f, want [0, %d] now=%d",
+			prog.Min, prog.Max, prog.Now, app.snap.Meta.PackageCount, app.snap.Meta.LocalCount)
+	}
+	if prog.Name == "" || prog.Value == "" {
+		t.Errorf("expanded island: RoleProgress missing Name (%q) or Value (%q)", prog.Name, prog.Value)
+	}
+
+	// Collapse island before testing live announcements.
+	tt.Key(0, ui.KeyEscape)
+	if app.island.expanded {
+		t.Fatalf("expected island collapsed after Escape")
+	}
+
+	// Enable screen reader tracking and clear initial state.
+	tt.UseScreenReader()
+	if got := tt.Announcements(); len(got) != 0 {
+		t.Fatalf("expected no initial announcements, got %v", got)
+	}
+	if got := tt.Alerts(); len(got) != 0 {
+		t.Fatalf("expected no initial alerts, got %v", got)
+	}
+
+	// 1. Copy action populates Announcements via RoleStatus (and not Alerts).
+	nixTileLabel := app.snap.Meta.NixpkgsRev + " " + app.t("tile.nixpkgs", nil)
+	if err := tt.Click(nixTileLabel); err != nil {
+		t.Fatalf("click nixpkgs tile %q: %v", nixTileLabel, err)
+	}
+	wantCopied := app.t("island.copied", map[string]any{"text": app.snap.Meta.NixpkgsRev})
+	if got := tt.Announcements(); !slices.Contains(got, wantCopied) {
+		t.Fatalf("copy notice: expected Announcements to contain %q, got %v", wantCopied, got)
+	}
+	if got := tt.Alerts(); len(got) != 0 {
+		t.Fatalf("copy notice: expected no Alerts, got %v", got)
+	}
+
+	// 2. Refresh success announces progress then completion via RoleStatus.
+	done := make(chan struct{}, 1)
+	release := make(chan struct{})
+	updated := *app.snap
+	app.refreshFunc = func(ctx context.Context) (*Snapshot, error) {
+		<-release
+		return &updated, nil
+	}
+	app.onRefreshDone = func() {
+		done <- struct{}{}
+	}
+	if err := tt.Click(app.t("toolbar.refresh", nil)); err != nil {
+		t.Fatalf("click refresh button: %v", err)
+	}
+	wantRefreshing := app.t("toolbar.refreshing", nil)
+	if got := tt.Announcements(); !slices.Contains(got, wantRefreshing) {
+		t.Fatalf("refresh start: expected Announcements to contain %q, got %v", wantRefreshing, got)
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("refresh success did not finish")
+	}
+	tt.Frame()
+	wantDone := app.t("island.refreshDone", map[string]any{"count": updated.Meta.PackageCount})
+	if got := tt.Announcements(); !slices.Contains(got, wantDone) {
+		t.Fatalf("refresh done: expected Announcements to contain %q, got %v", wantDone, got)
+	}
+	if got := tt.Alerts(); len(got) != 0 {
+		t.Fatalf("refresh done: expected no Alerts, got %v", got)
+	}
+
+	// 3. Refresh failure populates Alerts via RoleAlert (and not Announcements).
+	failRelease := make(chan struct{})
+	app.refreshFunc = func(ctx context.Context) (*Snapshot, error) {
+		<-failRelease
+		return nil, errors.New("nix eval failed")
+	}
+	if err := tt.Click(app.t("toolbar.refresh", nil)); err != nil {
+		t.Fatalf("click refresh button for failure: %v", err)
+	}
+	_ = tt.Announcements() // consume "Evaluating flake…"
+	close(failRelease)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("refresh failure did not finish")
+	}
+	tt.Frame()
+	wantFailed := app.t("island.refreshFailed", nil)
+	if got := tt.Alerts(); !slices.Contains(got, wantFailed) {
+		t.Fatalf("refresh failure: expected Alerts to contain %q, got %v", wantFailed, got)
+	}
+	if got := tt.Announcements(); len(got) != 0 {
+		t.Fatalf("refresh failure: expected no Announcements, got %v", got)
+	}
+
+	// 4. Copying inside the modal Detail Sheet still announces via RoleStatus.
+	pkg := app.snap.Sections[0].Items[0]
+	app.selectedPkg = &pkg
+	app.sheetOpenAt = tt.Now()
+	tt.Frame()
+	_ = tt.Announcements()
+	_ = tt.Alerts()
+	if err := tt.Click(app.t("detail.copyName", nil)); err != nil {
+		t.Fatalf("click detail copyName: %v", err)
+	}
+	wantDetailCopied := app.t("island.copied", map[string]any{"text": pkg.Pname})
+	if got := tt.Announcements(); !slices.Contains(got, wantDetailCopied) {
+		t.Fatalf("detail copy: expected Announcements to contain %q, got %v", wantDetailCopied, got)
 	}
 }

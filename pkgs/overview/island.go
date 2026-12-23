@@ -50,6 +50,13 @@ func springStep(x, v, goal, k, z, dt float64) (float64, float64) {
 	return goal + off*decay, ((-d*wd*s + b*wd*c) - z*w*off) * decay
 }
 
+type noticeSeverity uint8
+
+const (
+	noticeInfo noticeSeverity = iota
+	noticeError
+)
+
 // CaramelIsland implements the floating top status capsule using three
 // analytical damped springs (width, height, corner radius).
 type CaramelIsland struct {
@@ -68,8 +75,9 @@ type CaramelIsland struct {
 	lastTick time.Time
 
 	// Transient pill message (e.g., copy confirmation or refresh status).
-	noticeText  string
-	noticeUntil time.Time
+	noticeText     string
+	noticeUntil    time.Time
+	noticeSeverity noticeSeverity
 }
 
 func newCaramelIsland() *CaramelIsland {
@@ -137,6 +145,7 @@ func (is *CaramelIsland) Step(c *ui.Context) {
 	now := c.Now()
 	if is.noticeText != "" && !is.noticeUntil.IsZero() && now.After(is.noticeUntil) {
 		is.noticeText = ""
+		is.noticeSeverity = noticeInfo
 		if !is.expanded {
 			is.To(is.bean, false, c.Preferences().ReduceMotion, now)
 		}
@@ -243,14 +252,31 @@ func (is *CaramelIsland) ContentAlpha() float32 {
 }
 
 func (is *CaramelIsland) Flash(c *ui.Context, text string, dur time.Duration, reduceMotion bool) {
+	is.FlashSeverity(c, text, noticeInfo, dur, reduceMotion)
+}
+
+func (is *CaramelIsland) FlashSeverity(c *ui.Context, text string, severity noticeSeverity, dur time.Duration, reduceMotion bool) {
 	now := c.Now()
 	is.noticeText = text
+	is.noticeSeverity = severity
 	is.noticeUntil = now.Add(dur)
 	if !is.expanded {
 		w := math.Max(190, math.Min(340, float64(len([]rune(text))*9+76)))
 		is.To(islandShape{W: w, H: 34, R: 17}, false, reduceMotion, now)
 	}
 	c.After(dur + 40*time.Millisecond)
+}
+
+// SetNotice updates the transient island message from background callbacks
+// where a ui.Context is not available.
+func (is *CaramelIsland) SetNotice(text string, severity noticeSeverity, dur time.Duration) {
+	now := is.lastTick
+	if now.IsZero() {
+		now = time.Now()
+	}
+	is.noticeText = text
+	is.noticeSeverity = severity
+	is.noticeUntil = now.Add(dur)
 }
 
 func (is *CaramelIsland) Toggle(c *ui.Context, winWidth float32) {

@@ -117,6 +117,16 @@ func newOverviewApp(snap *Snapshot, tr *I18n, repoRoot string, refreshedAt time.
 	}
 }
 
+// headingText builds a visual heading with programmatic RoleHeading and Level.
+func headingText(c *ui.Context, text string, level int) ui.Element {
+	return ui.Text(c, text).Role(ui.RoleHeading).Level(level)
+}
+
+// landmarkFooter builds the page footer container with RoleContentInfo.
+func landmarkFooter(c *ui.Context, pal Palette) ui.Element {
+	return ui.Box(c).Padding(16, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.Line).Role(ui.RoleContentInfo)
+}
+
 func (a *OverviewApp) t(key string, vars map[string]any) string {
 	return a.tr.T(a.locale, key, vars)
 }
@@ -213,8 +223,7 @@ func (a *OverviewApp) triggerRefresh(c *ui.Context, silent bool) {
 			if err != nil {
 				a.refreshErr = err.Error()
 				if !silent {
-					a.island.noticeText = a.t("island.refreshFailed", nil)
-					a.island.noticeUntil = time.Now().Add(3 * time.Second)
+					a.island.SetNotice(a.t("island.refreshFailed", nil), noticeError, 3*time.Second)
 				}
 			} else {
 				a.snap = snap
@@ -222,8 +231,7 @@ func (a *OverviewApp) triggerRefresh(c *ui.Context, silent bool) {
 				a.snapshotLive = true
 				a.refreshErr = ""
 				if !silent {
-					a.island.noticeText = a.t("island.refreshDone", map[string]any{"count": snap.Meta.PackageCount})
-					a.island.noticeUntil = time.Now().Add(2200 * time.Millisecond)
+					a.island.SetNotice(a.t("island.refreshDone", map[string]any{"count": snap.Meta.PackageCount}), noticeInfo, 2200*time.Millisecond)
 				}
 				a.triggerTranslateMissing()
 			}
@@ -410,15 +418,17 @@ func (a *OverviewApp) view(c *ui.Context) {
 		a.buildWideLayout(c, pal, winW)
 	}
 
-	// Floating overlays: Caramel Island (top center), Detail Sheet (cp-pop),
-	// and right-click Context Menu (cp-menu).
-	a.buildIslandOverlay(c, pal, winW)
+	// Floating overlays: Detail Sheet (cp-pop), right-click Context Menu
+	// (cp-menu), and Caramel Island (top center). Render Caramel Island last so
+	// its live regions stay above the modal Detail Sheet in the accessibility
+	// tree when actions inside the sheet emit status notices.
 	if a.selectedPkg != nil {
 		a.buildDetailSheet(c, pal, winW)
 	}
 	if a.menuPkg != nil {
 		a.buildContextMenu(c, pal, winW)
 	}
+	a.buildIslandOverlay(c, pal, winW)
 }
 
 func (a *OverviewApp) buildWideLayout(c *ui.Context, pal Palette, winW float32) {
@@ -454,6 +464,7 @@ func (a *OverviewApp) buildNarrowLayout(c *ui.Context, pal Palette, winW float32
 		// Horizontal view + shelf navigation bar on narrow viewports.
 		ui.Column(c).Padding(8, 16, 8, 16).Gap(8).
 			Background(pal.Rail).BorderWidth(0, 0, 1, 0).BorderColor(pal.Line).
+			Role(ui.RoleNavigation).Label(a.t("nav.scenarios", nil)).
 			Children(func() {
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Width(186).Shrink(0).Children(func() {
@@ -637,7 +648,8 @@ func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
 
 	a.shelfCaramel.Sync(c, activeIdx)
 
-	col := ui.Column(c.Key("shelf-nav-v")).Gap(3)
+	col := ui.Column(c.Key("shelf-nav-v")).Gap(3).
+		Role(ui.RoleNavigation).Label(a.t("nav.scenarios", nil))
 	a.shelfCaramel.RecordRow(col)
 	sheen := ui.RGBA(255, 250, 240, 0.14)
 	col.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -766,6 +778,7 @@ func (a *OverviewApp) buildTopBar(c *ui.Context, pal Palette, narrow bool) {
 	}
 	ui.Column(c).Padding(54, padX, 12, padX).Gap(10).
 		Background(pal.Bg).BorderWidth(0, 0, 1, 0).BorderColor(pal.Line).
+		Role(ui.RoleSearch).
 		Children(func() {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				// Search box (never pudding-animated: inputs stay rock-solid).
@@ -831,7 +844,7 @@ func (a *OverviewApp) buildMainScroll(c *ui.Context, pal Palette, availW float32
 	}
 
 	ui.Scroll(c.Key("main-scroll")).TrackScroll(&a.mainScroll).Grow(1).FillWidth().Children(func() {
-		ui.Column(c).MaxWidth(1140+padX*2).Padding(22, padX, 56, padX).Gap(22).Children(func() {
+		ui.Column(c).MaxWidth(1140+padX*2).Padding(22, padX, 56, padX).Gap(22).Role(ui.RoleMain).Children(func() {
 			if a.viewMode == viewSettings {
 				a.buildSettingsContent(c, pal, contentW)
 			} else {
@@ -846,7 +859,7 @@ func (a *OverviewApp) buildOverviewContent(c *ui.Context, pal Palette, contentW 
 
 	// Editorial Header
 	ui.Column(c).Gap(4).Children(func() {
-		ui.Text(c, a.t("overview.title", nil)).FontSize(28).FontWeight(800).
+		headingText(c, a.t("overview.title", nil), 1).FontSize(28).FontWeight(800).
 			LetterSpacing(-0.4).TextColor(pal.Ink)
 		ui.Text(c, a.t("overview.lead", map[string]any{
 			"count": a.snap.Meta.PackageCount,
@@ -893,7 +906,7 @@ func (a *OverviewApp) buildOverviewContent(c *ui.Context, pal Palette, contentW 
 	for _, sec := range sections {
 		ui.Column(c.Key("sec-" + sec.ID)).Gap(12).Children(func() {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, a.t("sections."+sec.ID, nil)).FontSize(17).FontWeight(750).TextColor(pal.Ink)
+				headingText(c, a.t("sections."+sec.ID, nil), 2).FontSize(17).FontWeight(750).TextColor(pal.Ink)
 				ui.Box(c).Padding(2, 9).Radius(999).Background(pal.Track).Children(func() {
 					ui.Textf(c, "%d", len(sec.Items)).Font("monospace").FontSize(11).FontWeight(650).TextColor(pal.Mute)
 				})
@@ -907,7 +920,7 @@ func (a *OverviewApp) buildOverviewContent(c *ui.Context, pal Palette, contentW 
 	}
 
 	// Footer
-	ui.Box(c).Padding(16, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.Line).Children(func() {
+	landmarkFooter(c, pal).Children(func() {
 		ui.Text(c, a.t("foot.packages", map[string]any{
 			"hm":     a.snap.Meta.HomeManagerRev,
 			"system": a.snap.Meta.System,
@@ -1325,7 +1338,7 @@ func (a *OverviewApp) buildSettingsContent(c *ui.Context, pal Palette, contentW 
 	narrowRows := contentW < 580
 
 	ui.Column(c).Gap(4).Children(func() {
-		ui.Text(c, a.t("settings.title", nil)).FontSize(28).FontWeight(800).
+		headingText(c, a.t("settings.title", nil), 1).FontSize(28).FontWeight(800).
 			LetterSpacing(-0.4).TextColor(pal.Ink)
 		ui.Text(c, a.t("settings.lead", nil)).FontSize(14).TextColor(pal.Mute)
 	})
@@ -1351,7 +1364,7 @@ func (a *OverviewApp) buildSettingsContent(c *ui.Context, pal Palette, contentW 
 	for _, grp := range groups {
 		ui.Column(c.Key("set-grp-"+grp.id)).Gap(12).Children(func() {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, a.t("sections."+grp.id, nil)).FontSize(17).FontWeight(750).TextColor(pal.Ink)
+				headingText(c, a.t("sections."+grp.id, nil), 2).FontSize(17).FontWeight(750).TextColor(pal.Ink)
 				ui.Box(c).Padding(2, 9).Radius(999).Background(pal.Track).Children(func() {
 					ui.Text(c, "modules/"+grp.id).Font("monospace").FontSize(11).FontWeight(650).TextColor(pal.Mute)
 				})
@@ -1369,7 +1382,7 @@ func (a *OverviewApp) buildSettingsContent(c *ui.Context, pal Palette, contentW 
 						ui.Row(c).Padding(13, 18).Gap(10).AlignItems(ui.Center).
 							BorderWidth(0, 0, 1, 0).BorderColor(pal.Line).Children(func() {
 							ui.Box(c).Size(8, 8).Radius(4).Background(pal.Local).Shrink(0)
-							ui.Text(c, title).FontSize(15).FontWeight(750).TextColor(pal.Ink)
+							headingText(c, title, 3).FontSize(15).FontWeight(750).TextColor(pal.Ink)
 							ui.Spacer(c)
 							ui.Box(c).Padding(2, 9).Radius(8).Background(pal.Track).Children(func() {
 								ui.Text(c, tag).Font("monospace").FontSize(11).TextColor(pal.Mute)
@@ -1404,7 +1417,7 @@ func (a *OverviewApp) buildSettingsContent(c *ui.Context, pal Palette, contentW 
 		})
 	}
 
-	ui.Box(c).Padding(16, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.Line).Children(func() {
+	landmarkFooter(c, pal).Children(func() {
 		ui.Text(c, a.t("foot.settings", nil)).Font("monospace").FontSize(11.5).TextColor(pal.Dim)
 	})
 }
@@ -1580,17 +1593,37 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 	}
 
 	ui.Overlay(c, func() {
+		islandLabel := a.snap.Meta.Hostname + " status island"
 		isl := ui.Box(c.Key("caramel-island")).Absolute().Top(10).Left(left).
 			Size(w, h).Radius(rad).Background(pal.IslandBg).
 			Shadow(0, 12, 28, -10, ui.RGBA(0, 0, 0, 0.55)).
-			Clip().Cursor(ui.CursorPointer).
-			Role(ui.RoleButton).Label(a.snap.Meta.Hostname + " status island")
+			Clip().Role(ui.RoleRegion).Label(islandLabel)
 
 		alpha := a.island.ContentAlpha()
 
+		// Persistent live regions mounted directly inside the non-leaf
+		// RoleRegion so MyGo tracks RoleStatus transitions across frames and
+		// exposes RoleAlert immediately on refresh errors.
+		renderLiveRegions := func() {
+			statusText := ""
+			if a.island.noticeText != "" && a.island.noticeSeverity != noticeError {
+				statusText = a.island.noticeText
+			}
+			ui.Box(c.Key("island-status")).Absolute().Size(0, 0).
+				Role(ui.RoleStatus).Label(statusText)
+			if a.island.noticeText != "" && a.island.noticeSeverity == noticeError {
+				ui.Box(c.Key("island-alert")).Absolute().Size(0, 0).
+					Role(ui.RoleAlert).Label(a.island.noticeText)
+			}
+		}
+
 		if !a.island.expanded {
 			isl.Children(func() {
-				ui.Row(c).Fill().Padding(0, 15).Gap(8).AlignItems(ui.Center).Opacity(alpha).Children(func() {
+				renderLiveRegions()
+				toggle := ui.Row(c.Key("caramel-island-toggle")).Fill().Padding(0, 15).Gap(8).
+					AlignItems(ui.Center).Opacity(alpha).Cursor(ui.CursorPointer).
+					Role(ui.RoleButton).Label(islandLabel).Expanded(false)
+				toggle.Children(func() {
 					// Warm amber status dot
 					dotColor := pal.IslandGold
 					if a.refreshing {
@@ -1604,10 +1637,10 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 							TextColor(pal.IslandGold).SingleLine()
 					}
 				})
+				if toggle.Clicked() {
+					a.island.Toggle(c, winW)
+				}
 			})
-			if isl.Clicked() {
-				a.island.Toggle(c, winW)
-			}
 			return
 		}
 
@@ -1616,12 +1649,17 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 		if a.snap.Meta.PackageCount > 0 {
 			localRatio = float32(a.snap.Meta.LocalCount) / float32(a.snap.Meta.PackageCount)
 		}
+		localRatioText := a.t("island.localRatio", map[string]any{
+			"local": a.snap.Meta.LocalCount,
+			"count": a.snap.Meta.PackageCount,
+		})
 		snapSub := a.t("island.snapshotEmbedded", nil)
 		if a.snapshotLive && !a.refreshedAt.IsZero() {
 			snapSub = a.t("island.snapshotLive", map[string]any{"time": a.refreshedAt.Format("15:04:05")})
 		}
 
 		isl.Children(func() {
+			renderLiveRegions()
 			ui.Column(c).Fill().Padding(16, 20).Gap(8).Opacity(alpha).Children(func() {
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Size(10, 10).Radius(5).Background(pal.IslandGold).Shrink(0)
@@ -1631,15 +1669,17 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 					ui.Textf(c, "nix %s", a.snap.Meta.NixpkgsRev).
 						Font("monospace").FontSize(11).TextColor(pal.IslandGold).SingleLine()
 				})
-				ui.Text(c, a.t("island.localRatio", map[string]any{
-					"local": a.snap.Meta.LocalCount,
-					"count": a.snap.Meta.PackageCount,
-				})+" · "+snapSub).FontSize(12).TextColor(pal.IslandMute).SingleLine()
+				ui.Text(c, localRatioText+" · "+snapSub).FontSize(12).TextColor(pal.IslandMute).SingleLine()
 
 				// Caramel progress bar showing local derivations share
-				ui.Box(c).Height(6).FillWidth().Radius(9).Background(pal.IslandBar).Clip().Children(func() {
-					ui.Box(c).Height(6).WidthPercent(localRatio * 100).Radius(9).Background(pal.IslandGold)
-				})
+				ui.Box(c).Height(6).FillWidth().Radius(9).Background(pal.IslandBar).Clip().
+					Role(ui.RoleProgress).
+					Label(a.t("tile.local", nil)).
+					Value(localRatioText).
+					Range(0, float64(a.snap.Meta.PackageCount), float64(a.snap.Meta.LocalCount)).
+					Children(func() {
+						ui.Box(c).Height(6).WidthPercent(localRatio * 100).Radius(9).Background(pal.IslandGold)
+					})
 
 				ui.Spacer(c)
 
@@ -1716,7 +1756,7 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 						a.renderPackageIcon(c, pal, pkg, 44)
 					})
 					ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-						ui.Text(c, pkg.Pname).FontSize(22).FontWeight(800).TextColor(pal.Ink).SingleLine()
+						headingText(c, pkg.Pname, 2).FontSize(22).FontWeight(800).TextColor(pal.Ink).SingleLine()
 						ui.Row(c).Gap(6).Wrap().Children(func() {
 							if v := strVal(pkg.Version); v != "" {
 								ui.Box(c).Padding(2, 9).Radius(999).Background(pal.Track).Children(func() {
