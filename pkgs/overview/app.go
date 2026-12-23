@@ -61,6 +61,7 @@ type OverviewApp struct {
 	mainScroll   ui.ScrollState
 	sideScroll   ui.ScrollState
 	searchHandle ui.Handle
+	overlayFocus *overlayFocusManager
 	fishCodeOpen bool
 	selectedPkg  *Package
 	sheetOpenAt  time.Time
@@ -110,6 +111,7 @@ func newOverviewApp(snap *Snapshot, tr *I18n, repoRoot string, refreshedAt time.
 		refreshedAt:  refreshedAt,
 		snapshotLive: live,
 		persistPrefs: persist,
+		overlayFocus: newOverlayFocusManager(),
 		island:       newCaramelIsland(),
 		viewCaramel:  newCaramelGroup(999),
 		langCaramel:  newCaramelGroup(999),
@@ -356,6 +358,63 @@ func (a *OverviewApp) filteredSections() ([]Section, int) {
 	return out, shown
 }
 
+func (a *OverviewApp) openDetailSheet(c *ui.Context, pkg Package, trigger *ui.Handle) {
+	pCopy := pkg
+	a.selectedPkg = &pCopy
+	a.sheetOpenAt = c.Now()
+	a.menuPkg = nil
+	a.overlayFocus.capture(trigger)
+}
+
+func (a *OverviewApp) closeDetailSheet(c *ui.Context) {
+	if a.selectedPkg == nil {
+		return
+	}
+	a.selectedPkg = nil
+	a.overlayFocus.scheduleRestore(c)
+}
+
+func (a *OverviewApp) openContextMenu(c *ui.Context, pkg Package, card ui.Element, trigger *ui.Handle, usePointer bool) {
+	pCopy := pkg
+	a.menuPkg = &pCopy
+	a.menuOpenAt = c.Now()
+	b := card.Bounds()
+	if usePointer {
+		if lx, ly, ok := card.PointerPosition(); ok {
+			a.menuX = b.X + lx
+			a.menuY = b.Y + ly
+		} else {
+			a.menuX = b.X + b.W*0.5
+			a.menuY = b.Y + b.H*0.5
+		}
+	} else {
+		a.menuX = b.X + b.W*0.5
+		a.menuY = b.Y + b.H*0.5
+	}
+	a.overlayFocus.capture(trigger)
+}
+
+func (a *OverviewApp) closeContextMenu(c *ui.Context) {
+	if a.menuPkg == nil {
+		return
+	}
+	a.menuPkg = nil
+	a.overlayFocus.scheduleRestore(c)
+}
+
+func (a *OverviewApp) openIsland(c *ui.Context, winW float32) {
+	a.overlayFocus.capture(&a.overlayFocus.islandHandle)
+	a.island.Toggle(c, winW)
+}
+
+func (a *OverviewApp) closeIsland(c *ui.Context) {
+	if !a.island.expanded {
+		return
+	}
+	a.island.Collapse(c)
+	a.overlayFocus.scheduleRestore(c)
+}
+
 func (a *OverviewApp) view(c *ui.Context) {
 	// Read desktop dark preference before setting the frame's Caramel theme.
 	systemDark := c.Theme().Dark
@@ -386,11 +445,11 @@ func (a *OverviewApp) view(c *ui.Context) {
 	if c.Shortcut(0, ui.KeyEscape) {
 		switch {
 		case a.menuPkg != nil:
-			a.menuPkg = nil
+			a.closeContextMenu(c)
 		case a.selectedPkg != nil:
-			a.selectedPkg = nil
+			a.closeDetailSheet(c)
 		case a.island.expanded:
-			a.island.Collapse(c)
+			a.closeIsland(c)
 		case a.query != "":
 			a.query = ""
 		}
@@ -419,6 +478,7 @@ func (a *OverviewApp) view(c *ui.Context) {
 	if a.menuPkg != nil {
 		a.buildContextMenu(c, pal, winW)
 	}
+	a.overlayFocus.flushRestore(c, a.menuPkg != nil || a.selectedPkg != nil || a.island.expanded)
 }
 
 func (a *OverviewApp) buildWideLayout(c *ui.Context, pal Palette, winW float32) {
@@ -517,7 +577,7 @@ func (a *OverviewApp) buildViewSwitcher(c *ui.Context, pal Palette) {
 	}
 
 	row := ui.Row(c.Key("view-seg")).Padding(4).Gap(4).Radius(999).
-		Background(pal.Track).Role(ui.RoleTabList)
+		Background(pal.Track).Role(ui.RoleTabList).FocusGroup(ui.Horizontal)
 	a.viewCaramel.RecordRow(row)
 	sheen := ui.RGBA(255, 248, 232, 0.24)
 	row.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -527,8 +587,8 @@ func (a *OverviewApp) buildViewSwitcher(c *ui.Context, pal Palette) {
 		for idx, it := range items {
 			mix := a.viewCaramel.TextMix(c, idx)
 			ink := pal.Mute.Mix(pal.CaramelInk, mix)
-			btn := ui.Row(c.Key(string(it.mode))).Grow(1).Height(34).Radius(999).Center().
-				Cursor(ui.CursorPointer).Role(ui.RoleTab).Label(it.label)
+			btn := applyFocusable(ui.Row(c.Key(string(it.mode))), pal).Grow(1).Height(34).Radius(999).Center().
+				Cursor(ui.CursorPointer).Role(ui.RoleTab).Label(it.label).AccessSelected(idx == activeIdx)
 			if btn.Pressed() && idx != activeIdx {
 				btn.Opacity(0.72)
 			}
@@ -557,7 +617,7 @@ func (a *OverviewApp) buildLangSwitcher(c *ui.Context, pal Palette) {
 	a.langCaramel.Sync(c, activeIdx)
 
 	row := ui.Row(c.Key("lang-seg")).Padding(3).Gap(3).Radius(999).
-		Background(pal.Track).Role(ui.RoleTabList).Label(a.t("lang.label", nil))
+		Background(pal.Track).Role(ui.RoleTabList).Label(a.t("lang.label", nil)).FocusGroup(ui.Horizontal)
 	a.langCaramel.RecordRow(row)
 	sheen := ui.RGBA(255, 250, 240, 0.14)
 	row.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -567,8 +627,8 @@ func (a *OverviewApp) buildLangSwitcher(c *ui.Context, pal Palette) {
 		for idx, lang := range langs {
 			mix := a.langCaramel.TextMix(c, idx)
 			ink := pal.Mute.Mix(pal.SoftInk, mix)
-			btn := ui.Row(c.Key("lang-"+lang.Code)).Grow(1).Height(30).Padding(0, 10).Radius(999).Center().
-				Cursor(ui.CursorPointer).Role(ui.RoleTab).Label(lang.Name)
+			btn := applyFocusable(ui.Row(c.Key("lang-"+lang.Code)), pal).Grow(1).Height(30).Padding(0, 10).Radius(999).Center().
+				Cursor(ui.CursorPointer).Role(ui.RoleTab).Label(lang.Name).AccessSelected(idx == activeIdx)
 			if btn.Pressed() && idx != activeIdx {
 				btn.Opacity(0.72)
 			}
@@ -637,7 +697,7 @@ func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
 
 	a.shelfCaramel.Sync(c, activeIdx)
 
-	col := ui.Column(c.Key("shelf-nav-v")).Gap(3)
+	col := ui.Column(c.Key("shelf-nav-v")).Gap(3).Role(ui.RoleTabList).FocusGroup(ui.Vertical)
 	a.shelfCaramel.RecordRow(col)
 	sheen := ui.RGBA(255, 250, 240, 0.14)
 	col.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -649,8 +709,9 @@ func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
 			ink := pal.Mute.Mix(pal.SoftInk, mix)
 			countInk := pal.Dim.Mix(pal.SoftInk, mix)
 
-			btn := ui.Row(c.Key("shelf-"+s.id)).Height(34).Padding(0, 10).Radius(12).
-				AlignItems(ui.Center).Gap(8).Cursor(ui.CursorPointer).Label(s.label)
+			btn := applyFocusable(ui.Row(c.Key("shelf-"+s.id)), pal).Height(34).Padding(0, 10).Radius(12).
+				AlignItems(ui.Center).Gap(8).Cursor(ui.CursorPointer).Role(ui.RoleTab).Label(s.label).
+				AccessSelected(idx == activeIdx)
 			if btn.Hovered() && idx != activeIdx {
 				btn.Background(pal.Track.Alpha(0.55))
 			}
@@ -725,7 +786,7 @@ func (a *OverviewApp) buildShelfNavHorizontal(c *ui.Context, pal Palette) {
 	}
 	a.shelfCaramel.Sync(c, activeIdx)
 
-	row := ui.Row(c.Key("shelf-nav-h")).Gap(6).Wrap().Role(ui.RoleTabList)
+	row := ui.Row(c.Key("shelf-nav-h")).Gap(6).Wrap().Role(ui.RoleTabList).FocusGroup(ui.Horizontal)
 	a.shelfCaramel.RecordRow(row)
 	sheen := ui.RGBA(255, 250, 240, 0.14)
 	row.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -739,9 +800,9 @@ func (a *OverviewApp) buildShelfNavHorizontal(c *ui.Context, pal Palette) {
 			if idx == activeIdx {
 				border = pal.Caramel.Alpha(0.35)
 			}
-			chip := ui.Row(c.Key("hchip-"+s.id)).Height(30).Padding(0, 11).Radius(999).
+			chip := applyFocusable(ui.Row(c.Key("hchip-"+s.id)), pal).Height(30).Padding(0, 11).Radius(999).
 				AlignItems(ui.Center).Gap(6).Border(1, border).
-				Cursor(ui.CursorPointer).Role(ui.RoleTab).Label(s.label)
+				Cursor(ui.CursorPointer).Role(ui.RoleTab).Label(s.label).AccessSelected(idx == activeIdx)
 			if chip.Pressed() && idx != activeIdx {
 				chip.Opacity(0.72)
 			}
@@ -806,9 +867,8 @@ func (a *OverviewApp) tinyChipButton(c *ui.Context, pal Palette, label string, a
 		ink = pal.SoftInk
 		border = pal.Caramel.Alpha(0.45)
 	}
-	btn := ui.Row(c).Height(32).Padding(0, 12).Radius(999).Center().
-		Background(bg).Border(1, border).Cursor(ui.CursorPointer).Shrink(0).
-		Role(ui.RoleButton).Label(label)
+	btn := focusableButtonRow(c, pal, label).Height(32).Padding(0, 12).Radius(999).Center().
+		Background(bg).Border(1, border).Shrink(0)
 	if btn.Hovered() && !active {
 		btn.Border(1, pal.LineHover)
 		ink = pal.Ink
@@ -926,11 +986,10 @@ func (a *OverviewApp) metricTile(c *ui.Context, pal Palette, key, value, label s
 		borderColor = pal.Caramel
 		borderW = 2
 	}
-	tile := ui.Column(c.Key(key)).Padding(15, 17).Gap(4).Radius(22).
+	tile := focusableButtonColumn(c.Key(key), pal, value+" "+label).Padding(15, 17).Gap(4).Radius(22).
 		Background(bg).Border(borderW, borderColor).
 		Shadow(0, 10, 22, -12, pal.Shadow).
-		Shadow(0, 2, 6, -2, pal.ShadowTight).
-		Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(value + " " + label)
+		Shadow(0, 2, 6, -2, pal.ShadowTight)
 	if tile.Hovered() && !active {
 		tile.Border(1, pal.LineHover)
 	}
@@ -950,12 +1009,13 @@ func (a *OverviewApp) buildPackageCard(c *ui.Context, pal Palette, pkg Package) 
 		borderColor = pal.LocalLine
 	}
 
-	card := ui.Row(c.Key("pkg-"+pkg.Pname)).Padding(14).Gap(12).Radius(22).
+	cardHandle := a.overlayFocus.packageHandle(pkg.Pname)
+	card := focusableButtonRow(c.Key("pkg-"+pkg.Pname), pal, pkg.Pname).Padding(14).Gap(12).Radius(22).
 		Background(pal.Card).Border(1, borderColor).
 		Shadow(0, 10, 22, -14, pal.Shadow).
 		Shadow(0, 2, 5, -2, pal.ShadowTight).
-		AlignItems(ui.Start).Cursor(ui.CursorPointer).
-		Role(ui.RoleButton).Label(pkg.Pname)
+		AlignItems(ui.Start)
+	card.Bind(cardHandle)
 
 	if card.Hovered() {
 		card.Background(pal.CardHover).Border(1, pal.LineHover)
@@ -1014,23 +1074,13 @@ func (a *OverviewApp) buildPackageCard(c *ui.Context, pal Palette, pkg Package) 
 	})
 
 	if card.Clicked() {
-		pCopy := pkg
-		a.selectedPkg = &pCopy
-		a.sheetOpenAt = c.Now()
-		a.menuPkg = nil
+		a.openDetailSheet(c, pkg, cardHandle)
 	}
 	if card.RightClicked() {
-		pCopy := pkg
-		a.menuPkg = &pCopy
-		a.menuOpenAt = c.Now()
-		b := card.Bounds()
-		if lx, ly, ok := card.PointerPosition(); ok {
-			a.menuX = b.X + lx
-			a.menuY = b.Y + ly
-		} else {
-			a.menuX = b.X + b.W*0.5
-			a.menuY = b.Y + b.H*0.5
-		}
+		a.openContextMenu(c, pkg, card, cardHandle, true)
+	}
+	if card.Shortcut(ui.Shift, ui.KeyF10) || card.Shortcut(0, ui.KeyContextMenu) {
+		a.openContextMenu(c, pkg, card, cardHandle, false)
 	}
 }
 
@@ -1049,9 +1099,8 @@ func (a *OverviewApp) buildEmptyState(c *ui.Context, pal Palette, msg string) {
 		Background(pal.Card).Border(1, pal.Line).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, msg).FontSize(15).FontWeight(600).TextColor(pal.Mute)
 		if a.query != "" || a.localOnly || a.sectionID != "" {
-			resetBtn := ui.Row(c.Key("reset-filters")).Height(38).Padding(0, 18).Radius(14).
-				Background(pal.Caramel).Center().Cursor(ui.CursorPointer).
-				Role(ui.RoleButton).Label(a.t("empty.reset", nil))
+			resetBtn := focusableButtonRow(c.Key("reset-filters"), pal, a.t("empty.reset", nil)).Height(38).Padding(0, 18).Radius(14).
+				Background(pal.Caramel).Center()
 			applyPudding(c, resetBtn, 0.55)
 			resetBtn.Children(func() {
 				ui.Text(c, a.t("empty.reset", nil)).FontSize(13.5).FontWeight(700).TextColor(pal.CaramelInk)
@@ -1349,7 +1398,7 @@ func (a *OverviewApp) buildSettingsContent(c *ui.Context, pal Palette, contentW 
 	}
 
 	for _, grp := range groups {
-		ui.Column(c.Key("set-grp-"+grp.id)).Gap(12).Children(func() {
+		ui.Column(c.Key("set-grp-" + grp.id)).Gap(12).Children(func() {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, a.t("sections."+grp.id, nil)).FontSize(17).FontWeight(750).TextColor(pal.Ink)
 				ui.Box(c).Padding(2, 9).Radius(999).Background(pal.Track).Children(func() {
@@ -1420,9 +1469,8 @@ func (a *OverviewApp) renderSettingValue(c *ui.Context, pal Palette, key string,
 				if a.fishCodeOpen {
 					marker = "▾ "
 				}
-				toggle := ui.Row(c.Key("toggle-"+key)).Padding(4, 10).Radius(10).
-					Background(pal.Soft).Cursor(ui.CursorPointer).Role(ui.RoleButton).
-					Label(a.t("card.lines", map[string]any{"n": lineCount}))
+				toggle := focusableButtonRow(c.Key("toggle-"+key), pal, a.t("card.lines", map[string]any{"n": lineCount})).
+					Padding(4, 10).Radius(10).Background(pal.Soft)
 				applyTinyFade(toggle)
 				toggle.Children(func() {
 					ui.Text(c, marker+a.t("card.lines", map[string]any{"n": lineCount})).
@@ -1484,7 +1532,7 @@ func (a *OverviewApp) renderSettingValue(c *ui.Context, pal Palette, key string,
 	default:
 		raw := fmt.Sprint(x)
 		pretty := prettyPath(raw)
-		btn := ui.Box(c).Cursor(ui.CursorPointer)
+		btn := focusableButtonBox(c.Key("val-"+key), pal, pretty).Radius(6)
 		applyTinyFade(btn)
 		btn.Children(func() {
 			ui.Text(c, pretty).Font("monospace").FontSize(12.5).TextColor(pal.Ink)
@@ -1517,8 +1565,8 @@ func (a *OverviewApp) renderInlineTags(c *ui.Context, pal Palette, rawItems []st
 	ui.Row(c).Gap(6).Wrap().Children(func() {
 		for idx, raw := range rawItems {
 			pretty := prettyPath(raw)
-			tag := ui.Box(c.Key(fmt.Sprintf("tag-%d", idx))).Padding(3, 9).Radius(9).
-				Background(pal.Bg).Border(1, pal.Line).Cursor(ui.CursorPointer)
+			tag := focusableButtonBox(c.Key(fmt.Sprintf("tag-%d", idx)), pal, pretty).Padding(3, 9).Radius(9).
+				Background(pal.Bg).Border(1, pal.Line)
 			if tag.Hovered() {
 				tag.Border(1, pal.LineHover)
 			}
@@ -1583,12 +1631,14 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 		isl := ui.Box(c.Key("caramel-island")).Absolute().Top(10).Left(left).
 			Size(w, h).Radius(rad).Background(pal.IslandBg).
 			Shadow(0, 12, 28, -10, ui.RGBA(0, 0, 0, 0.55)).
-			Clip().Cursor(ui.CursorPointer).
-			Role(ui.RoleButton).Label(a.snap.Meta.Hostname + " status island")
+			Clip()
 
 		alpha := a.island.ContentAlpha()
 
 		if !a.island.expanded {
+			applyFocusable(isl, pal).Cursor(ui.CursorPointer).
+				Role(ui.RoleButton).Label(a.snap.Meta.Hostname + " status island").
+				Bind(&a.overlayFocus.islandHandle)
 			isl.Children(func() {
 				ui.Row(c).Fill().Padding(0, 15).Gap(8).AlignItems(ui.Center).Opacity(alpha).Children(func() {
 					// Warm amber status dot
@@ -1606,10 +1656,12 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 				})
 			})
 			if isl.Clicked() {
-				a.island.Toggle(c, winW)
+				a.openIsland(c, winW)
 			}
 			return
 		}
+
+		isl.Role(ui.RoleDialog).Label(a.snap.Meta.Hostname + " status island").Modal()
 
 		// Expanded System Snapshot Card inside the Caramel Island.
 		localRatio := float32(0)
@@ -1644,9 +1696,9 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 				ui.Spacer(c)
 
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ref := ui.Row(c.Key("isl-refresh")).Height(32).Padding(0, 14).Radius(999).
-						Background(pal.Caramel).Center().Cursor(ui.CursorPointer).
-						Role(ui.RoleButton).Label(a.t("island.refreshNow", nil))
+					ref := focusableButtonRow(c.Key("isl-refresh"), pal, a.t("island.refreshNow", nil)).
+						Height(32).Padding(0, 14).Radius(999).
+						Background(pal.Caramel).Center().AutoFocus()
 					applyTinyFade(ref)
 					ref.Children(func() {
 						ui.Text(c, a.t("island.refreshNow", nil)).FontSize(12).FontWeight(750).TextColor(pal.CaramelInk)
@@ -1657,22 +1709,22 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 
 					ui.Spacer(c)
 
-					cls := ui.Row(c.Key("isl-close")).Height(32).Padding(0, 12).Radius(999).
-						Background(pal.IslandBar).Center().Cursor(ui.CursorPointer).
-						Role(ui.RoleButton).Label(a.t("island.close", nil))
+					cls := focusableButtonRow(c.Key("isl-close"), pal, a.t("island.close", nil)).
+						Height(32).Padding(0, 12).Radius(999).
+						Background(pal.IslandBar).Center()
 					applyTinyFade(cls)
 					cls.Children(func() {
 						ui.Text(c, a.t("island.close", nil)).FontSize(12).FontWeight(650).TextColor(pal.IslandMute)
 					})
 					if cls.Clicked() {
-						a.island.Collapse(c)
+						a.closeIsland(c)
 					}
 				})
 			})
 		})
 
 		if isl.PressedOutside() || isl.OverlayShortcut(0, ui.KeyEscape) {
-			a.island.Collapse(c)
+			a.closeIsland(c)
 		}
 	})
 }
@@ -1758,10 +1810,12 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 
 				// Big tactile action buttons (Pudding tier!)
 				ui.Row(c).Gap(10).Children(func() {
+					hasHomepage := strVal(pkg.Homepage) != ""
 					if hp := strVal(pkg.Homepage); hp != "" {
-						openBtn := ui.Row(c.Key("sheet-open")).Grow(1).Height(44).Radius(16).
+						openBtn := focusableButtonRow(c.Key("sheet-open"), pal, a.t("detail.openHomepage", nil)).
+							Grow(1).Height(44).Radius(16).
 							Background(pal.Caramel).Shadow(0, 10, 20, -10, pal.CarShadow).
-							Center().Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(a.t("detail.openHomepage", nil))
+							Center().AutoFocus()
 						applyPudding(c, openBtn, 0.65)
 						openBtn.Children(func() {
 							ui.Text(c, a.t("detail.openHomepage", nil)).FontSize(14).FontWeight(750).TextColor(pal.CaramelInk)
@@ -1771,9 +1825,12 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 						}
 					}
 
-					copyBtn := ui.Row(c.Key("sheet-copy")).Grow(1).Height(44).Radius(16).
-						Background(pal.Track).Center().Cursor(ui.CursorPointer).
-						Role(ui.RoleButton).Label(a.t("detail.copyName", nil))
+					copyBtn := focusableButtonRow(c.Key("sheet-copy"), pal, a.t("detail.copyName", nil)).
+						Grow(1).Height(44).Radius(16).
+						Background(pal.Track).Center()
+					if !hasHomepage {
+						copyBtn.AutoFocus()
+					}
 					applyPudding(c, copyBtn, 0.55)
 					copyBtn.Children(func() {
 						ui.Text(c, a.t("detail.copyName", nil)).FontSize(14).FontWeight(700).TextColor(pal.Ink)
@@ -1782,21 +1839,21 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 						a.copyAndFlash(c, pkg.Pname)
 					}
 
-					closeBtn := ui.Row(c.Key("sheet-close")).Height(44).Padding(0, 18).Radius(16).
-						Background(pal.Soft).Center().Cursor(ui.CursorPointer).
-						Role(ui.RoleButton).Label(a.t("detail.close", nil))
+					closeBtn := focusableButtonRow(c.Key("sheet-close"), pal, a.t("detail.close", nil)).
+						Height(44).Padding(0, 18).Radius(16).
+						Background(pal.Soft).Center()
 					applyPudding(c, closeBtn, 0.55)
 					closeBtn.Children(func() {
 						ui.Text(c, a.t("detail.close", nil)).FontSize(14).FontWeight(700).TextColor(pal.SoftInk)
 					})
 					if closeBtn.Clicked() {
-						a.selectedPkg = nil
+						a.closeDetailSheet(c)
 					}
 				})
 			})
 
 			if sheet.PressedOutside() || scrim.OverlayShortcut(0, ui.KeyEscape) {
-				a.selectedPkg = nil
+				a.closeDetailSheet(c)
 			}
 		})
 	})
@@ -1841,12 +1898,17 @@ func (a *OverviewApp) buildContextMenu(c *ui.Context, pal Palette, winW float32)
 			Background(pal.Card).Border(1, pal.Line).
 			Shadow(0, 20, 42, -16, ui.RGBA(40, 20, 5, 0.48)).
 			TransformOrigin(0, 0).Opacity(op).Scale(sx, sy).
-			Role(ui.RoleMenu)
+			Role(ui.RoleMenu).Modal().FocusGroup(ui.Vertical)
 
+		firstItem := true
 		item := func(key, label string, onClick func()) {
-			row := ui.Row(c.Key("mi-"+key)).Height(36).Padding(0, 12).Radius(12).
+			row := applyFocusable(ui.Row(c.Key("mi-"+key)), pal).Height(36).Padding(0, 12).Radius(12).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Role(ui.RoleMenuItem).Label(label)
-			if row.Hovered() {
+			if firstItem {
+				row.AutoFocus()
+				firstItem = false
+			}
+			if row.Hovered() || row.Focused() {
 				row.Background(pal.Soft)
 			}
 			applyTinyFade(row)
@@ -1855,7 +1917,7 @@ func (a *OverviewApp) buildContextMenu(c *ui.Context, pal Palette, winW float32)
 			})
 			if row.Clicked() {
 				onClick()
-				a.menuPkg = nil
+				a.closeContextMenu(c)
 			}
 		}
 
@@ -1881,7 +1943,7 @@ func (a *OverviewApp) buildContextMenu(c *ui.Context, pal Palette, winW float32)
 		})
 
 		if menu.PressedOutside() || menu.OverlayShortcut(0, ui.KeyEscape) {
-			a.menuPkg = nil
+			a.closeContextMenu(c)
 		}
 	})
 }
