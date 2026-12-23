@@ -527,3 +527,102 @@ func TestAutoTranslateDescriptionsAndCache(t *testing.T) {
 		t.Fatalf("expected cached translation after reload, got %q", got)
 	}
 }
+
+func srgbLinear(v uint8) float64 {
+	c := float64(v) / 255.0
+	if c <= 0.04045 {
+		return c / 12.92
+	}
+	return math.Pow((c+0.055)/1.055, 2.4)
+}
+
+func wcagLuminance(c ui.Color) float64 {
+	return 0.2126*srgbLinear(c.R) + 0.7152*srgbLinear(c.G) + 0.0722*srgbLinear(c.B)
+}
+
+func wcagContrast(fg, bg ui.Color) float64 {
+	l1 := wcagLuminance(fg)
+	l2 := wcagLuminance(bg)
+	if l1 < l2 {
+		l1, l2 = l2, l1
+	}
+	return (l1 + 0.05) / (l2 + 0.05)
+}
+
+func TestPaletteWCAGContrast(t *testing.T) {
+	const minAA = 4.5
+
+	for _, tc := range []struct {
+		name string
+		pal  Palette
+	}{
+		{"caramelLight", caramelLight()},
+		{"caramelDark", caramelDark()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := tc.pal
+			localWash := p.LocalWash.Over(p.Card)
+
+			pairs := []struct {
+				name   string
+				fg, bg ui.Color
+			}{
+				{"Ink on Bg", p.Ink, p.Bg},
+				{"Ink on Rail", p.Ink, p.Rail},
+				{"Ink on Card", p.Ink, p.Card},
+				{"Ink on CardHover", p.Ink, p.CardHover},
+				{"Ink on Pudding", p.Ink, p.Pudding},
+				{"Ink on Track", p.Ink, p.Track},
+				{"Ink on Soft", p.Ink, p.Soft},
+				{"Mute on Bg", p.Mute, p.Bg},
+				{"Mute on Rail", p.Mute, p.Rail},
+				{"Mute on Card", p.Mute, p.Card},
+				{"Mute on CardHover", p.Mute, p.CardHover},
+				{"Mute on Pudding", p.Mute, p.Pudding},
+				{"Mute on Track", p.Mute, p.Track},
+				{"Dim on Bg", p.Dim, p.Bg},
+				{"Dim on Rail", p.Dim, p.Rail},
+				{"Dim on Card", p.Dim, p.Card},
+				{"Dim on CardHover", p.Dim, p.CardHover},
+				{"CaramelInk on Caramel", p.CaramelInk, p.Caramel},
+				{"CaramelInk on CaramelDeep", p.CaramelInk, p.CaramelDeep},
+				{"Caramel on Bg", p.Caramel, p.Bg},
+				{"Caramel on Card", p.Caramel, p.Card},
+				{"SoftInk on Soft", p.SoftInk, p.Soft},
+				{"SoftInk on Card", p.SoftInk, p.Card},
+				{"SoftInk on CardHover", p.SoftInk, p.CardHover},
+				{"Local on LocalWash(Card)", p.Local, localWash},
+				{"Local on Card", p.Local, p.Card},
+				{"IslandInk on IslandBg", p.IslandInk, p.IslandBg},
+				{"IslandMute on IslandBg", p.IslandMute, p.IslandBg},
+				{"IslandMute on IslandBar", p.IslandMute, p.IslandBar},
+				{"IslandGold on IslandBg", p.IslandGold, p.IslandBg},
+			}
+
+			for _, pair := range pairs {
+				ratio := wcagContrast(pair.fg, pair.bg)
+				if ratio < minAA {
+					t.Errorf("%s: contrast %.2f:1 is below WCAG AA %.1f:1", pair.name, ratio, minAA)
+				}
+			}
+
+			// Verify three-tier text hierarchy (Ink -> Mute -> Dim).
+			lInk, lMute, lDim := wcagLuminance(p.Ink), wcagLuminance(p.Mute), wcagLuminance(p.Dim)
+			if p.Dark {
+				if !(lInk > lMute && lMute > lDim) {
+					t.Errorf("dark text hierarchy broken: L(Ink)=%.4f L(Mute)=%.4f L(Dim)=%.4f", lInk, lMute, lDim)
+				}
+			} else {
+				if !(lInk < lMute && lMute < lDim) {
+					t.Errorf("light text hierarchy broken: L(Ink)=%.4f L(Mute)=%.4f L(Dim)=%.4f", lInk, lMute, lDim)
+				}
+			}
+
+			// Verify buildUITheme propagates updated palette tokens.
+			theme := buildUITheme(p)
+			if theme.TextMuted != p.Mute || theme.Accent != p.Caramel || theme.AccentHover != p.CaramelDeep || theme.AccentText != p.CaramelInk {
+				t.Errorf("buildUITheme did not propagate updated palette tokens")
+			}
+		})
+	}
+}
