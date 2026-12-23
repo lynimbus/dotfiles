@@ -92,7 +92,8 @@ stdenvNoCC.mkDerivation {
         # that NixOS's services.sing-box module expects via systemd.packages and
         # services.dbus.packages. Keep User=sing-box capabilities (which upstream
         # dropped in 1.15 when switching its own packages to root) because the
-        # NixOS module still runs the service as the unprivileged sing-box user.
+        # NixOS module still runs the service as the unprivileged sing-box user,
+        # and enable systemd filesystem/privilege sandboxing.
         install -Dm444 /dev/stdin $out/lib/systemd/system/sing-box.service <<'EOF'
     [Unit]
     Description=sing-box service
@@ -104,6 +105,10 @@ stdenvNoCC.mkDerivation {
     StateDirectory=sing-box
     CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
     AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+    NoNewPrivileges=yes
+    ProtectHome=yes
+    ProtectSystem=strict
+    PrivateTmp=yes
     ExecStart=@out@/bin/sing-box -D /var/lib/sing-box -C /etc/sing-box run
     ExecReload=@coreutils@/bin/kill -HUP $MAINPID
     Restart=on-failure
@@ -125,6 +130,10 @@ stdenvNoCC.mkDerivation {
     StateDirectory=sing-box-%i
     CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
     AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+    NoNewPrivileges=yes
+    ProtectHome=yes
+    ProtectSystem=strict
+    PrivateTmp=yes
     ExecStart=@out@/bin/sing-box -D /var/lib/sing-box-%i -c /etc/sing-box/%i.json run
     ExecReload=@coreutils@/bin/kill -HUP $MAINPID
     Restart=on-failure
