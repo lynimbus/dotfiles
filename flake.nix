@@ -145,16 +145,46 @@
       # `nix build .#legacyPackages.${system}.<pkg>` builds one package on its
       # own without evaluating the full NixOS module fixpoint.
       legacyPackages.${system} = pkgs // {
-        # Per package, the nix-update flags its file declares in passthru.bump,
-        # or null for a package that does not track a release of its own.
-        # scripts/bump-packages.sh reads this, so adding a package never means
-        # editing the script.
-        bumpMatrix = builtins.listToAttrs (
-          map (name: {
-            inherit name;
-            value = pkgs.${name}.passthru.bump or null;
-          }) local.names
-        );
+        # Per package, the nix-update flags and metadata scripts/bump-packages.sh
+        # needs (flags, version, buildId, repo-relative file), or null for a
+        # package that does not track a release of its own. Adding a package
+        # therefore never means editing the script.
+        bumpMatrix =
+          let
+            selfPrefix = "${toString self}/";
+            relFile =
+              pos:
+              if pos != null && nixpkgs.lib.hasPrefix selfPrefix pos then
+                let
+                  rel = nixpkgs.lib.removePrefix selfPrefix pos;
+                  m = builtins.match "(.*):[0-9]+" rel;
+                in
+                if m != null then builtins.head m else rel
+              else
+                null;
+          in
+          builtins.listToAttrs (
+            map (
+              name:
+              let
+                drv = pkgs.${name};
+                flags = drv.passthru.bump or null;
+              in
+              {
+                inherit name;
+                value =
+                  if flags == null then
+                    null
+                  else
+                    {
+                      inherit flags;
+                      version = drv.version or null;
+                      buildId = drv.passthru.buildId or null;
+                      file = relFile (drv.meta.position or null);
+                    };
+              }
+            ) local.names
+          );
       };
 
       nixosConfigurations.${hostname} = nixpkgs.lib.nixosSystem {
