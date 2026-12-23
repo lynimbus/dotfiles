@@ -60,6 +60,7 @@ if(BUILD_TESTING)
     )
     target_link_libraries(test_translator PRIVATE
         hymt_translator_core
+        Threads::Threads
     )
     add_test(NAME test_translator COMMAND test_translator)
 endif()

@@ -271,7 +271,24 @@ void HyMtTranslateEngine::workerLoop() {
             continue;
         }
 
-        auto result = http.translate(task.reqCfg, task.source);
+        const auto shouldCancel = [this, commitOnDone = task.commitOnDone,
+                                   generation = task.generation]() {
+            if (!alive_->load(std::memory_order_acquire)) {
+                return true;
+            }
+            return !commitOnDone &&
+                   generation !=
+                       latestGeneration_.load(std::memory_order_acquire);
+        };
+
+        auto result = http.translate(task.reqCfg, task.source, shouldCancel);
+
+        if (!alive_->load(std::memory_order_acquire)) {
+            return;
+        }
+        if (result.cancelled) {
+            continue;
+        }
 
         if (!task.commitOnDone &&
             task.generation !=
