@@ -2,35 +2,25 @@
 
 {
   home-manager.users.${username} = {
-    # The video stack is libmpv: Haruna is a GUI in front of it, and this module
-    # configures the `mpv` command itself. Haruna keeps its own playback settings
-    # in harunarc, so it is tuned from its settings dialog.
+    # CLI mpv config; Haruna manages its own libmpv settings in harunarc.
     programs.mpv = {
       enable = true;
 
       config = {
-        # gpu-next is the current renderer (better HDR and Vulkan paths), and
-        # auto-safe keeps decoding on the GPU only where the driver actually
-        # offers a working path, falling back to software instead of failing.
+        # Use gpu-next for HDR/Vulkan and auto-safe to fall back to software decoding when needed.
         vo = "gpu-next";
         hwdec = "auto-safe";
         profile = "gpu-hq";
 
-        # Resume where a file stopped instead of restarting it.
         save-position-on-quit = true;
 
-        # Pick up sidecar audio/subtitle files next to the video, and prefer
-        # Chinese, then Japanese, then English tracks (`chi` is the ISO 639-2
-        # spelling the same tracks carry in older containers).
         sub-auto = "fuzzy";
         audio-file-auto = "fuzzy";
         alang = "zh,chi,ja,en";
         slang = "zh,chi,en";
       };
 
-      # Vim-style seeking. `g` (a chord prefix in mpv), `j`/`J` (subtitle
-      # cycling) and `G` (subtitle size) keep their stock meaning; `l` gives up
-      # ab-loop, which moves to `a` where nothing else lives.
+      # Vim-style seeking; ab-loop moves from l to a.
       bindings = {
         h = "seek -5";
         l = "seek 5";
@@ -39,8 +29,7 @@
       };
     };
 
-    # mpv's ytdl_hook shells out to yt-dlp; without it on PATH the player refuses
-    # streaming URLs instead of playing them. Haruna uses the same hook.
+    # yt-dlp is required on PATH by mpv's and Haruna's ytdl_hook for streaming URLs.
     home.packages = with pkgs; [
       haruna
       yt-dlp
