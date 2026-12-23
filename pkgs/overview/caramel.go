@@ -306,56 +306,18 @@ func (g *CaramelGroup) Paint(p *ui.Painter, r ui.Rect, fill, sheen ui.Color, red
 	} else {
 		g.animating = false
 		blobB = blobFromRect(targetRect, rad)
-		// Pre-release surface tension pull toward held sibling.
-		if g.holdIdx >= 0 && g.holdIdx != g.selected && !reduceMotion {
-			if holdRect, ok := g.itemRects[g.holdIdx]; ok {
-				holdT := clamp01(float32(now.Sub(g.holdStart).Seconds()) / 0.22)
-				holdT = easePull(holdT)
-				H := blobFromRect(holdRect, rad)
-				dx := H.cx - blobB.cx
-				dy := H.cy - blobB.cy
-				dist := float32(math.Hypot(float64(dx), float64(dy)))
-				if dist > 1 {
-					ux, uy := dx/dist, dy/dist
-					pull := float32(6.0) * holdT
-					if math.Abs(float64(ux)) >= math.Abs(float64(uy)) {
-						blobB.cx += ux * pull * 0.5
-						blobB.w += pull
-					} else {
-						blobB.cy += uy * pull * 0.5
-						blobB.h += pull
-					}
-					// Small surface-tension bud on the held item's near edge.
-					bud := min(H.w, H.h) * 0.34 * holdT
-					edgeX := H.cx - ux*(H.w*0.42)
-					edgeY := H.cy - uy*(H.h*0.42)
-					blobC = caramelBlob{cx: edgeX, cy: edgeY, w: bud, h: bud, r: bud * 0.5}
-					smoothK = min(blobB.h, blobB.w) * 0.32
-				}
-				if holdT < 1 {
-					p.AnimationFrame()
-				}
+		if !reduceMotion {
+			var keepAnimating bool
+			blobB, blobC, smoothK, keepAnimating = g.evalHoldPull(blobB, rad, now)
+			if keepAnimating {
+				p.AnimationFrame()
 			}
 		}
 	}
 
 	// Fast CPU fallback for ui.NewTester / software renderers.
 	if !p.Accelerated() {
-		drawBlobFallback := func(b caramelBlob) {
-			if !b.valid() {
-				return
-			}
-			rr := ui.Rect{
-				X: r.X + b.cx - b.w*0.5,
-				Y: r.Y + b.cy - b.h*0.5,
-				W: b.w,
-				H: b.h,
-			}
-			p.Fill(rr, fill, min(b.r, min(b.w, b.h)*0.5))
-		}
-		drawBlobFallback(blobA)
-		drawBlobFallback(blobC)
-		drawBlobFallback(blobB)
+		paintCaramelFallback(p, r, fill, blobA, blobC, blobB)
 		return
 	}
 
@@ -370,6 +332,69 @@ func (g *CaramelGroup) Paint(p *ui.Painter, r ui.Rect, fill, sheen ui.Color, red
 	caramelGooShader.Draw(p, r, shader.Options{Values: vals})
 }
 
+// evalHoldPull computes the pre-release surface-tension pull toward a pressed
+// sibling item, returning the stretched active blob, bud blob, adhesion radius,
+// and whether another animation frame is needed.
+func (g *CaramelGroup) evalHoldPull(base caramelBlob, rad float32, now time.Time) (caramelBlob, caramelBlob, float32, bool) {
+	if g.holdIdx < 0 || g.holdIdx == g.selected {
+		return base, caramelBlob{}, 0, false
+	}
+	holdRect, ok := g.itemRects[g.holdIdx]
+	if !ok {
+		return base, caramelBlob{}, 0, false
+	}
+	holdT := clamp01(float32(now.Sub(g.holdStart).Seconds()) / 0.22)
+	holdT = easePull(holdT)
+	held := blobFromRect(holdRect, rad)
+	dx := held.cx - base.cx
+	dy := held.cy - base.cy
+	dist := float32(math.Hypot(float64(dx), float64(dy)))
+	if dist <= 1 {
+		return base, caramelBlob{}, 0, holdT < 1
+	}
+
+	ux, uy := dx/dist, dy/dist
+	pull := float32(6.0) * holdT
+	if math.Abs(float64(ux)) >= math.Abs(float64(uy)) {
+		base.cx += ux * pull * 0.5
+		base.w += pull
+	} else {
+		base.cy += uy * pull * 0.5
+		base.h += pull
+	}
+	// Small surface-tension bud on the held item's near edge.
+	bud := min(held.w, held.h) * 0.34 * holdT
+	edgeX := held.cx - ux*(held.w*0.42)
+	edgeY := held.cy - uy*(held.h*0.42)
+	budBlob := caramelBlob{cx: edgeX, cy: edgeY, w: bud, h: bud, r: bud * 0.5}
+	smoothK := min(base.h, base.w) * 0.32
+	return base, budBlob, smoothK, holdT < 1
+}
+
+func paintCaramelFallback(p *ui.Painter, r ui.Rect, fill ui.Color, blobs ...caramelBlob) {
+	for _, b := range blobs {
+		if !b.valid() {
+			continue
+		}
+		rr := ui.Rect{
+			X: r.X + b.cx - b.w*0.5,
+			Y: r.Y + b.cy - b.h*0.5,
+			W: b.w,
+			H: b.h,
+		}
+		p.Fill(rr, fill, min(b.r, min(b.w, b.h)*0.5))
+	}
+}
+
+type caramelFlowAxis struct {
+	ux, uy      float32
+	dist        float32
+	horizontal  bool
+	minThick    float32
+	targetEdgeX float32
+	targetEdgeY float32
+}
+
 // evalCaramelFlow computes the exact caramel-pudding blob keyframes at progress
 // t in [0..1] for adjacent and distant transitions.
 func evalCaramelFlow(A, B caramelBlob, t float32, distant bool) (caramelBlob, caramelBlob, caramelBlob, float32) {
@@ -380,152 +405,196 @@ func evalCaramelFlow(A, B caramelBlob, t float32, distant bool) (caramelBlob, ca
 		return caramelBlob{}, B, caramelBlob{}, 0
 	}
 	ux, uy := dx/dist, dy/dist
-	hz := math.Abs(float64(ux)) >= math.Abs(float64(uy))
+	horizontal := math.Abs(float64(ux)) >= math.Abs(float64(uy))
 	minThick := min(min(A.w, A.h), min(B.w, B.h))
 
 	// Edge of B facing A.
-	var eBx, eBy float32
-	if hz {
-		eBx = B.cx - ux*B.w*0.5
-		eBy = B.cy
+	var targetEdgeX, targetEdgeY float32
+	if horizontal {
+		targetEdgeX = B.cx - ux*B.w*0.5
+		targetEdgeY = B.cy
 	} else {
-		eBx = B.cx
-		eBy = B.cy - uy*B.h*0.5
+		targetEdgeX = B.cx
+		targetEdgeY = B.cy - uy*B.h*0.5
 	}
 
+	axis := caramelFlowAxis{
+		ux:          ux,
+		uy:          uy,
+		dist:        dist,
+		horizontal:  horizontal,
+		minThick:    minThick,
+		targetEdgeX: targetEdgeX,
+		targetEdgeY: targetEdgeY,
+	}
+	if !distant {
+		return evalAdjacentCaramelFlow(A, B, axis, t)
+	}
+	return evalDistantCaramelFlow(A, B, axis, t)
+}
+
+// evalAdjacentCaramelFlow computes keyframes for adjacent transitions: old
+// stretches -> contracts toward B -> absorbed; new buds -> swells -> overshoots
+// 103.5%x95.5% -> 99%x102% -> settles.
+func evalAdjacentCaramelFlow(A, B caramelBlob, axis caramelFlowAxis, t float32) (caramelBlob, caramelBlob, caramelBlob, float32) {
 	var outA, outB, outC caramelBlob
 
-	if !distant {
-		// Adjacent flow: old stretches -> contracts toward B -> absorbed;
-		// new buds -> swells -> overshoots 103.5%x95.5% -> 99%x102% -> settles.
-		stretch := float32(5.0)
-		aPull := A
-		if hz {
-			aPull.cx += ux * stretch * 0.5
-			aPull.w += stretch
-		} else {
-			aPull.cy += uy * stretch * 0.5
-			aPull.h += stretch
-		}
-		aMid := caramelBlob{
-			cx: A.cx + ux*dist*0.26,
-			cy: A.cy + uy*dist*0.26,
-			w:  A.w * 0.60,
-			h:  A.h * 0.72,
-			r:  minThick * 0.36,
-		}
-		if !hz {
-			aMid.w, aMid.h = A.w*0.72, A.h*0.60
-		}
-		aDot := caramelBlob{cx: eBx, cy: eBy, w: minThick * 0.42, h: minThick * 0.42, r: minThick * 0.21}
-		aGone := caramelBlob{cx: eBx + ux*minThick*0.25, cy: eBy + uy*minThick*0.25, w: 0, h: 0, r: 0}
-
-		switch {
-		case t < 0.16:
-			outA = lerpBlob(A, aPull, easePull(t/0.16))
-		case t < 0.40:
-			outA = lerpBlob(aPull, aMid, easeMove((t-0.16)/0.24))
-		case t < 0.64:
-			outA = lerpBlob(aMid, aDot, easeSnap((t-0.40)/0.24))
-		case t < 0.82:
-			outA = lerpBlob(aDot, aGone, (t-0.64)/0.18)
-		}
-
-		bZero := caramelBlob{cx: eBx, cy: eBy, w: 0, h: 0, r: 0}
-		bBud := caramelBlob{
-			cx: eBx + ux*minThick*0.20,
-			cy: eBy + uy*minThick*0.20,
-			w:  minThick * 0.42,
-			h:  minThick * 0.42,
-			r:  minThick * 0.21,
-		}
-		bGrow := caramelBlob{
-			cx: B.cx - ux*(B.w*0.14),
-			cy: B.cy - uy*(B.h*0.14),
-			w:  B.w * 0.70,
-			h:  B.h * 0.82,
-			r:  B.r,
-		}
-		if !hz {
-			bGrow.w, bGrow.h = B.w*0.82, B.h*0.70
-		}
-		bOver1 := caramelBlob{cx: B.cx, cy: B.cy, w: B.w * 1.035, h: B.h * 0.955, r: B.r}
-		bOver2 := caramelBlob{cx: B.cx, cy: B.cy, w: B.w * 0.99, h: B.h * 1.02, r: B.r}
-		if !hz {
-			bOver1.w, bOver1.h = B.w*0.955, B.h*1.035
-			bOver2.w, bOver2.h = B.w*1.02, B.h*0.99
-		}
-
-		switch {
-		case t < 0.26:
-			outB = lerpBlob(bZero, bBud, easeMove(t/0.26))
-		case t < 0.46:
-			outB = lerpBlob(bBud, bGrow, easeWobble((t-0.26)/0.20))
-		case t < 0.68:
-			outB = lerpBlob(bGrow, bOver1, easeWobble((t-0.46)/0.22))
-		case t < 0.84:
-			outB = lerpBlob(bOver1, bOver2, easeWobble((t-0.68)/0.16))
-		default:
-			outB = lerpBlob(bOver2, B, easeWobble((t-0.84)/0.16))
-		}
-
-		// Liquid bridge droplet during mid-transition for pronounced caramel stringing.
-		if t > 0.14 && t < 0.56 {
-			nt := (t - 0.14) / 0.42
-			arc := float32(math.Sin(float64(nt) * math.Pi))
-			midX := lerp32(A.cx, B.cx, 0.35+0.35*nt)
-			midY := lerp32(A.cy, B.cy, 0.35+0.35*nt)
-			w := minThick * 0.58 * arc
-			h := minThick * 0.34 * arc
-			if !hz {
-				w, h = h, w
-			}
-			outC = caramelBlob{cx: midX, cy: midY, w: w, h: h, r: min(w, h) * 0.5}
-		}
-
-		// Smooth-min adhesion peaks while blobs are crossing the gap, settles to 0.
-		adhesion := float32(math.Sin(float64(clamp01(t/0.85)) * math.Pi))
-		smoothK := minThick * 0.52 * adhesion
-		return outA, outB, outC, smoothK
+	stretch := float32(5.0)
+	aPull := A
+	if axis.horizontal {
+		aPull.cx += axis.ux * stretch * 0.5
+		aPull.w += stretch
+	} else {
+		aPull.cy += axis.uy * stretch * 0.5
+		aPull.h += stretch
+	}
+	aMid := caramelBlob{
+		cx: A.cx + axis.ux*axis.dist*0.26,
+		cy: A.cy + axis.uy*axis.dist*0.26,
+		w:  A.w * 0.60,
+		h:  A.h * 0.72,
+		r:  axis.minThick * 0.36,
+	}
+	if !axis.horizontal {
+		aMid.w, aMid.h = A.w*0.72, A.h*0.60
+	}
+	aDot := caramelBlob{
+		cx: axis.targetEdgeX,
+		cy: axis.targetEdgeY,
+		w:  axis.minThick * 0.42,
+		h:  axis.minThick * 0.42,
+		r:  axis.minThick * 0.21,
+	}
+	aGone := caramelBlob{
+		cx: axis.targetEdgeX + axis.ux*axis.minThick*0.25,
+		cy: axis.targetEdgeY + axis.uy*axis.minThick*0.25,
+		w:  0,
+		h:  0,
+		r:  0,
 	}
 
-	// Distant flow: old pinches into a syrup droplet that streaks across to B,
-	// then B blooms with wobble once the droplet lands.
-	aShrink := caramelBlob{cx: A.cx + ux*minThick*0.3, cy: A.cy + uy*minThick*0.3, w: 0, h: 0, r: 0}
+	switch {
+	case t < 0.16:
+		outA = lerpBlob(A, aPull, easePull(t/0.16))
+	case t < 0.40:
+		outA = lerpBlob(aPull, aMid, easeMove((t-0.16)/0.24))
+	case t < 0.64:
+		outA = lerpBlob(aMid, aDot, easeSnap((t-0.40)/0.24))
+	case t < 0.82:
+		outA = lerpBlob(aDot, aGone, (t-0.64)/0.18)
+	}
+
+	bZero := caramelBlob{cx: axis.targetEdgeX, cy: axis.targetEdgeY, w: 0, h: 0, r: 0}
+	bBud := caramelBlob{
+		cx: axis.targetEdgeX + axis.ux*axis.minThick*0.20,
+		cy: axis.targetEdgeY + axis.uy*axis.minThick*0.20,
+		w:  axis.minThick * 0.42,
+		h:  axis.minThick * 0.42,
+		r:  axis.minThick * 0.21,
+	}
+	bGrow := caramelBlob{
+		cx: B.cx - axis.ux*(B.w*0.14),
+		cy: B.cy - axis.uy*(B.h*0.14),
+		w:  B.w * 0.70,
+		h:  B.h * 0.82,
+		r:  B.r,
+	}
+	if !axis.horizontal {
+		bGrow.w, bGrow.h = B.w*0.82, B.h*0.70
+	}
+	bOver1 := caramelBlob{cx: B.cx, cy: B.cy, w: B.w * 1.035, h: B.h * 0.955, r: B.r}
+	bOver2 := caramelBlob{cx: B.cx, cy: B.cy, w: B.w * 0.99, h: B.h * 1.02, r: B.r}
+	if !axis.horizontal {
+		bOver1.w, bOver1.h = B.w*0.955, B.h*1.035
+		bOver2.w, bOver2.h = B.w*1.02, B.h*0.99
+	}
+
+	switch {
+	case t < 0.26:
+		outB = lerpBlob(bZero, bBud, easeMove(t/0.26))
+	case t < 0.46:
+		outB = lerpBlob(bBud, bGrow, easeWobble((t-0.26)/0.20))
+	case t < 0.68:
+		outB = lerpBlob(bGrow, bOver1, easeWobble((t-0.46)/0.22))
+	case t < 0.84:
+		outB = lerpBlob(bOver1, bOver2, easeWobble((t-0.68)/0.16))
+	default:
+		outB = lerpBlob(bOver2, B, easeWobble((t-0.84)/0.16))
+	}
+
+	// Liquid bridge droplet during mid-transition for pronounced caramel stringing.
+	if t > 0.14 && t < 0.56 {
+		bridgeProgress := (t - 0.14) / 0.42
+		arc := float32(math.Sin(float64(bridgeProgress) * math.Pi))
+		midX := lerp32(A.cx, B.cx, 0.35+0.35*bridgeProgress)
+		midY := lerp32(A.cy, B.cy, 0.35+0.35*bridgeProgress)
+		w := axis.minThick * 0.58 * arc
+		h := axis.minThick * 0.34 * arc
+		if !axis.horizontal {
+			w, h = h, w
+		}
+		outC = caramelBlob{cx: midX, cy: midY, w: w, h: h, r: min(w, h) * 0.5}
+	}
+
+	// Smooth-min adhesion peaks while blobs are crossing the gap, settles to 0.
+	adhesion := float32(math.Sin(float64(clamp01(t/0.85)) * math.Pi))
+	smoothK := axis.minThick * 0.52 * adhesion
+	return outA, outB, outC, smoothK
+}
+
+// evalDistantCaramelFlow computes keyframes for distant transitions: old
+// pinches into a syrup droplet that streaks across to B, then B blooms with
+// wobble once the droplet lands.
+func evalDistantCaramelFlow(A, B caramelBlob, axis caramelFlowAxis, t float32) (caramelBlob, caramelBlob, caramelBlob, float32) {
+	var outA, outB, outC caramelBlob
+
+	aShrink := caramelBlob{
+		cx: A.cx + axis.ux*axis.minThick*0.3,
+		cy: A.cy + axis.uy*axis.minThick*0.3,
+		w:  0,
+		h:  0,
+		r:  0,
+	}
 	if t < 0.38 {
 		outA = lerpBlob(A, aShrink, easeSnap(t/0.38))
 	}
 
 	if t > 0.10 && t < 0.68 {
-		dt := easeMove((t - 0.10) / 0.58)
-		dropX := lerp32(A.cx, B.cx, dt)
-		dropY := lerp32(A.cy, B.cy, dt)
-		streak := float32(math.Sin(float64(dt) * math.Pi))
-		al := minThick * (0.48 + 0.55*streak)
-		cr := minThick * (0.42 - 0.10*streak)
-		if hz {
-			outC = caramelBlob{cx: dropX, cy: dropY, w: al, h: cr, r: cr * 0.5}
+		dropProgress := easeMove((t - 0.10) / 0.58)
+		dropX := lerp32(A.cx, B.cx, dropProgress)
+		dropY := lerp32(A.cy, B.cy, dropProgress)
+		streak := float32(math.Sin(float64(dropProgress) * math.Pi))
+		alongSize := axis.minThick * (0.48 + 0.55*streak)
+		crossSize := axis.minThick * (0.42 - 0.10*streak)
+		if axis.horizontal {
+			outC = caramelBlob{cx: dropX, cy: dropY, w: alongSize, h: crossSize, r: crossSize * 0.5}
 		} else {
-			outC = caramelBlob{cx: dropX, cy: dropY, w: cr, h: al, r: cr * 0.5}
+			outC = caramelBlob{cx: dropX, cy: dropY, w: crossSize, h: alongSize, r: crossSize * 0.5}
 		}
 	}
 
 	if t > 0.44 {
-		bt := (t - 0.44) / 0.56
-		bZero := caramelBlob{cx: eBx, cy: eBy, w: minThick * 0.28, h: minThick * 0.28, r: minThick * 0.14}
+		bloomProgress := (t - 0.44) / 0.56
+		bZero := caramelBlob{
+			cx: axis.targetEdgeX,
+			cy: axis.targetEdgeY,
+			w:  axis.minThick * 0.28,
+			h:  axis.minThick * 0.28,
+			r:  axis.minThick * 0.14,
+		}
 		bOver1 := caramelBlob{cx: B.cx, cy: B.cy, w: B.w * 1.04, h: B.h * 0.95, r: B.r}
 		bOver2 := caramelBlob{cx: B.cx, cy: B.cy, w: B.w * 0.99, h: B.h * 1.02, r: B.r}
 		switch {
-		case bt < 0.42:
-			outB = lerpBlob(bZero, bOver1, easePopIn(bt/0.42))
-		case bt < 0.72:
-			outB = lerpBlob(bOver1, bOver2, easeWobble((bt-0.42)/0.30))
+		case bloomProgress < 0.42:
+			outB = lerpBlob(bZero, bOver1, easePopIn(bloomProgress/0.42))
+		case bloomProgress < 0.72:
+			outB = lerpBlob(bOver1, bOver2, easeWobble((bloomProgress-0.42)/0.30))
 		default:
-			outB = lerpBlob(bOver2, B, easeWobble((bt-0.72)/0.28))
+			outB = lerpBlob(bOver2, B, easeWobble((bloomProgress-0.72)/0.28))
 		}
 	}
 
-	smoothK := minThick * 0.42 * float32(math.Sin(float64(clamp01(t/0.88))*math.Pi))
+	smoothK := axis.minThick * 0.42 * float32(math.Sin(float64(clamp01(t/0.88))*math.Pi))
 	return outA, outB, outC, smoothK
 }
 

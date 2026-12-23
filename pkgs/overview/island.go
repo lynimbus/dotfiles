@@ -32,6 +32,24 @@ var islandPhases = map[islandPhase]springParams{
 	islandPop:    {K: 200, Z: 0.65}, // light bounce when pill content changes
 }
 
+// Timing and settle constants for CaramelIsland phase transitions.
+const (
+	islandFadeWindowCompact    = 0.05
+	islandFadeWindowExpanded   = 0.06
+	islandShrinkSnapSec        = 0.19
+	islandExpandFadeDelay      = 0.075
+	islandExpandFadeDuration   = 0.225
+	islandExpandRevealProgress = 0.40
+	islandPopRevealStart       = 0.20
+	islandPopRevealSpan        = 0.60
+	islandExpandMinSettleSec   = 0.55
+	islandPopMinSettleSec      = 0.57
+	islandSettleAgeEpsilon     = 0.0001
+	islandSettleMinDivisor     = 30.0
+	islandSettleRelTol         = 0.006
+	islandSettleVelMult        = 8.0
+)
+
 // springStep advances a unit-mass damped harmonic oscillator analytically over
 // dt seconds. Exact analytical stepping is unconditionally stable at any FPS.
 func springStep(x, v, goal, k, z, dt float64) (float64, float64) {
@@ -50,12 +68,25 @@ func springStep(x, v, goal, k, z, dt float64) (float64, float64) {
 	return goal + off*decay, ((-d*wd*s + b*wd*c) - z*w*off) * decay
 }
 
+func stepIslandShape(cur, vel, target islandShape, params springParams, dt float64) (islandShape, islandShape) {
+	var nextCur, nextVel islandShape
+	nextCur.W, nextVel.W = springStep(cur.W, vel.W, target.W, params.K, params.Z, dt)
+	nextCur.H, nextVel.H = springStep(cur.H, vel.H, target.H, params.K, params.Z, dt)
+	nextCur.R, nextVel.R = springStep(cur.R, vel.R, target.R, params.K, params.Z, dt)
+	return nextCur, nextVel
+}
+
+func islandAxisSettled(cur, vel, start, target, minTol float64) bool {
+	tol := math.Max(minTol, math.Abs(target-start)*islandSettleRelTol)
+	return math.Abs(cur-target) <= tol && math.Abs(vel) <= tol*islandSettleVelMult
+}
+
 // CaramelIsland implements the floating top status capsule using three
 // analytical damped springs (width, height, corner radius).
 type CaramelIsland struct {
 	bean     islandShape
-	v        [3]float64
-	vel      [3]float64
+	cur      islandShape
+	vel      islandShape
 	start    islandShape
 	target   islandShape
 	final    islandShape
@@ -76,7 +107,7 @@ func newCaramelIsland() *CaramelIsland {
 	bean := islandShape{W: 184, H: 34, R: 17}
 	return &CaramelIsland{
 		bean:   bean,
-		v:      [3]float64{bean.W, bean.H, bean.R},
+		cur:    bean,
 		start:  bean,
 		target: bean,
 		final:  bean,
@@ -89,8 +120,8 @@ func (is *CaramelIsland) To(goal islandShape, open, reduceMotion bool, now time.
 	is.final = goal
 	is.expanded = open
 	if reduceMotion {
-		is.v = [3]float64{goal.W, goal.H, goal.R}
-		is.vel = [3]float64{}
+		is.cur = goal
+		is.vel = islandShape{}
 		is.phase = islandStill
 		is.inA = 1
 		is.outA = 0
@@ -100,7 +131,7 @@ func (is *CaramelIsland) To(goal islandShape, open, reduceMotion bool, now time.
 	is.inA = 0
 	is.outA = 1
 	is.lastTick = now
-	if !open && (is.v[1] > is.bean.H+0.5 || is.phase == islandExpand) {
+	if !open && (is.cur.H > is.bean.H+0.5 || is.phase == islandExpand) {
 		is.begin(islandShrink, is.bean)
 	} else if open {
 		is.begin(islandExpand, goal)
@@ -112,7 +143,7 @@ func (is *CaramelIsland) To(goal islandShape, open, reduceMotion bool, now time.
 func (is *CaramelIsland) begin(p islandPhase, goal islandShape) {
 	is.phase = p
 	is.age = 0
-	is.start = islandShape{W: is.v[0], H: is.v[1], R: is.v[2]}
+	is.start = is.cur
 	is.target = goal
 }
 
@@ -121,7 +152,7 @@ func (is *CaramelIsland) progress() float64 {
 	if math.Abs(d) < 0.5 {
 		return math.Min(1, is.age/0.20)
 	}
-	p := (is.v[0] - is.start.W) / d
+	p := (is.cur.W - is.start.W) / d
 	if p < 0 {
 		return 0
 	}
@@ -146,8 +177,8 @@ func (is *CaramelIsland) Step(c *ui.Context) {
 		return
 	}
 	if c.Preferences().ReduceMotion {
-		is.v = [3]float64{is.final.W, is.final.H, is.final.R}
-		is.vel = [3]float64{}
+		is.cur = is.final
+		is.vel = islandShape{}
 		is.inA = 1
 		is.outA = 0
 		is.phase = islandStill
@@ -173,68 +204,68 @@ func (is *CaramelIsland) advance(dt float64) {
 		return
 	}
 	is.age += dt
-	fadeWindow := 0.05
+	fadeWindow := islandFadeWindowCompact
 	if is.expanded {
-		fadeWindow = 0.06
+		fadeWindow = islandFadeWindowExpanded
 	}
 	is.outA = math.Max(0, math.Min(1, 1-is.age/fadeWindow))
 
-	params := islandPhases[is.phase]
-	goals := [3]float64{is.target.W, is.target.H, is.target.R}
-	for i := 0; i < 3; i++ {
-		is.v[i], is.vel[i] = springStep(is.v[i], is.vel[i], goals[i], params.K, params.Z, dt)
-	}
+	is.cur, is.vel = stepIslandShape(is.cur, is.vel, is.target, islandPhases[is.phase], dt)
 
 	switch is.phase {
 	case islandShrink:
 		is.inA = 0
 		// Two-stage collapse from island.js: after 190ms snap height/radius
 		// back to capsule, then settle width horizontally with pop spring.
-		if is.age >= 0.19 {
-			is.v[1] = is.bean.H
-			is.v[2] = is.bean.R
-			is.vel[1], is.vel[2] = 0, 0
+		if is.age >= islandShrinkSnapSec {
+			is.cur.H = is.bean.H
+			is.cur.R = is.bean.R
+			is.vel.H, is.vel.R = 0, 0
 			is.begin(islandPop, is.final)
 		}
 	case islandExpand:
-		a := math.Max(0, math.Min(1, (is.age-0.075)/0.225))
-		if is.progress() < 0.40 {
+		a := math.Max(0, math.Min(1, (is.age-islandExpandFadeDelay)/islandExpandFadeDuration))
+		if is.progress() < islandExpandRevealProgress {
 			is.inA = 0
 		} else {
 			is.inA = a
 		}
 	case islandPop:
 		pr := is.progress()
-		is.inA = math.Max(0, math.Min(1, (pr-0.20)/0.60))
+		is.inA = math.Max(0, math.Min(1, (pr-islandPopRevealStart)/islandPopRevealSpan))
 	}
 
-	minSettle := 0.55
-	if is.phase == islandPop {
-		minSettle = 0.57
-	}
-	if (is.phase == islandExpand || is.phase == islandPop) && is.age+0.0001 >= minSettle {
-		starts := [3]float64{is.start.W, is.start.H, is.start.R}
-		ok := true
-		for i := 0; i < 3; i++ {
-			tol := math.Max(is.bean.H/30.0, math.Abs(goals[i]-starts[i])*0.006)
-			if math.Abs(is.v[i]-goals[i]) > tol || math.Abs(is.vel[i]) > tol*8 {
-				ok = false
-				break
-			}
-		}
-		if ok {
-			is.v = goals
-			is.vel = [3]float64{}
-			is.inA = 1
-			is.outA = 0
-			is.phase = islandStill
-		}
-	}
+	is.trySettle()
 }
 
-func (is *CaramelIsland) Width() float32  { return float32(math.Max(60, is.v[0])) }
-func (is *CaramelIsland) Height() float32 { return float32(math.Max(28, is.v[1])) }
-func (is *CaramelIsland) Radius() float32 { return float32(math.Max(8, is.v[2])) }
+func (is *CaramelIsland) isSettled() bool {
+	minTol := is.bean.H / islandSettleMinDivisor
+	return islandAxisSettled(is.cur.W, is.vel.W, is.start.W, is.target.W, minTol) &&
+		islandAxisSettled(is.cur.H, is.vel.H, is.start.H, is.target.H, minTol) &&
+		islandAxisSettled(is.cur.R, is.vel.R, is.start.R, is.target.R, minTol)
+}
+
+func (is *CaramelIsland) trySettle() {
+	if is.phase != islandExpand && is.phase != islandPop {
+		return
+	}
+	minSettle := islandExpandMinSettleSec
+	if is.phase == islandPop {
+		minSettle = islandPopMinSettleSec
+	}
+	if is.age+islandSettleAgeEpsilon < minSettle || !is.isSettled() {
+		return
+	}
+	is.cur = is.target
+	is.vel = islandShape{}
+	is.inA = 1
+	is.outA = 0
+	is.phase = islandStill
+}
+
+func (is *CaramelIsland) Width() float32  { return float32(math.Max(60, is.cur.W)) }
+func (is *CaramelIsland) Height() float32 { return float32(math.Max(28, is.cur.H)) }
+func (is *CaramelIsland) Radius() float32 { return float32(math.Max(8, is.cur.R)) }
 func (is *CaramelIsland) ContentAlpha() float32 {
 	if is.phase == islandStill {
 		return 1
