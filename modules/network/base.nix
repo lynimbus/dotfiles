@@ -27,6 +27,10 @@
     "net.ipv4.tcp_congestion_control" = "bbr";
     "net.core.rmem_max" = 16777216;
     "net.core.wmem_max" = 16777216;
+    # Autotune will not use the 16 MB wmem_max until this ceiling matches it.
+    "net.ipv4.tcp_wmem" = "4096 16384 16777216";
+    # Recover from PMTU black holes on the sing-box TUN path.
+    "net.ipv4.tcp_mtu_probing" = 1;
   };
 
   home-manager.users.${username}.home.packages = [ pkgs.dig ];
