@@ -1,0 +1,258 @@
+package main
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func TestCaramelIslandPhysics(t *testing.T) {
+	app := mustTestApp(t)
+	tt := ui.NewTester(app.view, 1280, 900)
+
+	// Expand Caramel Island and verify analytical 3-spring expansion settles cleanly.
+	app.island = newCaramelIsland()
+	tt.Frame()
+	if err := tt.Click(app.snap.Meta.Hostname + " status island"); err != nil {
+		t.Fatalf("click island: %v", err)
+	}
+	if !app.island.expanded {
+		t.Fatalf("expected island to be expanded")
+	}
+	tt.Advance(1200 * time.Millisecond)
+	if app.island.phase != islandStill {
+		t.Fatalf("expected island expand spring to settle, phase=%v", app.island.phase)
+	}
+	if math.Abs(float64(app.island.Height()-168)) > 1.5 {
+		t.Fatalf("expected expanded island height ~168, got %.2f", app.island.Height())
+	}
+
+	// Collapse via Escape and verify critical-damping shrink settles back to bean.
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(1200 * time.Millisecond)
+	if app.island.expanded || app.island.phase != islandStill {
+		t.Fatalf("expected island collapsed and settled, expanded=%v phase=%v", app.island.expanded, app.island.phase)
+	}
+	if math.Abs(float64(app.island.Height()-34)) > 1.5 {
+		t.Fatalf("expected collapsed island height ~34, got %.2f", app.island.Height())
+	}
+}
+
+func TestCaramelPuddingMathInvariants(t *testing.T) {
+	// Pudding release starts compressed, overshoots wide at t=0.28, tall at t=0.48, settles at 1.0.
+	sx0, sy0 := evalPuddingRelease(0.92, 0.92, 0.85, 0)
+	if math.Abs(float64(sx0-0.92)) > 1e-4 || math.Abs(float64(sy0-0.92)) > 1e-4 {
+		t.Errorf("t=0 mismatch: %.3f, %.3f", sx0, sy0)
+	}
+	sx1, sy1 := evalPuddingRelease(0.92, 0.92, 0.85, 0.28)
+	if sx1 <= 1.05 || sy1 >= 0.95 {
+		t.Errorf("t=0.28 expected horizontal squash (sx>1.05, sy<0.95), got %.3f, %.3f", sx1, sy1)
+	}
+	sx2, sy2 := evalPuddingRelease(0.92, 0.92, 0.85, 0.48)
+	if sx2 >= 0.98 || sy2 <= 1.03 {
+		t.Errorf("t=0.48 expected vertical stretch (sx<0.98, sy>1.03), got %.3f, %.3f", sx2, sy2)
+	}
+	sxEnd, syEnd := evalPuddingRelease(0.92, 0.92, 0.85, 1.0)
+	if sxEnd != 1 || syEnd != 1 {
+		t.Errorf("t=1.0 expected (1, 1), got %.3f, %.3f", sxEnd, syEnd)
+	}
+
+	// Critically damped shrink spring must not overshoot below goal.
+	x, v := 168.0, 0.0
+	for i := 0; i < 60; i++ {
+		x, v = springStep(x, v, 34.0, 1200.0, 1.0, 1.0/60.0)
+		if x < 33.99 {
+			t.Fatalf("critically damped spring overshot below goal: %.4f", x)
+		}
+	}
+	if math.Abs(x-34.0) > 0.05 {
+		t.Fatalf("critically damped spring failed to converge: %.4f", x)
+	}
+
+	// Reduced-motion mode must snap CaramelIsland immediately with zero spring motion.
+	isl := newCaramelIsland()
+	target := islandShape{W: 360, H: 168, R: 22}
+	isl.To(target, true, true, time.Now())
+	if isl.phase != islandStill || isl.Height() != 168 || isl.Width() != 360 {
+		t.Fatalf("ReduceMotion island did not snap immediately: phase=%v w=%.1f h=%.1f",
+			isl.phase, isl.Width(), isl.Height())
+	}
+}
+
+func TestEvalCaramelFlow(t *testing.T) {
+	t.Run("dist-lt-1-returns-target", func(t *testing.T) {
+		a := caramelBlob{cx: 50, cy: 20, w: 80, h: 32, r: 16}
+		b := caramelBlob{cx: 50.4, cy: 20.2, w: 80, h: 32, r: 16}
+		outA, outB, outC, smoothK := evalCaramelFlow(a, b, 0.5, false)
+		if outA.valid() || outC.valid() || outB != b || smoothK != 0 {
+			t.Fatalf("expected early return of target blob, got A=%+v B=%+v C=%+v k=%.3f", outA, outB, outC, smoothK)
+		}
+	})
+
+	t.Run("adjacent-horizontal", func(t *testing.T) {
+		a := caramelBlob{cx: 40, cy: 16, w: 80, h: 32, r: 16}
+		b := caramelBlob{cx: 130, cy: 16, w: 80, h: 32, r: 16}
+
+		// Early pull: A stretches horizontally toward B, no bridge droplet yet.
+		outA, outB, outC, smoothK := evalCaramelFlow(a, b, 0.10, false)
+		if outA.w <= a.w || outA.cx <= a.cx {
+			t.Fatalf("t=0.10 expected A to stretch right, got %+v", outA)
+		}
+		if outC.valid() {
+			t.Fatalf("t=0.10 expected no bridge droplet before t=0.14, got %+v", outC)
+		}
+		if smoothK <= 0 || !outB.valid() {
+			t.Fatalf("t=0.10 expected budding B and positive adhesion, got B=%+v k=%.3f", outB, smoothK)
+		}
+
+		// Mid transition: liquid bridge droplet is active and wider than tall horizontally.
+		_, _, midC, midK := evalCaramelFlow(a, b, 0.35, false)
+		if !midC.valid() || midC.w <= midC.h || midC.cx <= a.cx || midC.cx >= b.cx {
+			t.Fatalf("t=0.35 expected horizontal bridge droplet between A and B, got %+v", midC)
+		}
+		if midK <= 0 {
+			t.Fatalf("t=0.35 expected positive adhesion, got %.3f", midK)
+		}
+
+		// Overshoot keyframe at t=0.68: B overshoots wider (103.5%) and flatter (95.5%).
+		_, overB, _, _ := evalCaramelFlow(a, b, 0.68, false)
+		if overB.w <= b.w || overB.h >= b.h {
+			t.Fatalf("t=0.68 expected horizontal overshoot (w>%.1f, h<%.1f), got %+v", b.w, b.h, overB)
+		}
+
+		// End of transition: settles to B with zero adhesion and no leftover blobs.
+		endA, endB, endC, endK := evalCaramelFlow(a, b, 1.0, false)
+		if endA.valid() || endC.valid() || math.Abs(float64(endK)) > 1e-4 {
+			t.Fatalf("t=1.0 expected settled state, got A=%+v C=%+v k=%.4f", endA, endC, endK)
+		}
+		if math.Abs(float64(endB.cx-b.cx)) > 1e-3 || math.Abs(float64(endB.w-b.w)) > 1e-3 || math.Abs(float64(endB.h-b.h)) > 1e-3 {
+			t.Fatalf("t=1.0 expected B=%+v, got %+v", b, endB)
+		}
+	})
+
+	t.Run("distant-horizontal", func(t *testing.T) {
+		a := caramelBlob{cx: 40, cy: 16, w: 80, h: 32, r: 16}
+		b := caramelBlob{cx: 320, cy: 16, w: 80, h: 32, r: 16}
+
+		// Early streak: A shrinking, droplet streaking horizontally, B has not bloomed yet.
+		outA, outB, outC, smoothK := evalCaramelFlow(a, b, 0.25, true)
+		if !outA.valid() || outA.w >= a.w {
+			t.Fatalf("t=0.25 expected shrinking A, got %+v", outA)
+		}
+		if outB.valid() {
+			t.Fatalf("t=0.25 expected no target bloom before t=0.44, got %+v", outB)
+		}
+		if !outC.valid() || outC.w <= outC.h || outC.cx <= a.cx || outC.cx >= b.cx {
+			t.Fatalf("t=0.25 expected horizontal streaking droplet, got %+v", outC)
+		}
+		if smoothK <= 0 {
+			t.Fatalf("t=0.25 expected positive adhesion, got %.3f", smoothK)
+		}
+
+		// Bloom phase after droplet arrival.
+		midA, midB, midC, _ := evalCaramelFlow(a, b, 0.55, true)
+		if midA.valid() {
+			t.Fatalf("t=0.55 expected A gone after t=0.38, got %+v", midA)
+		}
+		if !midB.valid() || !midC.valid() {
+			t.Fatalf("t=0.55 expected blooming B and landing droplet C, got B=%+v C=%+v", midB, midC)
+		}
+
+		// End of transition: settles to B.
+		endA, endB, endC, endK := evalCaramelFlow(a, b, 1.0, true)
+		if endA.valid() || endC.valid() || math.Abs(float64(endK)) > 1e-4 {
+			t.Fatalf("t=1.0 expected settled distant state, got A=%+v C=%+v k=%.4f", endA, endC, endK)
+		}
+		if math.Abs(float64(endB.cx-b.cx)) > 1e-3 || math.Abs(float64(endB.w-b.w)) > 1e-3 || math.Abs(float64(endB.h-b.h)) > 1e-3 {
+			t.Fatalf("t=1.0 expected B=%+v, got %+v", b, endB)
+		}
+	})
+
+	t.Run("vertical-adjacent-and-distant", func(t *testing.T) {
+		a := caramelBlob{cx: 40, cy: 20, w: 80, h: 32, r: 16}
+		b := caramelBlob{cx: 40, cy: 120, w: 80, h: 32, r: 16}
+
+		// Adjacent vertical: bridge droplet and overshoot orient along Y.
+		_, _, adjC, _ := evalCaramelFlow(a, b, 0.35, false)
+		if !adjC.valid() || adjC.h <= adjC.w || adjC.cy <= a.cy || adjC.cy >= b.cy {
+			t.Fatalf("adjacent vertical t=0.35 expected vertical bridge droplet (h>w), got %+v", adjC)
+		}
+		_, adjOverB, _, _ := evalCaramelFlow(a, b, 0.68, false)
+		if adjOverB.h <= b.h || adjOverB.w >= b.w {
+			t.Fatalf("adjacent vertical t=0.68 expected vertical overshoot (h>%.1f, w<%.1f), got %+v", b.h, b.w, adjOverB)
+		}
+
+		// Distant vertical: streaking droplet stretches along Y (h > w).
+		_, _, distC, _ := evalCaramelFlow(a, b, 0.35, true)
+		if !distC.valid() || distC.h <= distC.w || distC.cy <= a.cy || distC.cy >= b.cy {
+			t.Fatalf("distant vertical t=0.35 expected vertical streaking droplet (h>w), got %+v", distC)
+		}
+	})
+}
+
+func TestCaramelIslandShrinkToPopSettling(t *testing.T) {
+	now := time.Unix(1000, 0)
+	isl := newCaramelIsland()
+
+	// Start from an expanded island (immediately snapped for deterministic setup).
+	expanded := islandShape{W: 360, H: 168, R: 32}
+	isl.To(expanded, true, true, now)
+
+	// Collapse to a wider notice pill so the pop phase has horizontal travel too.
+	finalPill := islandShape{W: 260, H: 34, R: 17}
+	isl.To(finalPill, false, false, now)
+
+	if isl.phase != islandShrink {
+		t.Fatalf("expected islandShrink on collapse from expanded, got %v", isl.phase)
+	}
+	if isl.target != isl.bean {
+		t.Fatalf("expected shrink stage to target bean %+v, got %+v", isl.bean, isl.target)
+	}
+
+	const dt = 1.0 / 60.0
+	// Advance 11 frames (~0.1833s < 0.19s): must remain in islandShrink with alpha 0.
+	for i := 0; i < 11; i++ {
+		isl.advance(dt)
+	}
+	if isl.phase != islandShrink {
+		t.Fatalf("expected islandShrink before 0.19s (age=%.4f), got %v", isl.age, isl.phase)
+	}
+	if isl.ContentAlpha() != 0 {
+		t.Fatalf("expected ContentAlpha=0 during shrink, got %.3f", isl.ContentAlpha())
+	}
+
+	// Next frame crosses 0.19s (~0.20s): snaps H and R to bean, zeroes their velocity,
+	// and hands off to islandPop targeting finalPill.
+	isl.advance(dt)
+	if isl.phase != islandPop {
+		t.Fatalf("expected handoff to islandPop at >=0.19s, got %v", isl.phase)
+	}
+	if isl.cur.H != isl.bean.H || isl.cur.R != isl.bean.R {
+		t.Fatalf("expected H/R snapped to bean (%.1f, %.1f), got (%.2f, %.2f)",
+			isl.bean.H, isl.bean.R, isl.cur.H, isl.cur.R)
+	}
+	if isl.vel.H != 0 || isl.vel.R != 0 {
+		t.Fatalf("expected H/R velocities zeroed at handoff, got (%.3f, %.3f)", isl.vel.H, isl.vel.R)
+	}
+	if isl.target != finalPill {
+		t.Fatalf("expected islandPop target %+v, got %+v", finalPill, isl.target)
+	}
+
+	// Continue advancing until settled to islandStill.
+	for i := 0; i < 120 && isl.phase != islandStill; i++ {
+		isl.advance(dt)
+	}
+	if isl.phase != islandStill {
+		t.Fatalf("expected islandPop to settle to islandStill, phase=%v age=%.3f cur=%+v vel=%+v",
+			isl.phase, isl.age, isl.cur, isl.vel)
+	}
+	if isl.Width() != float32(finalPill.W) || isl.Height() != float32(finalPill.H) || isl.Radius() != float32(finalPill.R) {
+		t.Fatalf("expected settled shape %+v, got w=%.2f h=%.2f r=%.2f",
+			finalPill, isl.Width(), isl.Height(), isl.Radius())
+	}
+	if isl.ContentAlpha() != 1 {
+		t.Fatalf("expected settled ContentAlpha=1, got %.3f", isl.ContentAlpha())
+	}
+}
