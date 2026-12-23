@@ -232,14 +232,38 @@ func (is *CaramelIsland) advance(dt float64) {
 	}
 }
 
-func (is *CaramelIsland) Width() float32  { return float32(math.Max(60, is.v[0])) }
-func (is *CaramelIsland) Height() float32 { return float32(math.Max(28, is.v[1])) }
-func (is *CaramelIsland) Radius() float32 { return float32(math.Max(8, is.v[2])) }
+func (is *CaramelIsland) Width() float32     { return float32(math.Max(60, is.v[0])) }
+func (is *CaramelIsland) Height() float32    { return float32(math.Max(28, is.v[1])) }
+func (is *CaramelIsland) Radius() float32    { return float32(math.Max(8, is.v[2])) }
+func (is *CaramelIsland) IsExpanded() bool   { return is.expanded }
+func (is *CaramelIsland) NoticeText() string { return is.noticeText }
 func (is *CaramelIsland) ContentAlpha() float32 {
 	if is.phase == islandStill {
 		return 1
 	}
 	return float32(is.inA)
+}
+
+func (is *CaramelIsland) SetNotice(text string, dur time.Duration) {
+	is.noticeText = text
+	is.noticeUntil = time.Now().Add(dur)
+}
+
+func (is *CaramelIsland) SyncIdleWidth(c *ui.Context, text string) {
+	if is.expanded || is.noticeText != "" {
+		return
+	}
+	wantW := float64(len([]rune(text))*8 + 78)
+	if wantW < 184 {
+		wantW = 184
+	}
+	if wantW > 290 {
+		wantW = 290
+	}
+	if is.phase == islandStill && (wantW < is.final.W-6 || wantW > is.final.W+6) {
+		is.bean.W = wantW
+		is.To(islandShape{W: wantW, H: 34, R: 17}, false, c.Preferences().ReduceMotion, c.Now())
+	}
 }
 
 func (is *CaramelIsland) Flash(c *ui.Context, text string, dur time.Duration, reduceMotion bool) {
