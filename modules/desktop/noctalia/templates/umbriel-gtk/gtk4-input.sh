@@ -6,21 +6,42 @@ template="$config_home/noctalia/templates/umbriel-gtk/gtk4-buttons.css"
 umbriel_config="$config_home/umbriel/config.toml"
 input_file="${XDG_CACHE_HOME:-$HOME/.cache}/noctalia/umbriel-gtk/gtk4-input.css"
 
-read_toml() {
-    local file="$1" section="$2" key="$3"
+read_toml_batch() {
+    local file="$1" specs="$2"
     [ -f "$file" ] || return 0
-    awk -v target="[$section]" -v key="$key" '
+    awk -v specs="$specs" '
+        BEGIN {
+            n = split(specs, items, "|")
+            for (i = 1; i <= n; i++) {
+                sep = index(items[i], ":")
+                sec = "[" substr(items[i], 1, sep - 1) "]"
+                key = substr(items[i], sep + 1)
+                id = sec SUBSEP key
+                want[id] = 1
+                order[i] = id
+            }
+        }
         /^\[/ {
-            in_section = ($0 == target)
+            section = $0
             next
         }
-        in_section && $0 ~ "^[[:space:]]*" key "[[:space:]]*=" {
-            value = $0
-            sub(/^[^=]*=[[:space:]]*/, "", value)
-            sub(/[[:space:]]*#.*$/, "", value)
-            gsub(/^["'"'"']|["'"'"']$/, "", value)
-            print value
-            exit
+        section != "" && index($0, "=") > 0 {
+            k = $0
+            sub(/=.*$/, "", k)
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", k)
+            id = section SUBSEP k
+            if ((id in want) && !(id in val)) {
+                value = $0
+                sub(/^[^=]*=[[:space:]]*/, "", value)
+                sub(/[[:space:]]*#.*$/, "", value)
+                gsub(/^["'"'"']|["'"'"']$/, "", value)
+                val[id] = value
+            }
+        }
+        END {
+            for (i = 1; i <= n; i++) {
+                print (order[i] in val ? val[order[i]] : "")
+            }
         }
     ' "$file"
 }
@@ -32,26 +53,48 @@ number() {
     esac
 }
 
-height=$(number "$(read_toml "$umbriel_config" "appearance.title_bar" "height")" 28)
-size=$(number "$(read_toml "$umbriel_config" "appearance.title_bar" "button_size")" -1)
-gap=$(number "$(read_toml "$umbriel_config" "appearance.title_bar" "button_gap")" 8)
-button_radius=$(number "$(read_toml "$umbriel_config" "appearance.title_bar" "button_corner_radius")" -1)
-corner_radius=$(number "$(read_toml "$umbriel_config" "appearance" "corner_radius")" 10)
+raw_height="" raw_size="" raw_gap="" raw_button_radius="" raw_corner_radius=""
+if [ -f "$umbriel_config" ]; then
+    {
+        IFS= read -r raw_height
+        IFS= read -r raw_size
+        IFS= read -r raw_gap
+        IFS= read -r raw_button_radius
+        IFS= read -r raw_corner_radius
+    } < <(read_toml_batch "$umbriel_config" \
+        "appearance.title_bar:height|appearance.title_bar:button_size|appearance.title_bar:button_gap|appearance.title_bar:button_corner_radius|appearance:corner_radius")
+fi
+
+height=$(number "$raw_height" 28)
+size=$(number "$raw_size" -1)
+gap=$(number "$raw_gap" 8)
+button_radius=$(number "$raw_button_radius" -1)
+corner_radius=$(number "$raw_corner_radius" 10)
 
 darkly_rc="${XDG_CONFIG_HOME:-$HOME/.config}/darklyrc"
-darkly_radius=$(number "$(read_toml "$darkly_rc" "Common" "CornerRadius")" 14)
-darkly_button_height=$(number "$(read_toml "$darkly_rc" "Common" "ButtonHeight")" 1)
+raw_darkly_radius="" raw_darkly_button_height="" darkly_full_outline=""
+darkly_sunken="" darkly_new_checkbox="" darkly_menu_focus=""
+if [ -f "$darkly_rc" ]; then
+    {
+        IFS= read -r raw_darkly_radius
+        IFS= read -r raw_darkly_button_height
+        IFS= read -r darkly_full_outline
+        IFS= read -r darkly_sunken
+        IFS= read -r darkly_new_checkbox
+        IFS= read -r darkly_menu_focus
+    } < <(read_toml_batch "$darkly_rc" \
+        "Common:CornerRadius|Common:ButtonHeight|Style:FullOutline|Common:SunkenEffect|Common:UseNewCheckBox|Style:MenuItemDrawStrongFocus")
+fi
+
+darkly_radius=$(number "$raw_darkly_radius" 14)
+darkly_button_height=$(number "$raw_darkly_button_height" 1)
 darkly_button_px=$(awk -v v="$darkly_button_height" 'BEGIN { h = v * 34; if (h < 0) h = 0; printf "%d", int(h + 0.5) }')
-darkly_full_outline=$(read_toml "$darkly_rc" "Style" "FullOutline")
 case "$darkly_full_outline" in true|True|TRUE|1) darkly_outline=1 ;; *) darkly_outline=0 ;; esac
 
-darkly_sunken=$(read_toml "$darkly_rc" "Common" "SunkenEffect")
 case "$darkly_sunken" in true|True|TRUE|1) darkly_sunken_css="inset 0 1px 2px rgba(0,0,0,0.45)" ;; *) darkly_sunken_css="none" ;; esac
 
-darkly_new_checkbox=$(read_toml "$darkly_rc" "Common" "UseNewCheckBox")
 case "$darkly_new_checkbox" in true|True|TRUE|1|"") darkly_check_radius=$darkly_radius ;; *) darkly_check_radius=0 ;; esac
 
-darkly_menu_focus=$(read_toml "$darkly_rc" "Style" "MenuItemDrawStrongFocus")
 case "$darkly_menu_focus" in false|False|FALSE|0) darkly_menu_focus_width=0 ;; *) darkly_menu_focus_width=1 ;; esac
 
 [ "$height" -lt 1 ] && height=28
