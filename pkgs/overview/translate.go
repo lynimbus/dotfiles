@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	defaultHyMTEndpoint = "http://127.0.0.1:11435/v1/chat/completions"
-	defaultHyMTModel    = "hy-mt2-1.8b"
-	hyMTPromptPrefix    = "Translate the following text into Chinese. Note that you should only output the translated result without any additional explanation: "
+	defaultHyMTEndpoint    = "http://127.0.0.1:11435/v1/chat/completions"
+	defaultHyMTModel       = "hy-mt2-1.8b"
+	defaultHyMTConcurrency = 2
+	hyMTPromptPrefix       = "Translate the following text into Chinese. Note that you should only output the translated result without any additional explanation: "
 )
 
 // TranslatedEntry caches an auto-translated description alongside its source
@@ -143,10 +144,16 @@ func isTransportUnavailable(err error) bool {
 	if err == nil {
 		return false
 	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return false
+	}
 	var opErr *net.OpError
 	if errors.As(err, &opErr) {
-		return true
+		return opErr.Op == "dial" || !opErr.Timeout()
 	}
 	var netErr net.Error
-	return errors.As(err, &netErr)
+	if errors.As(err, &netErr) {
+		return !netErr.Timeout()
+	}
+	return false
 }
