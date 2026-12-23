@@ -40,6 +40,7 @@
       imv
       librewolf
       ungoogled-chromium
+      browseros-neo
       ayugram-desktop
       wechat-uos
       file-roller
