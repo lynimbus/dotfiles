@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -264,28 +265,62 @@ func (a *OverviewApp) triggerTranslateMissing() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 
-		changed := false
-		sinceRepaint := 0
-		for _, pkg := range missing {
-			src := strings.TrimSpace(strVal(pkg.Description))
-			if src == "" {
-				continue
-			}
-			zh, err := fn(ctx, src)
-			if err != nil {
-				if isTransportUnavailable(err) {
-					break
+		workers := min(defaultHyMTConcurrency, len(missing))
+		jobs := make(chan Package)
+
+		var (
+			mu           sync.Mutex
+			changed      bool
+			sinceRepaint int
+			wg           sync.WaitGroup
+		)
+
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for pkg := range jobs {
+					if ctx.Err() != nil {
+						return
+					}
+					src := strings.TrimSpace(strVal(pkg.Description))
+					if src == "" {
+						continue
+					}
+					zh, err := fn(ctx, src)
+					if err != nil {
+						if isTransportUnavailable(err) {
+							cancel()
+							return
+						}
+						continue
+					}
+					a.tr.SetAutoDescription(locale, pkg.Pname, src, zh)
+					mu.Lock()
+					changed = true
+					sinceRepaint++
+					repaint := win != nil && sinceRepaint >= 4
+					if repaint {
+						sinceRepaint = 0
+					}
+					mu.Unlock()
+					if repaint {
+						win.Update(func() {})
+					}
 				}
-				continue
-			}
-			a.tr.SetAutoDescription(locale, pkg.Pname, src, zh)
-			changed = true
-			sinceRepaint++
-			if win != nil && sinceRepaint >= 4 {
-				sinceRepaint = 0
-				win.Update(func() {})
+			}()
+		}
+
+	feed:
+		for _, pkg := range missing {
+			select {
+			case <-ctx.Done():
+				break feed
+			case jobs <- pkg:
 			}
 		}
+		close(jobs)
+		wg.Wait()
 
 		if changed && persist {
 			_ = saveTranslationCache(translationCachePath(locale), a.tr.SnapshotAutoDescriptions(locale))
