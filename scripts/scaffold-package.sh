@@ -127,11 +127,37 @@ if [[ -n "$tag_expr" ]]; then
   if [[ "$bare" =~ $ident_re ]]; then
     bare="\${$bare}"
   fi
-  sed -i "s|\${finalAttrs\.src\.tag}|$bare|g" "$pkg"
   # rev and tag hold the same value for fetchFromGitHub, and nix-init's
   # changelog template uses either reference, so both become the same
-  # expression.
-  sed -i "s|\${finalAttrs\.src\.rev}|$bare|g" "$pkg"
+  # expression. Use literal index/substr replacement via ENVIRON so untrusted
+  # tag characters (|, &, \, ;) cannot inject sed delimiters or commands.
+  REPL="$bare" awk '
+    BEGIN {
+      repl = ENVIRON["REPL"]
+      tag_pat = "${finalAttrs.src.tag}"
+      rev_pat = "${finalAttrs.src.rev}"
+      tag_len = length(tag_pat)
+      rev_len = length(rev_pat)
+    }
+    {
+      line = $0
+      out = ""
+      while (1) {
+        pt = index(line, tag_pat)
+        pr = index(line, rev_pat)
+        if (pt > 0 && (pr == 0 || pt < pr)) {
+          out = out substr(line, 1, pt - 1) repl
+          line = substr(line, pt + tag_len)
+        } else if (pr > 0) {
+          out = out substr(line, 1, pr - 1) repl
+          line = substr(line, pr + rev_len)
+        } else {
+          break
+        }
+      }
+      print out line
+    }
+  ' "$pkg" > "$work/flattened.nix" && mv -f "$work/flattened.nix" "$pkg"
 fi
 sed -i -e 's/(finalAttrs: {/{/' -e '$s/^})$/}/' "$pkg"
 if grep -q 'finalAttrs' "$pkg"; then
