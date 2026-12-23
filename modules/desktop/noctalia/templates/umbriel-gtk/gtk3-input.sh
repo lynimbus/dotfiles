@@ -27,11 +27,25 @@ compute_corner_inset() {
     }'
 }
 
-height=$(number "$(read_toml "$umbriel_config" "appearance.title_bar" "height")" 28)
-size=$(number "$(read_toml "$umbriel_config" "appearance.title_bar" "button_size")" -1)
-gap=$(number "$(read_toml "$umbriel_config" "appearance.title_bar" "button_gap")" 8)
-padding=$(number "$(read_toml "$umbriel_config" "appearance.title_bar" "button_padding")" -1)
-corner_radius=$(number "$(read_toml "$umbriel_config" "appearance" "corner_radius")" 0)
+raw_height="" raw_size="" raw_gap="" raw_padding="" raw_corner_radius="" raw_button_radius=""
+if [ -f "$umbriel_config" ]; then
+    {
+        IFS= read -r raw_height
+        IFS= read -r raw_size
+        IFS= read -r raw_gap
+        IFS= read -r raw_padding
+        IFS= read -r raw_corner_radius
+        IFS= read -r raw_button_radius
+    } < <(read_toml_batch "$umbriel_config" \
+        "appearance.title_bar:height|appearance.title_bar:button_size|appearance.title_bar:button_gap|appearance.title_bar:button_padding|appearance:corner_radius|appearance.title_bar:button_corner_radius")
+fi
+
+height=$(number "$raw_height" 28)
+size=$(number "$raw_size" -1)
+gap=$(number "$raw_gap" 8)
+padding=$(number "$raw_padding" -1)
+corner_radius=$(number "$raw_corner_radius" 0)
+button_radius=$(number "$raw_button_radius" -1)
 
 load_darkly_settings "$config_home"
 
@@ -71,7 +85,6 @@ fi
 literal_padding=$(( literal_padding - 3 ))
 [ "$literal_padding" -lt 0 ] && literal_padding=0
 
-button_radius=$(number "$(read_toml "$umbriel_config" "appearance.title_bar" "button_corner_radius")" -1)
 css_radius=$(format_button_radius_css "$button_radius" "$corner_radius" "$diameter")
 
 mkdir -p "$(dirname "$input_file")"

@@ -1,21 +1,42 @@
 #!/usr/bin/env bash
 # Shared helper functions for the umbriel-gtk theming scripts. Sourced, not executed.
 
-read_toml() {
-    local file="$1" section="$2" key="$3"
+read_toml_batch() {
+    local file="$1" specs="$2"
     [ -f "$file" ] || return 0
-    awk -v target="[$section]" -v key="$key" '
+    awk -v specs="$specs" '
+        BEGIN {
+            n = split(specs, items, "|")
+            for (i = 1; i <= n; i++) {
+                sep = index(items[i], ":")
+                sec = "[" substr(items[i], 1, sep - 1) "]"
+                key = substr(items[i], sep + 1)
+                id = sec SUBSEP key
+                want[id] = 1
+                order[i] = id
+            }
+        }
         /^\[/ {
-            in_section = ($0 == target)
+            section = $0
             next
         }
-        in_section && $0 ~ "^[[:space:]]*" key "[[:space:]]*=" {
-            value = $0
-            sub(/^[^=]*=[[:space:]]*/, "", value)
-            sub(/[[:space:]]*#.*$/, "", value)
-            gsub(/^["'"'"']|["'"'"']$/, "", value)
-            print value
-            exit
+        section != "" && index($0, "=") > 0 {
+            k = $0
+            sub(/=.*$/, "", k)
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", k)
+            id = section SUBSEP k
+            if ((id in want) && !(id in val)) {
+                value = $0
+                sub(/^[^=]*=[[:space:]]*/, "", value)
+                sub(/[[:space:]]*#.*$/, "", value)
+                gsub(/^["'"'"']|["'"'"']$/, "", value)
+                val[id] = value
+            }
+        }
+        END {
+            for (i = 1; i <= n; i++) {
+                print (order[i] in val ? val[order[i]] : "")
+            }
         }
     ' "$file"
 }
@@ -31,27 +52,36 @@ number() {
 load_darkly_settings() {
     local cfg_home="$1"
     local darkly_rc="$cfg_home/darklyrc"
-    local darkly_button_height darkly_full_outline darkly_sunken darkly_new_checkbox darkly_menu_focus
+    local raw_darkly_radius="" raw_darkly_button_height=""
+    local darkly_button_height darkly_full_outline="" darkly_sunken="" darkly_new_checkbox="" darkly_menu_focus=""
+
+    if [ -f "$darkly_rc" ]; then
+        {
+            IFS= read -r raw_darkly_radius
+            IFS= read -r raw_darkly_button_height
+            IFS= read -r darkly_full_outline
+            IFS= read -r darkly_sunken
+            IFS= read -r darkly_new_checkbox
+            IFS= read -r darkly_menu_focus
+        } < <(read_toml_batch "$darkly_rc" \
+            "Common:CornerRadius|Common:ButtonHeight|Style:FullOutline|Common:SunkenEffect|Common:UseNewCheckBox|Style:MenuItemDrawStrongFocus")
+    fi
 
     # shellcheck disable=SC2034 # variables below are read by sourcing scripts
-    darkly_radius=$(number "$(read_toml "$darkly_rc" "Common" "CornerRadius")" 14)
-    darkly_button_height=$(number "$(read_toml "$darkly_rc" "Common" "ButtonHeight")" 1)
+    darkly_radius=$(number "$raw_darkly_radius" 14)
+    darkly_button_height=$(number "$raw_darkly_button_height" 1)
     # shellcheck disable=SC2034
     darkly_button_px=$(awk -v v="$darkly_button_height" 'BEGIN { h = v * 34; if (h < 0) h = 0; printf "%d", int(h + 0.5) }')
 
-    darkly_full_outline=$(read_toml "$darkly_rc" "Style" "FullOutline")
     # shellcheck disable=SC2034
     case "$darkly_full_outline" in true|True|TRUE|1) darkly_outline=1 ;; *) darkly_outline=0 ;; esac
 
-    darkly_sunken=$(read_toml "$darkly_rc" "Common" "SunkenEffect")
     # shellcheck disable=SC2034
     case "$darkly_sunken" in true|True|TRUE|1) darkly_sunken_css="inset 0 1px 2px rgba(0,0,0,0.45)" ;; *) darkly_sunken_css="none" ;; esac
 
-    darkly_new_checkbox=$(read_toml "$darkly_rc" "Common" "UseNewCheckBox")
     # shellcheck disable=SC2034
     case "$darkly_new_checkbox" in true|True|TRUE|1|"") darkly_check_radius=$darkly_radius ;; *) darkly_check_radius=0 ;; esac
 
-    darkly_menu_focus=$(read_toml "$darkly_rc" "Style" "MenuItemDrawStrongFocus")
     # shellcheck disable=SC2034
     case "$darkly_menu_focus" in false|False|FALSE|0) darkly_menu_focus_width=0 ;; *) darkly_menu_focus_width=1 ;; esac
 }

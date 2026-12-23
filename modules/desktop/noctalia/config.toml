@@ -311,14 +311,12 @@ input_path = "$XDG_CACHE_HOME/noctalia/umbriel-gtk/gtk4-input.css"
 output_path = "$XDG_CONFIG_HOME/gtk-4.0/umbriel.css"
 hook_async = false
 pre_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk4-input.sh\" > /dev/null"
-post_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk4-apply.sh\""
 
 [theme.templates.user.umbriel_gtk4_extras]
 index = 2
 input_path = "$XDG_CACHE_HOME/noctalia/umbriel-gtk/gtk4-extras-input.css"
 output_path = "$XDG_CONFIG_HOME/gtk-4.0/umbriel-extras.css"
 hook_async = false
-pre_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk4-input.sh\" > /dev/null"
 post_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk4-apply.sh\""
 
 [theme.templates.user.umbriel_gtk3]
@@ -327,14 +325,12 @@ input_path = "$XDG_CACHE_HOME/noctalia/umbriel-gtk/gtk3-buttons-input.css"
 output_path = "$XDG_CONFIG_HOME/gtk-3.0/colors.css"
 hook_async = false
 pre_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk3-input.sh\" > /dev/null"
-post_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk3-apply.sh\""
 
 [theme.templates.user.umbriel_gtk3_extras]
 index = 4
 input_path = "$XDG_CACHE_HOME/noctalia/umbriel-gtk/gtk3-extras-input.css"
 output_path = "$XDG_CONFIG_HOME/gtk-3.0/colors-extras.css"
 hook_async = false
-pre_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk3-input.sh\" > /dev/null"
 post_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk3-apply.sh\""
 
 [theme.templates.user.umbriel_firefox_buttons]
