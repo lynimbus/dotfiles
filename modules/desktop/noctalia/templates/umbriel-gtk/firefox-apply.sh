@@ -5,8 +5,7 @@ config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}"
 buttons_css="$cache/noctalia/umbriel-gtk/firefox-buttons.css"
 import_line='@import url("umbriel-buttons.css");'
-
-[ -f "$buttons_css" ] || exit 0
+legacy_import_pattern='umbriel-gtk/firefox-buttons.css'
 
 tmp=""
 trap 'if [ -n "$tmp" ]; then rm -f "$tmp"; fi' EXIT
@@ -24,30 +23,43 @@ add_profile() {
     fi
 }
 
+flush_profile_candidate() {
+    local base_dir="$1" in_profile="$2" is_relative="$3" path="$4"
+    local candidate
+
+    if [ "$in_profile" -ne 1 ] || [ -z "$path" ]; then
+        return 0
+    fi
+
+    if [ "$is_relative" = "0" ]; then
+        candidate="$path"
+    else
+        candidate="$base_dir/$path"
+    fi
+
+    if [ -f "$candidate/prefs.js" ]; then
+        add_profile "$candidate"
+    fi
+}
+
 parse_profiles_ini() {
     local ini="$1"
     local base_dir
     base_dir="$(dirname "$ini")"
-    local in_profile=0 is_relative=1 path="" line candidate
+    local in_profile=0 is_relative=1 path="" line
 
     while IFS= read -r line || [ -n "$line" ]; do
         line="${line%$'\r'}"
         case "$line" in
+            \[Profile*\])
+                flush_profile_candidate "$base_dir" "$in_profile" "$is_relative" "$path"
+                in_profile=1
+                is_relative=1
+                path=""
+                ;;
             \[*\])
-                if [ "$in_profile" -eq 1 ] && [ -n "$path" ]; then
-                    if [ "$is_relative" = "0" ]; then
-                        candidate="$path"
-                    else
-                        candidate="$base_dir/$path"
-                    fi
-                    if [ -f "$candidate/prefs.js" ]; then
-                        add_profile "$candidate"
-                    fi
-                fi
-                case "$line" in
-                    \[Profile*\]) in_profile=1 ;;
-                    *) in_profile=0 ;;
-                esac
+                flush_profile_candidate "$base_dir" "$in_profile" "$is_relative" "$path"
+                in_profile=0
                 is_relative=1
                 path=""
                 ;;
@@ -60,142 +72,145 @@ parse_profiles_ini() {
         esac
     done <"$ini"
 
-    if [ "$in_profile" -eq 1 ] && [ -n "$path" ]; then
-        if [ "$is_relative" = "0" ]; then
-            candidate="$path"
-        else
-            candidate="$base_dir/$path"
-        fi
-        if [ -f "$candidate/prefs.js" ]; then
-            add_profile "$candidate"
-        fi
-    fi
+    flush_profile_candidate "$base_dir" "$in_profile" "$is_relative" "$path"
 }
 
-user_chrome_is_ready() {
-    local file="$1"
-    local line has_import=0 seen_after_import=0
+discover_profiles_in_roots() {
+    local maxdepth="$1"
+    shift
 
-    [ -f "$file" ] || return 1
-
-    while IFS= read -r line || [ -n "$line" ]; do
-        if [[ "$line" == *'umbriel-gtk/firefox-buttons.css'* ]]; then
-            return 1
-        fi
-        if [ "$line" = "$import_line" ]; then
-            if [ "$has_import" -eq 1 ]; then
-                return 1
-            fi
-            has_import=1
-        elif [[ "$line" =~ ^[[:space:]]*@import ]]; then
-            if [ "$has_import" -eq 1 ]; then
-                seen_after_import=1
-            fi
-        fi
-    done <"$file"
-
-    [ "$has_import" -eq 1 ] && [ "$seen_after_import" -eq 0 ]
-}
-
-native_roots=()
-for root in \
-    "$HOME/.mozilla/firefox" \
-    "$HOME/.librewolf" \
-    "$HOME/.zen" \
-    "$config_home/zen"; do
-    if [ -d "$root" ]; then
-        native_roots+=("$root")
-    fi
-done
-
-if [ "${#native_roots[@]}" -gt 0 ]; then
-    while IFS= read -r -d '' prefs; do
-        add_profile "$(dirname "$prefs")"
-    done < <(find -H "${native_roots[@]}" -maxdepth 2 -type f -name prefs.js -print0 2>/dev/null || true)
-
-    for root in "${native_roots[@]}"; do
-        if [ -f "$root/profiles.ini" ]; then
-            parse_profiles_ini "$root/profiles.ini"
+    local existing_roots=() root prefs
+    for root in "$@"; do
+        if [ -d "$root" ]; then
+            existing_roots+=("$root")
         fi
     done
-fi
 
-flatpak_roots=()
-for root in \
-    "$HOME/.var/app/org.mozilla.firefox" \
-    "$HOME/.var/app/app.zen_browser.zen"; do
-    if [ -d "$root" ]; then
-        flatpak_roots+=("$root")
+    if [ "${#existing_roots[@]}" -eq 0 ]; then
+        return 0
     fi
-done
 
-if [ "${#flatpak_roots[@]}" -gt 0 ]; then
     while IFS= read -r -d '' prefs; do
         add_profile "$(dirname "$prefs")"
-    done < <(find -H "${flatpak_roots[@]}" -maxdepth 4 -type f -name prefs.js -print0 2>/dev/null || true)
+    done < <(find -H "${existing_roots[@]}" -maxdepth "$maxdepth" -type f -name prefs.js -print0 2>/dev/null || true)
+}
 
-    for ini in \
-        "$HOME/.var/app/org.mozilla.firefox/.mozilla/firefox/profiles.ini" \
-        "$HOME/.var/app/app.zen_browser.zen/.zen/profiles.ini" \
-        "$HOME/.var/app/app.zen_browser.zen/config/zen/profiles.ini"; do
+discover_profiles_from_inis() {
+    local ini
+    for ini in "$@"; do
         if [ -f "$ini" ]; then
             parse_profiles_ini "$ini"
         fi
     done
-fi
+}
 
-if [ "${#profiles[@]}" -eq 0 ]; then
-    exit 0
-fi
+discover_profiles() {
+    discover_profiles_in_roots 2 \
+        "$HOME/.mozilla/firefox" \
+        "$HOME/.librewolf" \
+        "$HOME/.zen" \
+        "$config_home/zen"
 
-for profile in "${profiles[@]}"; do
-    chrome="$profile/chrome"
-    [ -d "$chrome" ] || mkdir -p "$chrome"
+    discover_profiles_from_inis \
+        "$HOME/.mozilla/firefox/profiles.ini" \
+        "$HOME/.librewolf/profiles.ini" \
+        "$HOME/.zen/profiles.ini" \
+        "$config_home/zen/profiles.ini"
 
+    discover_profiles_in_roots 4 \
+        "$HOME/.var/app/org.mozilla.firefox" \
+        "$HOME/.var/app/app.zen_browser.zen"
+
+    discover_profiles_from_inis \
+        "$HOME/.var/app/org.mozilla.firefox/.mozilla/firefox/profiles.ini" \
+        "$HOME/.var/app/app.zen_browser.zen/.zen/profiles.ini" \
+        "$HOME/.var/app/app.zen_browser.zen/config/zen/profiles.ini"
+}
+
+sync_buttons_css() {
+    local chrome="$1"
     # Flatpak browsers cannot read the host cache dir, so keep the CSS next to
     # userChrome.css and import it with a relative URL.
-    target="$chrome/umbriel-buttons.css"
+    local target="$chrome/umbriel-buttons.css"
     if ! cmp -s "$buttons_css" "$target"; then
         cat "$buttons_css" >"$target"
     fi
+}
 
-    user_chrome="$chrome/userChrome.css"
+sync_user_chrome() {
+    local chrome="$1"
+    local user_chrome="$chrome/userChrome.css"
+
     if [ ! -f "$user_chrome" ]; then
         printf '%s\n' "$import_line" >"$user_chrome"
-    elif ! user_chrome_is_ready "$user_chrome"; then
-        # Drop the old absolute-path import from earlier versions and insert
-        # after the last @import so these rules load after Zen's own
-        # userChrome styles and win the colour cascade.
-        tmp="$(mktemp "${user_chrome}.tmp.XXXXXX")"
-        awk -v imp="$import_line" '
-            {
-                if (index($0, "umbriel-gtk/firefox-buttons.css") > 0) next
-                if ($0 == imp) next
-                lines[++n] = $0
-                if ($0 ~ /^[[:space:]]*@import/) last = n
-            }
-            END {
-                if (n == 0) {
-                    print imp
-                    exit
-                }
-                for (i = 1; i <= n; i++) {
-                    print lines[i]
-                    if (i == last) print imp
-                }
-                if (last == 0) print imp
-            }
-        ' "$user_chrome" >"$tmp"
-        if ! cmp -s "$tmp" "$user_chrome"; then
-            cat "$tmp" >"$user_chrome"
-        fi
-        rm -f "$tmp"
-        tmp=""
+        return 0
     fi
 
-    user_js="$profile/user.js"
+    # Drop the old absolute-path import from earlier versions and insert
+    # after the last @import so these rules load after Zen's own
+    # userChrome styles and win the colour cascade.
+    tmp="$(mktemp "${user_chrome}.tmp.XXXXXX")"
+    awk -v imp="$import_line" -v legacy="$legacy_import_pattern" '
+        {
+            if (index($0, legacy) > 0) next
+            if ($0 == imp) next
+            lines[++n] = $0
+            if ($0 ~ /^[[:space:]]*@import/) last = n
+        }
+        END {
+            if (n == 0) {
+                print imp
+                exit
+            }
+            for (i = 1; i <= n; i++) {
+                print lines[i]
+                if (i == last) print imp
+            }
+            if (last == 0) print imp
+        }
+    ' "$user_chrome" >"$tmp"
+
+    if ! cmp -s "$tmp" "$user_chrome"; then
+        cat "$tmp" >"$user_chrome"
+    fi
+    rm -f "$tmp"
+    tmp=""
+}
+
+ensure_user_js_pref() {
+    local profile="$1"
+    local user_js="$profile/user.js"
+
     if [ ! -f "$user_js" ] || ! grep -q 'toolkit.legacyUserProfileCustomizations.stylesheets' "$user_js"; then
-        [ -s "$user_js" ] && [ -n "$(tail -c1 "$user_js")" ] && echo >>"$user_js"
+        if [ -s "$user_js" ] && [ -n "$(tail -c1 "$user_js")" ]; then
+            printf '\n' >>"$user_js"
+        fi
         printf '%s\n' 'user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);' >>"$user_js"
     fi
-done
+}
+
+patch_profile() {
+    local profile="$1"
+    local chrome="$profile/chrome"
+
+    [ -d "$chrome" ] || mkdir -p "$chrome"
+    sync_buttons_css "$chrome"
+    sync_user_chrome "$chrome"
+    ensure_user_js_pref "$profile"
+}
+
+main() {
+    [ -f "$buttons_css" ] || return 0
+
+    discover_profiles
+    if [ "${#profiles[@]}" -eq 0 ]; then
+        return 0
+    fi
+
+    local profile
+    for profile in "${profiles[@]}"; do
+        patch_profile "$profile"
+    done
+}
+
+main "$@"
