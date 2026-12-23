@@ -730,6 +730,106 @@ func TestAutoTranslateDescriptionsAndCache(t *testing.T) {
 	}
 }
 
+func TestPrefsLoadAndSave(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	t.Setenv("HOME", cfgDir)
+
+	// Missing prefs.json falls back to ThemeAuto.
+	if got := loadPrefs(); got != (UserPrefs{Theme: ThemeAuto}) {
+		t.Fatalf("missing prefs: got %+v, want ThemeAuto default", got)
+	}
+
+	// Round-trip valid preferences.
+	want := UserPrefs{Locale: "en", Theme: ThemeDark}
+	savePrefs(want)
+	if got := loadPrefs(); got != want {
+		t.Fatalf("round-trip prefs: got %+v, want %+v", got, want)
+	}
+
+	// Invalid theme normalizes to ThemeAuto while preserving locale.
+	p := prefsPath()
+	if err := os.WriteFile(p, []byte(`{"locale":"zh","theme":"sepia"}`), 0o644); err != nil {
+		t.Fatalf("write invalid theme prefs: %v", err)
+	}
+	if got := loadPrefs(); got != (UserPrefs{Locale: "zh", Theme: ThemeAuto}) {
+		t.Fatalf("invalid theme prefs: got %+v, want {Locale:zh Theme:auto}", got)
+	}
+
+	// Corrupt JSON falls back to ThemeAuto default.
+	if err := os.WriteFile(p, []byte("{not-json"), 0o644); err != nil {
+		t.Fatalf("write corrupt prefs: %v", err)
+	}
+	if got := loadPrefs(); got != (UserPrefs{Theme: ThemeAuto}) {
+		t.Fatalf("corrupt prefs: got %+v, want ThemeAuto default", got)
+	}
+}
+
+func TestTSEnglishFallback(t *testing.T) {
+	tr := &I18n{
+		settings: map[string]map[string]string{
+			"en": {
+				"git.enable":    "enable",
+				"git.user.name": "user name",
+			},
+			"zh": {
+				"git.enable": "启用",
+			},
+		},
+	}
+
+	if got := tr.TS("zh", "git.enable"); got != "启用" {
+		t.Fatalf("localized TS: got %q, want %q", got, "启用")
+	}
+	if got := tr.TS("zh", "git.user.name"); got != "user name" {
+		t.Fatalf("TS English fallback: got %q, want %q", got, "user name")
+	}
+	if got := tr.TS("ja", "git.user.name"); got != "user name" {
+		t.Fatalf("TS unknown locale English fallback: got %q, want %q", got, "user name")
+	}
+	if got := tr.TS("zh", "missing.key"); got != "missing.key" {
+		t.Fatalf("TS missing key fallback: got %q, want %q", got, "missing.key")
+	}
+}
+
+func TestFlattenI18nMapKeyFiltering(t *testing.T) {
+	doc := map[string]any{
+		"__meta": map[string]any{
+			"code": "en",
+			"name": "English",
+		},
+		"descriptions": map[string]any{
+			"yazi": "Terminal file manager",
+		},
+		"app": map[string]any{
+			"title": "Overview",
+		},
+		"settings": map[string]any{
+			"title":      "Settings",
+			"lead":       "Configured modules",
+			"git.enable": "enable",
+		},
+	}
+
+	got := make(map[string]string)
+	flattenI18nMap("", doc, got)
+
+	if got["app.title"] != "Overview" {
+		t.Errorf("app.title = %q, want %q", got["app.title"], "Overview")
+	}
+	if got["settings.title"] != "Settings" {
+		t.Errorf("settings.title = %q, want %q", got["settings.title"], "Settings")
+	}
+	if got["settings.lead"] != "Configured modules" {
+		t.Errorf("settings.lead = %q, want %q", got["settings.lead"], "Configured modules")
+	}
+	for _, skipped := range []string{"__meta.code", "__meta.name", "descriptions.yazi", "settings.git.enable"} {
+		if v, ok := got[skipped]; ok {
+			t.Errorf("expected key %q to be skipped, got %q", skipped, v)
+		}
+	}
+}
+
 func TestIsSafeHomepageURL(t *testing.T) {
 	tests := []struct {
 		raw  string

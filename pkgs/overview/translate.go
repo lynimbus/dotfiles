@@ -28,6 +28,100 @@ type TranslatedEntry struct {
 	Text   string `json:"text"`
 }
 
+func (e TranslatedEntry) isFreshFor(source string) bool {
+	return e.Source == source && strings.TrimSpace(e.Text) != ""
+}
+
+func (tr *I18n) AutoDescVersion() uint64 {
+	return tr.autoDescVer.Load()
+}
+
+func (tr *I18n) LoadAutoDescriptions(locale, path string) {
+	loaded := loadTranslationCache(path)
+	if len(loaded) == 0 {
+		return
+	}
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if tr.autoDesc[locale] == nil {
+		tr.autoDesc[locale] = make(map[string]TranslatedEntry)
+	}
+	for k, v := range loaded {
+		tr.autoDesc[locale][k] = v
+	}
+	tr.autoDescVer.Add(1)
+}
+
+func (tr *I18n) SetAutoDescription(locale, pname, source, text string) {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if tr.autoDesc[locale] == nil {
+		tr.autoDesc[locale] = make(map[string]TranslatedEntry)
+	}
+	tr.autoDesc[locale][pname] = TranslatedEntry{Source: source, Text: text}
+	tr.autoDescVer.Add(1)
+}
+
+func (tr *I18n) SnapshotAutoDescriptions(locale string) map[string]TranslatedEntry {
+	tr.mu.RLock()
+	defer tr.mu.RUnlock()
+	src := tr.autoDesc[locale]
+	out := make(map[string]TranslatedEntry, len(src))
+	for k, v := range src {
+		out[k] = v
+	}
+	return out
+}
+
+// MissingAutoDescriptions returns packages lacking both a static description
+// override in i18n/<locale>.json and an up-to-date cached auto-translation.
+func (tr *I18n) MissingAutoDescriptions(locale string, sections []Section) []Package {
+	if locale == "en" {
+		return nil
+	}
+	tr.mu.RLock()
+	defer tr.mu.RUnlock()
+	cached := tr.autoDesc[locale]
+	var missing []Package
+	for _, sec := range sections {
+		for _, pkg := range sec.Items {
+			src := strings.TrimSpace(strVal(pkg.Description))
+			if src == "" || tr.staticDescription(locale, pkg.Pname) != "" {
+				continue
+			}
+			if entry, ok := cached[pkg.Pname]; ok && entry.isFreshFor(src) {
+				continue
+			}
+			missing = append(missing, pkg)
+		}
+	}
+	return missing
+}
+
+// Describe returns the localized description for pkg, keeping upstream English
+// descriptions on the English locale unless upstream provides none.
+func (tr *I18n) Describe(locale string, pkg Package) string {
+	src := strings.TrimSpace(strVal(pkg.Description))
+	if locale == "en" && src != "" {
+		return *pkg.Description
+	}
+	if s := tr.staticDescription(locale, pkg.Pname); s != "" {
+		return s
+	}
+	if locale != "en" && src != "" {
+		tr.mu.RLock()
+		entry, ok := tr.autoDesc[locale][pkg.Pname]
+		tr.mu.RUnlock()
+		if ok && entry.isFreshFor(src) {
+			return entry.Text
+		}
+	}
+	if src != "" {
+		return *pkg.Description
+	}
+	return tr.T(locale, "card.noDescription", nil)
+}
+
 func translationCachePath(locale string) string {
 	dir, err := os.UserCacheDir()
 	if err != nil || dir == "" {
