@@ -90,9 +90,9 @@ stdenvNoCC.mkDerivation {
 
         # Upstream's prebuilt tarball omits the systemd, D-Bus, and polkit assets
         # that NixOS's services.sing-box module expects via systemd.packages and
-        # services.dbus.packages. Keep User=sing-box capabilities (which upstream
-        # dropped in 1.15 when switching its own packages to root) because the
-        # NixOS module still runs the service as the unprivileged sing-box user.
+        # services.dbus.packages. Keep User=sing-box with only the minimal network
+        # capabilities (omitting CAP_SYS_PTRACE and CAP_DAC_READ_SEARCH unless
+        # explicitly enabled for find_process rules) and enable systemd sandboxing.
         install -Dm444 /dev/stdin $out/lib/systemd/system/sing-box.service <<'EOF'
     [Unit]
     Description=sing-box service
@@ -102,8 +102,13 @@ stdenvNoCC.mkDerivation {
     [Service]
     User=sing-box
     StateDirectory=sing-box
-    CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
-    AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+    CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
+    AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
+    NoNewPrivileges=yes
+    ProtectHome=yes
+    ProtectSystem=strict
+    PrivateTmp=yes
+    ReadOnlyPaths=/etc/sing-box
     ExecStart=@out@/bin/sing-box -D /var/lib/sing-box -C /etc/sing-box run
     ExecReload=@coreutils@/bin/kill -HUP $MAINPID
     Restart=on-failure
@@ -123,8 +128,13 @@ stdenvNoCC.mkDerivation {
     [Service]
     User=sing-box
     StateDirectory=sing-box-%i
-    CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
-    AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+    CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
+    AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
+    NoNewPrivileges=yes
+    ProtectHome=yes
+    ProtectSystem=strict
+    PrivateTmp=yes
+    ReadOnlyPaths=/etc/sing-box
     ExecStart=@out@/bin/sing-box -D /var/lib/sing-box-%i -c /etc/sing-box/%i.json run
     ExecReload=@coreutils@/bin/kill -HUP $MAINPID
     Restart=on-failure
