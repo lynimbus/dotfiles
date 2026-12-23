@@ -527,3 +527,316 @@ func TestAutoTranslateDescriptionsAndCache(t *testing.T) {
 		t.Fatalf("expected cached translation after reload, got %q", got)
 	}
 }
+
+func TestAccessibilityRolesAndStates(t *testing.T) {
+	assertTabGroup := func(t *testing.T, tt *ui.Tester, groupName string, labels []string, wantActive string) {
+		t.Helper()
+		tabs := make(map[string]ui.AccessInfo, len(labels))
+		for _, a := range tt.AccessAll() {
+			if a.Role == ui.RoleTab && slices.Contains(labels, a.Name) {
+				tabs[a.Name] = a
+			}
+		}
+		if len(tabs) != len(labels) {
+			t.Fatalf("%s: expected %d RoleTab nodes (%v), found %d (%v)", groupName, len(labels), labels, len(tabs), tabs)
+		}
+		selectedCount := 0
+		for _, lbl := range labels {
+			node := tabs[lbl]
+			if node.Selected {
+				selectedCount++
+			}
+			want := lbl == wantActive
+			if node.Selected != want {
+				t.Errorf("%s: tab %q Selected=%v, want %v", groupName, lbl, node.Selected, want)
+			}
+		}
+		if selectedCount != 1 {
+			t.Errorf("%s: expected exactly 1 selected tab, got %d", groupName, selectedCount)
+		}
+	}
+
+	// 1. Tabs across wide (1440x960) and narrow (760x900) viewports.
+	for _, tc := range []struct {
+		name     string
+		w, h     int
+		vertical bool
+	}{
+		{"wide-1440", 1440, 960, true},
+		{"narrow-760", 760, 900, false},
+	} {
+		t.Run("tabs-"+tc.name, func(t *testing.T) {
+			app := mustTestApp(t)
+			tt := ui.NewTesterWith(app.view, tc.w, tc.h, ui.TesterOptions{
+				Preferences: ui.Preferences{ReduceMotion: true},
+			})
+
+			viewLabels := []string{app.t("nav.installed", nil), app.t("nav.settings", nil)}
+			var langLabels []string
+			var initialLangName, otherLangName string
+			for _, l := range app.tr.Languages() {
+				langLabels = append(langLabels, l.Name)
+				if l.Code == app.locale {
+					initialLangName = l.Name
+				} else if otherLangName == "" {
+					otherLangName = l.Name
+				}
+			}
+			shelfLabels := []string{app.t("nav.allSections", nil)}
+			for _, sec := range app.snap.Sections {
+				shelfLabels = append(shelfLabels, app.t("sections."+sec.ID, nil))
+			}
+
+			// Verify vertical shelf tablist orientation and label in wide layout.
+			if tc.vertical {
+				tl, ok := tt.AccessByRole(ui.RoleTabList, app.t("nav.scenarios", nil))
+				if !ok {
+					t.Fatalf("missing vertical shelf RoleTabList %q", app.t("nav.scenarios", nil))
+				}
+				if !tl.Vertical {
+					t.Errorf("vertical shelf RoleTabList expected Vertical=true, got false")
+				}
+			}
+
+			assertTabGroup(t, tt, "view-seg", viewLabels, app.t("nav.installed", nil))
+			assertTabGroup(t, tt, "lang-seg", langLabels, initialLangName)
+			assertTabGroup(t, tt, "shelf-nav", shelfLabels, app.t("nav.allSections", nil))
+
+			// Switch view tab -> Selected flips to Settings.
+			if err := tt.Click(app.t("nav.settings", nil)); err != nil {
+				t.Fatalf("click settings tab: %v", err)
+			}
+			assertTabGroup(t, tt, "view-seg-after-click", viewLabels, app.t("nav.settings", nil))
+
+			// Switch shelf tab -> Selected flips to first scenario.
+			firstShelf := app.t("sections."+app.snap.Sections[0].ID, nil)
+			if err := tt.Click(firstShelf); err != nil {
+				t.Fatalf("click shelf tab %q: %v", firstShelf, err)
+			}
+			assertTabGroup(t, tt, "shelf-nav-after-click", shelfLabels, firstShelf)
+
+			// Switch language tab -> Selected flips to other language.
+			if err := tt.Click(otherLangName); err != nil {
+				t.Fatalf("click language tab %q: %v", otherLangName, err)
+			}
+			assertTabGroup(t, tt, "lang-seg-after-click", langLabels, otherLangName)
+		})
+	}
+
+	// 2. Packages view metric tiles: toggle vs action roles and Checked state.
+	t.Run("metric-tiles", func(t *testing.T) {
+		app := mustTestApp(t)
+		tt := ui.NewTesterWith(app.view, 1440, 960, ui.TesterOptions{
+			Preferences: ui.Preferences{ReduceMotion: true},
+		})
+
+		localLabel := fmt.Sprintf("%d %s", app.snap.Meta.LocalCount, app.t("tile.local", nil))
+		localTile, ok := tt.AccessByRole(ui.RoleToggleButton, localLabel)
+		if !ok {
+			t.Fatalf("expected %q to have RoleToggleButton", localLabel)
+		}
+		if localTile.Checked {
+			t.Fatalf("expected local tile Checked=false initially")
+		}
+
+		for _, actionLabel := range []string{
+			fmt.Sprintf("%d %s", app.snap.Meta.PackageCount, app.t("tile.packages", nil)),
+			app.snap.Meta.NixpkgsRev + " " + app.t("tile.nixpkgs", nil),
+			app.snap.Meta.StateVersion + " " + app.t("tile.state", nil),
+		} {
+			if _, ok := tt.AccessByRole(ui.RoleButton, actionLabel); !ok {
+				t.Errorf("expected action tile %q to have RoleButton", actionLabel)
+			}
+		}
+
+		if err := tt.Click(localLabel); err != nil {
+			t.Fatalf("click local tile: %v", err)
+		}
+		localTile, ok = tt.AccessByRole(ui.RoleToggleButton, localLabel)
+		if !ok {
+			t.Fatalf("expected %q to remain RoleToggleButton after click", localLabel)
+		}
+		if !localTile.Checked {
+			t.Fatalf("expected local tile Checked=true after activation")
+		}
+	})
+
+	// 3. Settings view: fish.init RoleDisclosure + Expanded + Controls, and copyable setting values/tags.
+	t.Run("settings-disclosure-and-copyables", func(t *testing.T) {
+		app := mustTestApp(t)
+		tt := ui.NewTesterWith(app.view, 1440, 960, ui.TesterOptions{
+			Preferences: ui.Preferences{ReduceMotion: true},
+		})
+
+		if err := tt.Click(app.t("nav.settings", nil)); err != nil {
+			t.Fatalf("switch to settings: %v", err)
+		}
+
+		// Every RoleButton in Settings must have a non-empty accessible Name.
+		buttonNames := make(map[string]bool)
+		for _, a := range tt.AccessAll() {
+			if a.Role == ui.RoleButton {
+				if strings.TrimSpace(a.Name) == "" {
+					t.Errorf("found RoleButton with empty accessible Name at %v", a.Bounds)
+				}
+				buttonNames[a.Name] = true
+			}
+		}
+
+		// Verify clickable default setting values and inline tags are exposed as RoleButton with non-empty Name.
+		checkedScalar, checkedTag := 0, 0
+		var sampleTagPretty string
+		for _, pan := range app.filteredSettingsPanels() {
+			for _, row := range pan.Rows {
+				switch x := row.Value.(type) {
+				case codeValue, bool:
+					continue
+				case []string:
+					for _, raw := range x {
+						pretty := prettyPath(raw)
+						want := strings.TrimSpace(pretty)
+						if want == "" {
+							want = strings.TrimSpace(raw)
+						}
+						if !buttonNames[want] {
+							t.Errorf("inline tag %q (row %s) missing RoleButton in AccessAll", want, row.Key)
+						}
+						if sampleTagPretty == "" && want != "" {
+							sampleTagPretty = want
+						}
+						checkedTag++
+					}
+				case []any:
+					for _, item := range x {
+						raw := formatAnyCompact(item)
+						want := strings.TrimSpace(prettyPath(raw))
+						if want == "" {
+							want = strings.TrimSpace(raw)
+						}
+						if !buttonNames[want] {
+							t.Errorf("inline tag %q (row %s) missing RoleButton in AccessAll", want, row.Key)
+						}
+						checkedTag++
+					}
+				case map[string]string:
+					for _, k := range sortedMapKeys(x) {
+						raw := k + "=" + x[k]
+						want := strings.TrimSpace(prettyPath(raw))
+						if !buttonNames[want] {
+							t.Errorf("inline map tag %q (row %s) missing RoleButton in AccessAll", want, row.Key)
+						}
+						checkedTag++
+					}
+				case map[string]any:
+					for _, k := range sortedMapKeys(x) {
+						raw := k + "=" + formatAnyCompact(x[k])
+						want := strings.TrimSpace(prettyPath(raw))
+						if !buttonNames[want] {
+							t.Errorf("inline map tag %q (row %s) missing RoleButton in AccessAll", want, row.Key)
+						}
+						checkedTag++
+					}
+				default:
+					raw := fmt.Sprint(x)
+					pretty := strings.TrimSpace(prettyPath(raw))
+					if pretty == "" {
+						pretty = strings.TrimSpace(raw)
+					}
+					want := strings.TrimSpace(app.ts(row.Key))
+					if want != "" && pretty != "" {
+						want = want + ": " + pretty
+					} else if want == "" {
+						want = pretty
+					}
+					if !buttonNames[want] {
+						t.Errorf("setting value %q (row %s) missing RoleButton in AccessAll", want, row.Key)
+					}
+					checkedScalar++
+				}
+			}
+		}
+		if checkedScalar == 0 || checkedTag == 0 {
+			t.Fatalf("expected both scalar setting values and inline tags in snapshot, got scalar=%d tag=%d", checkedScalar, checkedTag)
+		}
+
+		// Verify sample inline tag is findable via AccessByRole(RoleButton).
+		if sampleTagPretty != "" {
+			if _, ok := tt.AccessByRole(ui.RoleButton, sampleTagPretty); !ok {
+				t.Fatalf("expected inline tag %q via AccessByRole(RoleButton)", sampleTagPretty)
+			}
+		}
+
+		// Narrow to fish so the fish.init disclosure is in viewport and verify RoleDisclosure + Expanded + Controls.
+		app.query = "fish"
+		tt.Frame()
+		_, lineCount := dedentCode(app.snap.Programs.Fish.InteractiveShellInit)
+		if lineCount == 0 {
+			t.Fatalf("expected non-empty fish.init in snapshot")
+		}
+		toggleLabel := app.t("card.lines", map[string]any{"n": lineCount})
+		disc, ok := tt.AccessByRole(ui.RoleDisclosure, toggleLabel)
+		if !ok {
+			t.Fatalf("expected fish.init trigger %q to have RoleDisclosure", toggleLabel)
+		}
+		if disc.Expanded {
+			t.Fatalf("expected fish.init disclosure Expanded=false initially")
+		}
+
+		if err := tt.Click(toggleLabel); err != nil {
+			t.Fatalf("click fish.init disclosure %q: %v", toggleLabel, err)
+		}
+		disc, ok = tt.AccessByRole(ui.RoleDisclosure, toggleLabel)
+		if !ok {
+			t.Fatalf("expected fish.init trigger %q to remain RoleDisclosure when open", toggleLabel)
+		}
+		if !disc.Expanded {
+			t.Fatalf("expected fish.init disclosure Expanded=true after activation")
+		}
+		if len(disc.Controls) == 0 {
+			t.Errorf("expected fish.init disclosure Controls to reference the rendered code box when expanded")
+		}
+	})
+
+	// 4. Caramel Island: RoleButton + HasPopup(PopupDialog) + Expanded state.
+	t.Run("caramel-island", func(t *testing.T) {
+		app := mustTestApp(t)
+		tt := ui.NewTesterWith(app.view, 1280, 900, ui.TesterOptions{
+			Preferences: ui.Preferences{ReduceMotion: true},
+		})
+		islandLabel := app.snap.Meta.Hostname + " status island"
+
+		isl, ok := tt.AccessByRole(ui.RoleButton, islandLabel)
+		if !ok {
+			t.Fatalf("expected Caramel Island %q to have RoleButton", islandLabel)
+		}
+		if isl.HasPopup != ui.PopupDialog {
+			t.Errorf("expected Caramel Island HasPopup=PopupDialog, got %v", isl.HasPopup)
+		}
+		if isl.Expanded {
+			t.Fatalf("expected Caramel Island Expanded=false when collapsed")
+		}
+
+		if err := tt.Click(islandLabel); err != nil {
+			t.Fatalf("click Caramel Island: %v", err)
+		}
+		isl, ok = tt.AccessByRole(ui.RoleButton, islandLabel)
+		if !ok {
+			t.Fatalf("expected Caramel Island %q to remain RoleButton when expanded", islandLabel)
+		}
+		if isl.HasPopup != ui.PopupDialog {
+			t.Errorf("expected Caramel Island HasPopup=PopupDialog when expanded, got %v", isl.HasPopup)
+		}
+		if !isl.Expanded {
+			t.Fatalf("expected Caramel Island Expanded=true when expanded")
+		}
+
+		tt.Key(0, ui.KeyEscape)
+		isl, ok = tt.AccessByRole(ui.RoleButton, islandLabel)
+		if !ok {
+			t.Fatalf("expected Caramel Island %q after Escape", islandLabel)
+		}
+		if isl.Expanded {
+			t.Fatalf("expected Caramel Island Expanded=false after collapsing with Escape")
+		}
+	})
+}

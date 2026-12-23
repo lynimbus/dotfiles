@@ -500,6 +500,17 @@ func (a *OverviewApp) buildSidebarFooter(c *ui.Context, pal Palette) {
 	})
 }
 
+// caramelTabItem builds a tab element with standard accessibility role, label,
+// selected state, and inactive press feedback without overriding Caramel paint.
+func caramelTabItem(c *ui.Context, key, label string, active bool) ui.Element {
+	el := ui.Row(c.Key(key)).Cursor(ui.CursorPointer).
+		Role(ui.RoleTab).Label(label).AccessSelected(active)
+	if el.Pressed() && !active {
+		el.Opacity(0.72)
+	}
+	return el
+}
+
 // buildViewSwitcher renders the Installed / Settings Caramel segmented control.
 func (a *OverviewApp) buildViewSwitcher(c *ui.Context, pal Palette) {
 	activeIdx := 0
@@ -527,11 +538,8 @@ func (a *OverviewApp) buildViewSwitcher(c *ui.Context, pal Palette) {
 		for idx, it := range items {
 			mix := a.viewCaramel.TextMix(c, idx)
 			ink := pal.Mute.Mix(pal.CaramelInk, mix)
-			btn := ui.Row(c.Key(string(it.mode))).Grow(1).Height(34).Radius(999).Center().
-				Cursor(ui.CursorPointer).Role(ui.RoleTab).Label(it.label)
-			if btn.Pressed() && idx != activeIdx {
-				btn.Opacity(0.72)
-			}
+			btn := caramelTabItem(c, string(it.mode), it.label, idx == activeIdx).
+				Grow(1).Height(34).Radius(999).Center()
 			a.viewCaramel.RecordItem(c, idx, btn)
 			btn.Children(func() {
 				ui.Text(c, it.label).FontSize(13).FontWeight(700).TextColor(ink).SingleLine()
@@ -567,11 +575,8 @@ func (a *OverviewApp) buildLangSwitcher(c *ui.Context, pal Palette) {
 		for idx, lang := range langs {
 			mix := a.langCaramel.TextMix(c, idx)
 			ink := pal.Mute.Mix(pal.SoftInk, mix)
-			btn := ui.Row(c.Key("lang-"+lang.Code)).Grow(1).Height(30).Padding(0, 10).Radius(999).Center().
-				Cursor(ui.CursorPointer).Role(ui.RoleTab).Label(lang.Name)
-			if btn.Pressed() && idx != activeIdx {
-				btn.Opacity(0.72)
-			}
+			btn := caramelTabItem(c, "lang-"+lang.Code, lang.Name, idx == activeIdx).
+				Grow(1).Height(30).Padding(0, 10).Radius(999).Center()
 			a.langCaramel.RecordItem(c, idx, btn)
 			btn.Children(func() {
 				ui.Text(c, lang.Name).FontSize(12).FontWeight(650).TextColor(ink).SingleLine()
@@ -637,7 +642,8 @@ func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
 
 	a.shelfCaramel.Sync(c, activeIdx)
 
-	col := ui.Column(c.Key("shelf-nav-v")).Gap(3)
+	col := ui.Column(c.Key("shelf-nav-v")).Gap(3).
+		Role(ui.RoleTabList).Orientation(ui.Vertical).Label(a.t("nav.scenarios", nil))
 	a.shelfCaramel.RecordRow(col)
 	sheen := ui.RGBA(255, 250, 240, 0.14)
 	col.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -649,13 +655,10 @@ func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
 			ink := pal.Mute.Mix(pal.SoftInk, mix)
 			countInk := pal.Dim.Mix(pal.SoftInk, mix)
 
-			btn := ui.Row(c.Key("shelf-"+s.id)).Height(34).Padding(0, 10).Radius(12).
-				AlignItems(ui.Center).Gap(8).Cursor(ui.CursorPointer).Label(s.label)
+			btn := caramelTabItem(c, "shelf-"+s.id, s.label, idx == activeIdx).
+				Height(34).Padding(0, 10).Radius(12).AlignItems(ui.Center).Gap(8)
 			if btn.Hovered() && idx != activeIdx {
 				btn.Background(pal.Track.Alpha(0.55))
-			}
-			if btn.Pressed() && idx != activeIdx {
-				btn.Opacity(0.72)
 			}
 			a.shelfCaramel.RecordItem(c, idx, btn)
 			btn.Children(func() {
@@ -725,7 +728,8 @@ func (a *OverviewApp) buildShelfNavHorizontal(c *ui.Context, pal Palette) {
 	}
 	a.shelfCaramel.Sync(c, activeIdx)
 
-	row := ui.Row(c.Key("shelf-nav-h")).Gap(6).Wrap().Role(ui.RoleTabList)
+	row := ui.Row(c.Key("shelf-nav-h")).Gap(6).Wrap().
+		Role(ui.RoleTabList).Label(a.t("nav.scenarios", nil))
 	a.shelfCaramel.RecordRow(row)
 	sheen := ui.RGBA(255, 250, 240, 0.14)
 	row.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -739,12 +743,8 @@ func (a *OverviewApp) buildShelfNavHorizontal(c *ui.Context, pal Palette) {
 			if idx == activeIdx {
 				border = pal.Caramel.Alpha(0.35)
 			}
-			chip := ui.Row(c.Key("hchip-"+s.id)).Height(30).Padding(0, 11).Radius(999).
-				AlignItems(ui.Center).Gap(6).Border(1, border).
-				Cursor(ui.CursorPointer).Role(ui.RoleTab).Label(s.label)
-			if chip.Pressed() && idx != activeIdx {
-				chip.Opacity(0.72)
-			}
+			chip := caramelTabItem(c, "hchip-"+s.id, s.label, idx == activeIdx).
+				Height(30).Padding(0, 11).Radius(999).AlignItems(ui.Center).Gap(6).Border(1, border)
 			a.shelfCaramel.RecordItem(c, idx, chip)
 			chip.Children(func() {
 				ui.Text(c, s.label).FontSize(12.5).FontWeight(650).TextColor(ink).SingleLine()
@@ -861,17 +861,17 @@ func (a *OverviewApp) buildOverviewContent(c *ui.Context, pal Palette, contentW 
 		tileCols = 2
 	}
 	ui.Grid(c).Columns(tileCols).Gap(12).Children(func() {
-		a.metricTile(c, pal, "tile-pkgs", fmt.Sprint(a.snap.Meta.PackageCount), a.t("tile.packages", nil), false, false, func() {
+		a.metricTile(c, pal, "tile-pkgs", fmt.Sprint(a.snap.Meta.PackageCount), a.t("tile.packages", nil), false, false, false, func() {
 			a.localOnly = false
 			a.sectionID = ""
 		})
-		a.metricTile(c, pal, "tile-local", fmt.Sprint(a.snap.Meta.LocalCount), a.t("tile.local", nil), true, a.localOnly, func() {
+		a.metricTile(c, pal, "tile-local", fmt.Sprint(a.snap.Meta.LocalCount), a.t("tile.local", nil), true, true, a.localOnly, func() {
 			a.localOnly = !a.localOnly
 		})
-		a.metricTile(c, pal, "tile-nix", a.snap.Meta.NixpkgsRev, a.t("tile.nixpkgs", nil), false, false, func() {
+		a.metricTile(c, pal, "tile-nix", a.snap.Meta.NixpkgsRev, a.t("tile.nixpkgs", nil), false, false, false, func() {
 			a.copyAndFlash(c, a.snap.Meta.NixpkgsRev)
 		})
-		a.metricTile(c, pal, "tile-state", a.snap.Meta.StateVersion, a.t("tile.state", nil), false, false, func() {
+		a.metricTile(c, pal, "tile-state", a.snap.Meta.StateVersion, a.t("tile.state", nil), false, false, false, func() {
 			a.copyAndFlash(c, a.snap.Meta.StateVersion)
 		})
 	})
@@ -915,7 +915,7 @@ func (a *OverviewApp) buildOverviewContent(c *ui.Context, pal Palette, contentW 
 	})
 }
 
-func (a *OverviewApp) metricTile(c *ui.Context, pal Palette, key, value, label string, accent, active bool, onClick func()) {
+func (a *OverviewApp) metricTile(c *ui.Context, pal Palette, key, value, label string, accent, toggle, active bool, onClick func()) {
 	bg := pal.Card
 	if accent {
 		bg = pal.Pudding
@@ -930,7 +930,12 @@ func (a *OverviewApp) metricTile(c *ui.Context, pal Palette, key, value, label s
 		Background(bg).Border(borderW, borderColor).
 		Shadow(0, 10, 22, -12, pal.Shadow).
 		Shadow(0, 2, 6, -2, pal.ShadowTight).
-		Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(value + " " + label)
+		Cursor(ui.CursorPointer).Label(value + " " + label)
+	if toggle {
+		tile.Role(ui.RoleToggleButton).Checked(active)
+	} else {
+		tile.Role(ui.RoleButton)
+	}
 	if tile.Hovered() && !active {
 		tile.Border(1, pal.LineHover)
 	}
@@ -1349,7 +1354,7 @@ func (a *OverviewApp) buildSettingsContent(c *ui.Context, pal Palette, contentW 
 	}
 
 	for _, grp := range groups {
-		ui.Column(c.Key("set-grp-"+grp.id)).Gap(12).Children(func() {
+		ui.Column(c.Key("set-grp-" + grp.id)).Gap(12).Children(func() {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, a.t("sections."+grp.id, nil)).FontSize(17).FontWeight(750).TextColor(pal.Ink)
 				ui.Box(c).Padding(2, 9).Radius(999).Background(pal.Track).Children(func() {
@@ -1415,14 +1420,16 @@ func (a *OverviewApp) renderSettingValue(c *ui.Context, pal Palette, key string,
 		body, lineCount := dedentCode(x.Code)
 		// Collapsible script block: intentionally NOT pudding-animated (Pitfall #9).
 		ui.Column(c).Gap(8).Children(func() {
+			var toggle ui.Element
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				marker := "▸ "
 				if a.fishCodeOpen {
 					marker = "▾ "
 				}
-				toggle := ui.Row(c.Key("toggle-"+key)).Padding(4, 10).Radius(10).
-					Background(pal.Soft).Cursor(ui.CursorPointer).Role(ui.RoleButton).
-					Label(a.t("card.lines", map[string]any{"n": lineCount}))
+				toggle = ui.Row(c.Key("toggle-"+key)).Padding(4, 10).Radius(10).
+					Background(pal.Soft).Cursor(ui.CursorPointer).Role(ui.RoleDisclosure).
+					Label(a.t("card.lines", map[string]any{"n": lineCount})).
+					Expanded(a.fishCodeOpen)
 				applyTinyFade(toggle)
 				toggle.Children(func() {
 					ui.Text(c, marker+a.t("card.lines", map[string]any{"n": lineCount})).
@@ -1439,10 +1446,12 @@ func (a *OverviewApp) renderSettingValue(c *ui.Context, pal Palette, key string,
 				}
 			})
 			if a.fishCodeOpen {
-				ui.Box(c).Padding(12, 14).Radius(14).Background(pal.Bg).Border(1, pal.Line).
-					Selectable().Children(func() {
+				codeBox := ui.Box(c.Key("code-"+key)).Padding(12, 14).Radius(14).Background(pal.Bg).Border(1, pal.Line).
+					Label(a.ts(key)).Selectable()
+				codeBox.Children(func() {
 					ui.Text(c, body).Font("monospace").FontSize(11.5).LineHeight(1.48).TextColor(pal.Ink)
 				})
+				toggle.Controls(codeBox)
 			}
 		})
 
@@ -1484,14 +1493,42 @@ func (a *OverviewApp) renderSettingValue(c *ui.Context, pal Palette, key string,
 	default:
 		raw := fmt.Sprint(x)
 		pretty := prettyPath(raw)
-		btn := ui.Box(c).Cursor(ui.CursorPointer)
-		applyTinyFade(btn)
-		btn.Children(func() {
+		label := strings.TrimSpace(pretty)
+		if label == "" {
+			label = strings.TrimSpace(raw)
+		}
+		if settingName := strings.TrimSpace(a.ts(key)); settingName != "" {
+			if label != "" {
+				label = settingName + ": " + label
+			} else {
+				label = settingName
+			}
+		}
+		a.copyableButton(c, "val-"+key, label, raw, nil, func() {
 			ui.Text(c, pretty).Font("monospace").FontSize(12.5).TextColor(pal.Ink)
 		})
-		if btn.Clicked() {
-			a.copyAndFlash(c, raw)
-		}
+	}
+}
+
+// copyableButton builds a clickable setting value or inline tag with RoleButton
+// and a non-empty accessible label, copying raw to the clipboard when activated.
+func (a *OverviewApp) copyableButton(c *ui.Context, key, label, raw string, style func(ui.Element), content func()) {
+	accLabel := strings.TrimSpace(label)
+	if accLabel == "" {
+		accLabel = strings.TrimSpace(raw)
+	}
+	if accLabel == "" {
+		accLabel = key
+	}
+	btn := ui.Box(c.Key(key)).Cursor(ui.CursorPointer).
+		Role(ui.RoleButton).Label(accLabel)
+	if style != nil {
+		style(btn)
+	}
+	applyTinyFade(btn)
+	btn.Children(content)
+	if btn.Clicked() {
+		a.copyAndFlash(c, raw)
 	}
 }
 
@@ -1517,18 +1554,14 @@ func (a *OverviewApp) renderInlineTags(c *ui.Context, pal Palette, rawItems []st
 	ui.Row(c).Gap(6).Wrap().Children(func() {
 		for idx, raw := range rawItems {
 			pretty := prettyPath(raw)
-			tag := ui.Box(c.Key(fmt.Sprintf("tag-%d", idx))).Padding(3, 9).Radius(9).
-				Background(pal.Bg).Border(1, pal.Line).Cursor(ui.CursorPointer)
-			if tag.Hovered() {
-				tag.Border(1, pal.LineHover)
-			}
-			applyTinyFade(tag)
-			tag.Children(func() {
+			a.copyableButton(c, fmt.Sprintf("tag-%d", idx), pretty, raw, func(tag ui.Element) {
+				tag.Padding(3, 9).Radius(9).Background(pal.Bg).Border(1, pal.Line)
+				if tag.Hovered() {
+					tag.Border(1, pal.LineHover)
+				}
+			}, func() {
 				ui.Text(c, pretty).Font("monospace").FontSize(11.5).TextColor(pal.Ink)
 			})
-			if tag.Clicked() {
-				a.copyAndFlash(c, raw)
-			}
 		}
 	})
 }
@@ -1584,7 +1617,8 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 			Size(w, h).Radius(rad).Background(pal.IslandBg).
 			Shadow(0, 12, 28, -10, ui.RGBA(0, 0, 0, 0.55)).
 			Clip().Cursor(ui.CursorPointer).
-			Role(ui.RoleButton).Label(a.snap.Meta.Hostname + " status island")
+			Role(ui.RoleButton).Label(a.snap.Meta.Hostname + " status island").
+			Expanded(a.island.expanded).HasPopup(ui.PopupDialog)
 
 		alpha := a.island.ContentAlpha()
 
