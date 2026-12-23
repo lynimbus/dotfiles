@@ -129,8 +129,11 @@ let
   # Local derivations are detected directly from their definition path inside
   # this flake (covering pkgs/* and inline modules/* derivations like memo or
   # hy-mt2-server), with bumpMatrix pnames as a fallback if position is absent.
-  localBumpPnames = map (name: pkgs.${name}.pname or pkgs.${name}.name or name) (
-    builtins.attrNames pkgs.bumpMatrix
+  localBumpSet = builtins.listToAttrs (
+    map (name: {
+      name = pkgs.${name}.pname or pkgs.${name}.name or name;
+      value = true;
+    }) (builtins.attrNames pkgs.bumpMatrix)
   );
 
   isLocalDrv =
@@ -139,7 +142,7 @@ let
       pos = (drv.meta or { }).position or "";
       pname = drv.pname or drv.name or "";
     in
-    (pos != "" && hasPrefix repoSrc pos) || builtins.elem pname localBumpPnames;
+    (pos != "" && hasPrefix repoSrc pos) || localBumpSet ? ${pname};
 
   # home-manager's own build-time scaffolding lands in home.packages too
   # (session variables, a manpage, empty MIME and font directories). None of it
@@ -181,27 +184,20 @@ let
   findIcon =
     drv:
     let
-      out = if drv.outPath or null == null then null else drv.outPath;
-      probe =
-        dir:
-        let
-          full = out + "/share/icons/hicolor/" + dir;
-        in
-        if builtins.pathExists full then
-          map (name: {
-            path = full + "/" + name;
-            svg = builtins.match ".*\\.svg" name != null;
-          }) (builtins.attrNames (builtins.readDir full))
+      out = drv.outPath or null;
+      go =
+        dirs:
+        if dirs == [ ] then
+          null
         else
-          [ ];
+          let
+            full = out + "/share/icons/hicolor/" + builtins.head dirs;
+            names =
+              if builtins.pathExists full then builtins.attrNames (builtins.readDir full) else [ ];
+          in
+          if names != [ ] then full + "/" + builtins.head names else go (builtins.tail dirs);
     in
-    if out == null then
-      null
-    else
-      let
-        found = builtins.concatMap probe iconCandidates;
-      in
-      if found == [ ] then null else (builtins.head found).path;
+    if out == null then null else go iconCandidates;
 
   pkgInfo =
     drv:
@@ -237,9 +233,22 @@ let
   # and with home-manager's own list), and the page shows one card per app.
   dedupe =
     list:
-    builtins.foldl' (
-      acc: item: if builtins.any (seen: seen.pname == item.pname) acc then acc else acc ++ [ item ]
-    ) [ ] list;
+    let
+      indexed = builtins.genList (
+        i:
+        let
+          item = builtins.elemAt list i;
+        in
+        {
+          name = item.pname;
+          value = {
+            inherit i item;
+          };
+        }
+      ) (builtins.length list);
+      unique = builtins.attrValues (builtins.listToAttrs indexed);
+    in
+    map (entry: entry.item) (builtins.sort (a: b: a.i < b.i) unique);
 
   flatten = groups: builtins.concatMap (group: group.items) groups;
 
