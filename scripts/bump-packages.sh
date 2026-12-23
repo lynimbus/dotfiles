@@ -159,8 +159,13 @@ chmod +x "$shim_dir/git" || die "cannot make the git shim executable"
 
 system=x86_64-linux
 NET_RETRY_RE='502|503|504|cannot download|failed to retrieve hash|timed out|Failed to connect|Connection reset|curl: \((6|7|22|28|35)\)'
+VERSION_RE='^[0-9]+(\.[0-9]+)*([.-][0-9A-Za-z]+)*$'
 retries=2
 retry_delay=30
+
+valid_version() {
+	[[ "$1" =~ $VERSION_RE ]]
+}
 
 command -v nix-update >/dev/null || die "nix-update is not on PATH (it comes from modules/dev/nix-tools.nix)"
 
@@ -212,6 +217,10 @@ manifest_version() {
 	json="$(curl -fsSL --retry 2 --retry-delay 2 "$url")" || return 1
 	version="$(jq -r '.version // empty' <<<"$json")"
 	[ -n "$version" ] || return 1
+	if ! valid_version "$version"; then
+		echo "[bump] manifest returned an invalid version format" >&2
+		return 1
+	fi
 	printf '%s\n' "$version"
 }
 
@@ -406,6 +415,10 @@ bump_package() {
 	# prevents version downgrades when an index trails releases and skips
 	# nix-update's git diff probe on already-current packages.
 	if [ -n "$version" ]; then
+		if ! valid_version "$version"; then
+			echo "[bump] $p: refusing invalid version format" >&2
+			return 1
+		fi
 		current="$(nix eval --raw ".#legacyPackages.$system.$p.version")" || return 1
 		if ! version_newer "$version" "$current"; then
 			echo "[bump] $p: at $current, not older than $version" >&2
