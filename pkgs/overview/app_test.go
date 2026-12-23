@@ -1548,6 +1548,164 @@ func TestCacheInvalidation(t *testing.T) {
 	}
 }
 
+func TestResolveRepoRoot(t *testing.T) {
+	writeDataNix := func(t *testing.T, root string) {
+		t.Helper()
+		p := filepath.Join(root, "pkgs", "overview", "data.nix")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", p, err)
+		}
+		if err := os.WriteFile(p, []byte("{}\n"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", p, err)
+		}
+	}
+
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chdir(origWD)
+	})
+
+	base := t.TempDir()
+	trustedDir := filepath.Join(base, "trusted")
+	untrustedDir := filepath.Join(base, "untrusted")
+	untrustedSubDir := filepath.Join(untrustedDir, "a", "b")
+	explicitDir := filepath.Join(base, "explicit")
+	homeDir := filepath.Join(base, "home")
+	homeDotfiles := filepath.Join(homeDir, "dotfiles")
+
+	writeDataNix(t, trustedDir)
+	writeDataNix(t, untrustedDir)
+	writeDataNix(t, explicitDir)
+	writeDataNix(t, homeDotfiles)
+	if err := os.MkdirAll(untrustedSubDir, 0o755); err != nil {
+		t.Fatalf("mkdir untrusted subdir: %v", err)
+	}
+	t.Setenv("HOME", homeDir)
+
+	// Untrusted cwd must not override built-in repoRoot.
+	if err := os.Chdir(untrustedDir); err != nil {
+		t.Fatalf("chdir untrusted: %v", err)
+	}
+	if got := resolveRepoRoot("", trustedDir); got != trustedDir {
+		t.Fatalf("cwd=%s: resolveRepoRoot(\"\", %q) = %q, want %q", untrustedDir, trustedDir, got, trustedDir)
+	}
+
+	// Untrusted cwd/../.. must not override built-in repoRoot.
+	if err := os.Chdir(untrustedSubDir); err != nil {
+		t.Fatalf("chdir untrusted subdir: %v", err)
+	}
+	if got := resolveRepoRoot("", trustedDir); got != trustedDir {
+		t.Fatalf("cwd=%s: resolveRepoRoot(\"\", %q) = %q, want %q", untrustedSubDir, trustedDir, got, trustedDir)
+	}
+
+	// Explicit --repo still overrides built-in repoRoot.
+	if got := resolveRepoRoot(explicitDir, trustedDir); got != explicitDir {
+		t.Fatalf("resolveRepoRoot(%q, %q) = %q, want %q", explicitDir, trustedDir, got, explicitDir)
+	}
+
+	// Without explicit or built-in, fall back to $HOME/dotfiles rather than cwd.
+	if got := resolveRepoRoot("", ""); got != homeDotfiles {
+		t.Fatalf("resolveRepoRoot(\"\", \"\") = %q, want %q", got, homeDotfiles)
+	}
+
+	// If no candidate has pkgs/overview/data.nix, return builtIn.
+	emptyHome := filepath.Join(base, "empty-home")
+	if err := os.MkdirAll(emptyHome, 0o755); err != nil {
+		t.Fatalf("mkdir empty-home: %v", err)
+	}
+	t.Setenv("HOME", emptyHome)
+	missingBuiltIn := filepath.Join(base, "missing-builtin")
+	if got := resolveRepoRoot("", missingBuiltIn); got != missingBuiltIn {
+		t.Fatalf("resolveRepoRoot(\"\", %q) = %q, want %q", missingBuiltIn, got, missingBuiltIn)
+	}
+}
+
+func TestEvalFlakeSnapshotCachePermissions(t *testing.T) {
+	base := t.TempDir()
+	repoDir := filepath.Join(base, "repo")
+	dataNix := filepath.Join(repoDir, "pkgs", "overview", "data.nix")
+	if err := os.MkdirAll(filepath.Dir(dataNix), 0o755); err != nil {
+		t.Fatalf("mkdir data.nix parent: %v", err)
+	}
+	if err := os.WriteFile(dataNix, []byte("{}\n"), 0o644); err != nil {
+		t.Fatalf("write data.nix: %v", err)
+	}
+
+	snapPath := filepath.Join(base, "fixture-snapshot.json")
+	if err := os.WriteFile(snapPath, embeddedSnapshot, 0o600); err != nil {
+		t.Fatalf("write fixture snapshot: %v", err)
+	}
+
+	fakeBin := filepath.Join(base, "bin")
+	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+		t.Fatalf("mkdir fake bin: %v", err)
+	}
+	fakeNix := filepath.Join(fakeBin, "nix")
+	script := fmt.Sprintf("#!/bin/sh\ncat %q\n", snapPath)
+	if err := os.WriteFile(fakeNix, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake nix: %v", err)
+	}
+
+	cacheHome := filepath.Join(base, "cache")
+	t.Setenv("XDG_CACHE_HOME", cacheHome)
+	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	snap, err := evalFlakeSnapshot(context.Background(), repoDir)
+	if err != nil {
+		t.Fatalf("evalFlakeSnapshot: %v", err)
+	}
+	if snap == nil || snap.Meta.Hostname == "" {
+		t.Fatalf("expected valid snapshot, got %+v", snap)
+	}
+
+	cacheDir := filepath.Join(cacheHome, "overview")
+	cacheFile := filepath.Join(cacheDir, "snapshot.json")
+
+	dirInfo, err := os.Stat(cacheDir)
+	if err != nil {
+		t.Fatalf("stat cache dir: %v", err)
+	}
+	if got := dirInfo.Mode().Perm(); got != 0o700 {
+		t.Fatalf("cache dir mode = %04o, want 0700", got)
+	}
+
+	fileInfo, err := os.Stat(cacheFile)
+	if err != nil {
+		t.Fatalf("stat cache file: %v", err)
+	}
+	if got := fileInfo.Mode().Perm(); got != 0o600 {
+		t.Fatalf("cache file mode = %04o, want 0600", got)
+	}
+
+	// Pre-existing looser permissions must be tightened on subsequent refresh.
+	if err := os.Chmod(cacheDir, 0o755); err != nil {
+		t.Fatalf("chmod cache dir: %v", err)
+	}
+	if err := os.Chmod(cacheFile, 0o644); err != nil {
+		t.Fatalf("chmod cache file: %v", err)
+	}
+	if _, err := evalFlakeSnapshot(context.Background(), repoDir); err != nil {
+		t.Fatalf("second evalFlakeSnapshot: %v", err)
+	}
+	dirInfo, err = os.Stat(cacheDir)
+	if err != nil {
+		t.Fatalf("stat cache dir after refresh: %v", err)
+	}
+	if got := dirInfo.Mode().Perm(); got != 0o700 {
+		t.Fatalf("cache dir mode after refresh = %04o, want 0700", got)
+	}
+	fileInfo, err = os.Stat(cacheFile)
+	if err != nil {
+		t.Fatalf("stat cache file after refresh: %v", err)
+	}
+	if got := fileInfo.Mode().Perm(); got != 0o600 {
+		t.Fatalf("cache file mode after refresh = %04o, want 0600", got)
+	}
+}
+
 func mustBenchApp(b *testing.B) *OverviewApp {
 	b.Helper()
 	tr, err := loadI18n()
