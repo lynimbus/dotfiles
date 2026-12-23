@@ -42,8 +42,8 @@ in
       enable = true;
 
       defaultApplications =
-        # chromium
-        forApp "chromium-browser.desktop" [
+        # browseros-neo
+        forApp "browserclaw.desktop" [
           "application/xhtml+xml"
           "text/html"
           "x-scheme-handler/http"

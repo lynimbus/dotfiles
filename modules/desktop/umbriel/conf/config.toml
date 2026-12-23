@@ -163,7 +163,7 @@ action = "overview-open"
 "Mod+Return" = { action = "spawn kero", repeat = false }
 "Mod+Shift+Return" = { action = "spawn ghostty --class=com.mitchellh.ghostty.float --maximize=false", repeat = false }
 "Mod+Y" = { action = "spawn ghostty --class=com.mitchellh.ghostty.float --maximize=false -e yazi", repeat = false }
-"Mod+B" = { action = "spawn chromium", repeat = false }
+"Mod+B" = { action = "spawn browseros-neo", repeat = false }
 "Mod+D" = { action = "spawn noctalia-ipc panel-toggle launcher", repeat = false }
 "Mod+Space" = { action = "spawn noctalia-ipc panel-toggle launcher", repeat = false }
 "XF86Search" = { action = "spawn noctalia-ipc panel-toggle launcher", repeat = false }
