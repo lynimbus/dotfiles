@@ -3,31 +3,19 @@ package main
 import (
 	"bytes"
 	"context"
-	"embed"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
-	"sort"
 	"strings"
-	"sync"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 )
 
 //go:embed snapshot.json
 var embeddedSnapshot []byte
-
-//go:embed icon.svg
-var embeddedAppIcon []byte
-
-//go:embed i18n/*.json
-var embeddedI18n embed.FS
 
 // Snapshot matches the JSON emitted by `nix eval --json -f pkgs/overview/data.nix`.
 type Snapshot struct {
@@ -191,45 +179,47 @@ func snapshotCachePath() string {
 	return filepath.Join(dir, "overview", "snapshot.json")
 }
 
+type initialSnapshot struct {
+	snap    *Snapshot
+	modTime time.Time
+	live    bool
+}
+
+func readSnapshotFile(path string) (initialSnapshot, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return initialSnapshot{}, err
+	}
+	snap, err := parseSnapshot(raw)
+	if err != nil {
+		return initialSnapshot{}, err
+	}
+	var mod time.Time
+	if info, err := os.Stat(path); err == nil && info != nil {
+		mod = info.ModTime()
+	}
+	return initialSnapshot{snap: snap, modTime: mod, live: true}, nil
+}
+
 // loadInitialSnapshot returns the best available snapshot immediately without
 // blocking startup on `nix eval`. If dataPath is set it is read exclusively;
 // otherwise a newer cached live refresh wins over the embedded build snapshot.
-func loadInitialSnapshot(dataPath string) (*Snapshot, time.Time, bool, error) {
+func loadInitialSnapshot(dataPath string) (initialSnapshot, error) {
 	if dataPath != "" {
-		raw, err := os.ReadFile(dataPath)
-		if err != nil {
-			return nil, time.Time{}, false, err
-		}
-		snap, err := parseSnapshot(raw)
-		if err != nil {
-			return nil, time.Time{}, false, err
-		}
-		info, _ := os.Stat(dataPath)
-		var mod time.Time
-		if info != nil {
-			mod = info.ModTime()
-		}
-		return snap, mod, true, nil
+		return readSnapshotFile(dataPath)
 	}
 
 	if cachePath := snapshotCachePath(); cachePath != "" {
-		if raw, err := os.ReadFile(cachePath); err == nil {
-			if snap, err := parseSnapshot(raw); err == nil {
-				info, _ := os.Stat(cachePath)
-				var mod time.Time
-				if info != nil {
-					mod = info.ModTime()
-				}
-				return snap, mod, true, nil
-			}
+		if res, err := readSnapshotFile(cachePath); err == nil {
+			return res, nil
 		}
 	}
 
 	snap, err := parseSnapshot(embeddedSnapshot)
 	if err != nil {
-		return nil, time.Time{}, false, err
+		return initialSnapshot{}, err
 	}
-	return snap, time.Time{}, false, nil
+	return initialSnapshot{snap: snap}, nil
 }
 
 // resolveRepoRoot locates the dotfiles repository holding pkgs/overview/data.nix.
@@ -289,346 +279,4 @@ func evalFlakeSnapshot(ctx context.Context, repoRoot string) (*Snapshot, error) 
 		}
 	}
 	return snap, nil
-}
-
-const (
-	defaultIconWorkers  = 4
-	iconNotifyBatchSize = 4
-)
-
-// IconCache decodes PNG and SVG icons from Nix store paths asynchronously on a
-// bounded worker pool and reuses the decoded handles across frames.
-type IconCache struct {
-	mu               sync.RWMutex
-	cond             *sync.Cond
-	idleCond         *sync.Cond
-	items            map[string]ui.ImageSource
-	pending          map[string]struct{}
-	queue            []string
-	workers          int
-	maxWorkers       int
-	closed           bool
-	readySinceNotify int
-	notifying        int
-	onReady          func()
-	decodeFunc       func(string) ui.ImageSource
-	workerWG         sync.WaitGroup
-}
-
-func newIconCache(onReady func()) *IconCache {
-	ic := &IconCache{
-		items:      make(map[string]ui.ImageSource),
-		pending:    make(map[string]struct{}),
-		maxWorkers: defaultIconWorkers,
-		onReady:    onReady,
-		decodeFunc: decodeIconFile,
-	}
-	ic.cond = sync.NewCond(&ic.mu)
-	ic.idleCond = sync.NewCond(&ic.mu)
-	return ic
-}
-
-// Get returns the cached icon immediately without blocking the UI thread. On a
-// cache miss, it enqueues the path once for background decoding and returns nil.
-func (ic *IconCache) Get(path string) ui.ImageSource {
-	if path == "" {
-		return nil
-	}
-	ic.mu.RLock()
-	if img, ok := ic.items[path]; ok {
-		ic.mu.RUnlock()
-		return img
-	}
-	_, inFlight := ic.pending[path]
-	closed := ic.closed
-	ic.mu.RUnlock()
-	if inFlight || closed {
-		return nil
-	}
-
-	ic.mu.Lock()
-	if img, ok := ic.items[path]; ok {
-		ic.mu.Unlock()
-		return img
-	}
-	if !ic.closed {
-		if _, inFlight := ic.pending[path]; !inFlight {
-			ic.pending[path] = struct{}{}
-			ic.queue = append(ic.queue, path)
-			ic.ensureWorkersLocked()
-			ic.cond.Signal()
-		}
-	}
-	ic.mu.Unlock()
-	return nil
-}
-
-// Prewarm enqueues all unique non-empty icon paths that are not yet cached or
-// already pending so they decode in the background.
-func (ic *IconCache) Prewarm(paths []string) {
-	if len(paths) == 0 {
-		return
-	}
-	ic.mu.Lock()
-	if ic.closed {
-		ic.mu.Unlock()
-		return
-	}
-	added := 0
-	for _, p := range paths {
-		if p == "" {
-			continue
-		}
-		if _, ok := ic.items[p]; ok {
-			continue
-		}
-		if _, inFlight := ic.pending[p]; inFlight {
-			continue
-		}
-		ic.pending[p] = struct{}{}
-		ic.queue = append(ic.queue, p)
-		added++
-	}
-	if added > 0 {
-		ic.ensureWorkersLocked()
-		ic.cond.Broadcast()
-	}
-	ic.mu.Unlock()
-}
-
-// Wait blocks until all queued and in-flight icon decodes (and their onReady
-// callbacks) have completed.
-func (ic *IconCache) Wait() {
-	ic.mu.Lock()
-	for len(ic.pending) > 0 || ic.notifying > 0 {
-		ic.idleCond.Wait()
-	}
-	ic.mu.Unlock()
-}
-
-// Close stops background workers and waits for them to exit cleanly.
-func (ic *IconCache) Close() {
-	ic.mu.Lock()
-	if ic.closed {
-		ic.mu.Unlock()
-		return
-	}
-	ic.closed = true
-	for _, p := range ic.queue {
-		delete(ic.pending, p)
-	}
-	ic.queue = nil
-	ic.cond.Broadcast()
-	if len(ic.pending) == 0 && ic.notifying == 0 {
-		ic.idleCond.Broadcast()
-	}
-	ic.mu.Unlock()
-	ic.workerWG.Wait()
-}
-
-func (ic *IconCache) ensureWorkersLocked() {
-	target := ic.maxWorkers
-	if target <= 0 {
-		target = 1
-	}
-	if len(ic.pending) < target {
-		target = len(ic.pending)
-	}
-	for ic.workers < target {
-		ic.workers++
-		ic.workerWG.Add(1)
-		go ic.worker()
-	}
-}
-
-func (ic *IconCache) worker() {
-	defer ic.workerWG.Done()
-	for {
-		ic.mu.Lock()
-		for !ic.closed && len(ic.queue) == 0 {
-			ic.cond.Wait()
-		}
-		if ic.closed {
-			ic.mu.Unlock()
-			return
-		}
-		path := ic.queue[0]
-		ic.queue[0] = ""
-		ic.queue = ic.queue[1:]
-		if len(ic.queue) == 0 {
-			ic.queue = nil
-		}
-		decode := ic.decodeFunc
-		ic.mu.Unlock()
-
-		img := decode(path)
-
-		var notify func()
-		ic.mu.Lock()
-		ic.items[path] = img
-		delete(ic.pending, path)
-		if !ic.closed {
-			if img != nil {
-				ic.readySinceNotify++
-			}
-			if ic.readySinceNotify >= iconNotifyBatchSize || (len(ic.pending) == 0 && ic.readySinceNotify > 0) {
-				ic.readySinceNotify = 0
-				notify = ic.onReady
-			}
-		}
-		if notify != nil {
-			ic.notifying++
-		} else if len(ic.pending) == 0 && ic.notifying == 0 {
-			ic.idleCond.Broadcast()
-		}
-		ic.mu.Unlock()
-
-		if notify != nil {
-			notify()
-			ic.mu.Lock()
-			ic.notifying--
-			if len(ic.pending) == 0 && ic.notifying == 0 {
-				ic.idleCond.Broadcast()
-			}
-			ic.mu.Unlock()
-		}
-	}
-}
-
-func snapshotIconPaths(snap *Snapshot) []string {
-	if snap == nil {
-		return nil
-	}
-	var paths []string
-	for _, sec := range snap.Sections {
-		for _, pkg := range sec.Items {
-			if p := strVal(pkg.Icon); p != "" {
-				paths = append(paths, p)
-			}
-		}
-	}
-	return paths
-}
-
-func decodeIconFile(path string) ui.ImageSource {
-	raw, err := os.ReadFile(path)
-	if err != nil || len(raw) == 0 {
-		return nil
-	}
-	lower := strings.ToLower(path)
-	if strings.HasSuffix(lower, ".svg") {
-		svg, err := ui.ParseSVG(raw)
-		if err != nil {
-			return nil
-		}
-		return svg
-	}
-	bmp, err := ui.DecodeBitmap(raw)
-	if err != nil {
-		// Some hicolor icons carry an SVG without an .svg extension.
-		if svg, serr := ui.ParseSVG(raw); serr == nil {
-			return svg
-		}
-		return nil
-	}
-	return bmp
-}
-
-var nixStoreRe = regexp.MustCompile(`/nix/store/[a-z0-9]{32}-([^/\s"']+)`)
-
-// prettyPath shortens Nix store paths to their human-readable name-version
-// suffix while callers keep the full path for tooltips or copy actions.
-func prettyPath(text string) string {
-	return nixStoreRe.ReplaceAllString(text, "$1")
-}
-
-func strVal(p *string) string {
-	if p == nil {
-		return ""
-	}
-	return *p
-}
-
-func trimHomepage(url string) string {
-	s := strings.TrimPrefix(url, "https://")
-	s = strings.TrimPrefix(s, "http://")
-	return strings.TrimSuffix(s, "/")
-}
-
-// isSafeHomepageURL returns true only for absolute http/https URLs with a non-empty host.
-func isSafeHomepageURL(raw string) bool {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return false
-	}
-	u, err := url.Parse(trimmed)
-	if err != nil {
-		return false
-	}
-	switch strings.ToLower(u.Scheme) {
-	case "http", "https":
-	default:
-		return false
-	}
-	return u.Host != "" && u.Hostname() != ""
-}
-
-func monogramFor(pname string) string {
-	var b strings.Builder
-	for _, r := range pname {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
-			b.WriteRune(r)
-			if b.Len() >= 2 {
-				break
-			}
-		}
-	}
-	if b.Len() == 0 {
-		return "?"
-	}
-	return strings.ToUpper(b.String())
-}
-
-func dedentCode(text string) (string, int) {
-	s := strings.TrimLeft(text, " \t\r\n")
-	// Preserve first line's leading indentation if the raw block started with newline + spaces.
-	raw := strings.TrimRight(text, " \t\r\n")
-	raw = strings.TrimPrefix(raw, "\n")
-	raw = strings.TrimPrefix(raw, "\r\n")
-	if raw == "" {
-		return s, 0
-	}
-	lines := strings.Split(raw, "\n")
-	minIndent := -1
-	for _, ln := range lines {
-		if strings.TrimSpace(ln) == "" {
-			continue
-		}
-		indent := 0
-		for indent < len(ln) && (ln[indent] == ' ' || ln[indent] == '\t') {
-			indent++
-		}
-		if minIndent < 0 || indent < minIndent {
-			minIndent = indent
-		}
-	}
-	if minIndent > 0 {
-		for i, ln := range lines {
-			if len(ln) >= minIndent {
-				lines[i] = ln[minIndent:]
-			} else {
-				lines[i] = strings.TrimLeft(ln, " \t")
-			}
-		}
-	}
-	return strings.Join(lines, "\n"), len(lines)
-}
-
-func sortedMapKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }
