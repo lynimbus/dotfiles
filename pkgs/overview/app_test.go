@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -525,5 +527,195 @@ func TestAutoTranslateDescriptionsAndCache(t *testing.T) {
 	origPkg := Package{Pname: "synthetic-auto-pkg", Description: &enDesc, Section: "shell"}
 	if got := tr2.Describe("zh", origPkg); got != "用于测试的命令行工具" {
 		t.Fatalf("expected cached translation after reload, got %q", got)
+	}
+}
+
+func TestIsSafeHomepageURL(t *testing.T) {
+	tests := []struct {
+		raw  string
+		want bool
+	}{
+		{raw: "https://example.com", want: true},
+		{raw: "http://example.com", want: true},
+		{raw: "HTTPS://EXAMPLE.COM/path?q=1#frag", want: true},
+		{raw: "HTTP://localhost:8080/docs", want: true},
+		{raw: "https://[::1]:8443/", want: true},
+		{raw: "  https://example.com/trimmed  ", want: true},
+		{raw: "", want: false},
+		{raw: "   ", want: false},
+		{raw: "file:///tmp/MARKER_NON_HTTP_URI", want: false},
+		{raw: "file:///etc/passwd", want: false},
+		{raw: "javascript:alert(1)", want: false},
+		{raw: "ssh://git.example.com/repo", want: false},
+		{raw: "ftp://example.com/file", want: false},
+		{raw: "mailto:user@example.com", want: false},
+		{raw: "data:text/html,hi", want: false},
+		{raw: "example.com", want: false},
+		{raw: "//example.com/path", want: false},
+		{raw: "https:///path", want: false},
+		{raw: "http://", want: false},
+		{raw: "https://:8080/path", want: false},
+		{raw: "http:example.com", want: false},
+		{raw: "https://exa\nmple.com", want: false},
+		{raw: "https://example.com/\x7f", want: false},
+		{raw: "\x00https://example.com", want: false},
+	}
+
+	for _, tc := range tests {
+		if got := isSafeHomepageURL(tc.raw); got != tc.want {
+			t.Errorf("isSafeHomepageURL(%q) = %v, want %v", tc.raw, got, tc.want)
+		}
+	}
+}
+
+func TestHomepageURLSchemeRestriction(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
+
+	safeHTTPS := Package{
+		Pname:       "safe-https-pkg",
+		Description: strPtr("Safe HTTPS package"),
+		Homepage:    strPtr("https://example.com"),
+		Section:     "shell",
+	}
+	safeHTTP := Package{
+		Pname:       "safe-http-pkg",
+		Description: strPtr("Safe HTTP package"),
+		Homepage:    strPtr("http://example.org"),
+		Section:     "shell",
+	}
+	unsafePkgs := []Package{
+		{
+			Pname:       "marker-file-pkg",
+			Description: strPtr("Unsafe file URI package"),
+			Homepage:    strPtr("file:///tmp/MARKER_NON_HTTP_URI"),
+			Section:     "shell",
+		},
+		{
+			Pname:       "unsafe-js-pkg",
+			Description: strPtr("Unsafe javascript URI package"),
+			Homepage:    strPtr("javascript:alert(1)"),
+			Section:     "shell",
+		},
+		{
+			Pname:       "unsafe-ssh-pkg",
+			Description: strPtr("Unsafe ssh URI package"),
+			Homepage:    strPtr("ssh://git.example.com/repo"),
+			Section:     "shell",
+		},
+		{
+			Pname:       "unsafe-hostless-pkg",
+			Description: strPtr("Unsafe hostless URI package"),
+			Homepage:    strPtr("https:///missing-host"),
+			Section:     "shell",
+		},
+	}
+
+	items := append([]Package{safeHTTPS, safeHTTP}, unsafePkgs...)
+	snapFixture := Snapshot{
+		Meta: Meta{
+			Hostname:     "test-host",
+			System:       "x86_64-linux",
+			PackageCount: len(items),
+		},
+		Total: len(items),
+		Sections: []Section{
+			{ID: "shell", Label: "Shell & CLI", Items: items},
+		},
+	}
+	raw, err := json.Marshal(snapFixture)
+	if err != nil {
+		t.Fatalf("marshal fixture snapshot: %v", err)
+	}
+	snapshotPath := filepath.Join(t.TempDir(), "snapshot.json")
+	if err := os.WriteFile(snapshotPath, raw, 0o644); err != nil {
+		t.Fatalf("write fixture snapshot: %v", err)
+	}
+
+	tr, err := loadI18n()
+	if err != nil {
+		t.Fatalf("loadI18n: %v", err)
+	}
+	snap, modTime, live, err := loadInitialSnapshot(snapshotPath)
+	if err != nil {
+		t.Fatalf("loadInitialSnapshot: %v", err)
+	}
+	app := newOverviewApp(snap, tr, "", modTime, live, false)
+	tt := ui.NewTesterWith(app.view, 1280, 900, ui.TesterOptions{
+		Preferences: ui.Preferences{ReduceMotion: true},
+	})
+
+	// Safe HTTPS and HTTP packages open cleanly from both detail sheet and context menu.
+	for _, safe := range []Package{safeHTTPS, safeHTTP} {
+		pkg := safe
+		app.selectedPkg = &pkg
+		app.sheetOpenAt = tt.Now()
+		tt.Frame()
+		if err := tt.Click(app.t("detail.openHomepage", nil)); err != nil {
+			t.Fatalf("%s detail sheet click openHomepage: %v", pkg.Pname, err)
+		}
+		app.selectedPkg = nil
+
+		app.menuPkg = &pkg
+		app.menuOpenAt = tt.Now()
+		app.menuX, app.menuY = 400, 300
+		tt.Frame()
+		if err := tt.Click(app.t("menu.openHomepage", nil)); err != nil {
+			t.Fatalf("%s context menu click openHomepage: %v", pkg.Pname, err)
+		}
+		app.menuPkg = nil
+	}
+
+	// Unsafe schemes must not render Open homepage actions or dispatch to c.OpenURL.
+	for _, unsafe := range unsafePkgs {
+		pkg := unsafe
+		hp := strVal(pkg.Homepage)
+
+		app.selectedPkg = &pkg
+		app.sheetOpenAt = tt.Now()
+		tt.Frame()
+		if !tt.HasText(hp) {
+			t.Errorf("%s detail sheet should still display raw homepage metadata text %q", pkg.Pname, hp)
+		}
+		if err := tt.Click(app.t("detail.openHomepage", nil)); err == nil {
+			t.Errorf("%s detail sheet unexpectedly rendered clickable openHomepage for %q", pkg.Pname, hp)
+		}
+		app.selectedPkg = nil
+
+		app.menuPkg = &pkg
+		app.menuOpenAt = tt.Now()
+		app.menuX, app.menuY = 400, 300
+		tt.Frame()
+		if err := tt.Click(app.t("menu.openHomepage", nil)); err == nil {
+			t.Errorf("%s context menu unexpectedly rendered clickable openHomepage for %q", pkg.Pname, hp)
+		}
+		app.menuPkg = nil
+	}
+
+	opened := tt.OpenedURLs()
+	if !slices.Contains(opened, "https://example.com") {
+		t.Fatalf("expected https://example.com in OpenedURLs, got %v", opened)
+	}
+	if !slices.Contains(opened, "http://example.org") {
+		t.Fatalf("expected http://example.org in OpenedURLs, got %v", opened)
+	}
+	for _, unsafe := range unsafePkgs {
+		hp := strVal(unsafe.Homepage)
+		if slices.Contains(opened, hp) {
+			t.Fatalf("unsafe URL %q must never appear in OpenedURLs, got %v", hp, opened)
+		}
+	}
+
+	// Direct calls to openURLAndFlash with unsafe URLs must also be blocked at the sink.
+	sinkTester := ui.NewTesterWith(func(c *ui.Context) {
+		app.openURLAndFlash(c, "file:///tmp/MARKER_NON_HTTP_URI")
+		app.openURLAndFlash(c, "javascript:alert(1)")
+		app.openURLAndFlash(c, "https:///missing-host")
+		app.openURLAndFlash(c, "  https://example.com/direct  ")
+	}, 400, 200, ui.TesterOptions{
+		Preferences: ui.Preferences{ReduceMotion: true},
+	})
+	sinkOpened := sinkTester.OpenedURLs()
+	if !slices.Equal(sinkOpened, []string{"https://example.com/direct"}) {
+		t.Fatalf("direct sink test OpenedURLs = %v, want [https://example.com/direct]", sinkOpened)
 	}
 }

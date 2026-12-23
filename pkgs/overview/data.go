@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -361,6 +362,24 @@ func trimHomepage(url string) string {
 	s := strings.TrimPrefix(url, "https://")
 	s = strings.TrimPrefix(s, "http://")
 	return strings.TrimSuffix(s, "/")
+}
+
+// isSafeHomepageURL returns true only for absolute http/https URLs with a non-empty host.
+func isSafeHomepageURL(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+	default:
+		return false
+	}
+	return u.Host != "" && u.Hostname() != ""
 }
 
 func monogramFor(pname string) string {
