@@ -6,6 +6,8 @@
 }:
 
 {
+  # Flake-only. <nixpkgs> still resolves through the flake registry.
+  nix.channel.enable = false;
   nix.registry.nixpkgs.flake = inputs.nixpkgs;
 
   programs.nh = {
