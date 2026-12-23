@@ -36,6 +36,7 @@ in
       home.activation.piSettingsMerge = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         (
           target="$HOME/.pi/agent/settings.json"
+          dir="$(dirname "$target")"
           merged="$(mktemp)"
           trap 'rm -f "$merged"' EXIT
           if [ -f "$target" ]; then
@@ -44,8 +45,11 @@ in
             cp -f "${ownedSettings}" "$merged"
           fi
           if [ ! -f "$target" ] || ! cmp -s "$merged" "$target"; then
-            $DRY_RUN_CMD mkdir -p "$(dirname "$target")"
-            $DRY_RUN_CMD install -m 0644 "$merged" "$target"
+            $DRY_RUN_CMD install -d -m 0700 "$dir"
+            $DRY_RUN_CMD install -m 0600 "$merged" "$target"
+          else
+            $DRY_RUN_CMD chmod 0700 "$dir"
+            $DRY_RUN_CMD chmod 0600 "$target"
           fi
         )
       '';
