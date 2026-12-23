@@ -32,13 +32,13 @@ func main() {
 		log.Fatalf("load i18n: %v", err)
 	}
 
-	snap, modTime, live, err := loadInitialSnapshot(*dataFlag)
+	initial, err := loadInitialSnapshot(*dataFlag)
 	if err != nil {
 		log.Fatalf("load snapshot: %v", err)
 	}
 
 	repoRoot := resolveRepoRoot(*repoFlag, defaultRepoRoot)
-	app := newOverviewApp(snap, tr, repoRoot, modTime, live, true)
+	app := newOverviewApp(initial.snap, tr, repoRoot, initial.modTime, initial.live, true)
 	defer func() {
 		app.setWindow(nil)
 		app.icons.Close()
@@ -46,7 +46,7 @@ func main() {
 
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:     app.t("app.title", map[string]any{"host": snap.Meta.Hostname}),
+			Title:     app.t("app.title", map[string]any{"host": initial.snap.Meta.Hostname}),
 			Width:     1240,
 			Height:    840,
 			MinWidth:  680,
@@ -55,7 +55,7 @@ func main() {
 			Content:   ui.View(app.view),
 		})
 		app.setWindow(win)
-		app.lastWinTitle = app.t("app.title", map[string]any{"host": snap.Meta.Hostname})
+		app.lastWinTitle = app.t("app.title", map[string]any{"host": initial.snap.Meta.Hostname})
 		app.prewarmIcons(app.snap)
 		// Automatically refresh from the live flake in the background on launch
 		// while immediately showing the cached/embedded snapshot.

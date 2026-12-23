@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -162,6 +163,9 @@ type OverviewApp struct {
 	translateFunc   func(ctx context.Context, text string) (string, error)
 	onTranslateDone func()
 }
+
+//go:embed icon.svg
+var embeddedAppIcon []byte
 
 func newOverviewApp(snap *Snapshot, tr *I18n, repoRoot string, refreshedAt time.Time, live bool, persist bool) *OverviewApp {
 	prefs := UserPrefs{Theme: ThemeAuto}

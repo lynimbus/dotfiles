@@ -835,11 +835,11 @@ func TestHomepageURLSchemeRestriction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadI18n: %v", err)
 	}
-	snap, modTime, live, err := loadInitialSnapshot(snapshotPath)
+	initial, err := loadInitialSnapshot(snapshotPath)
 	if err != nil {
 		t.Fatalf("loadInitialSnapshot: %v", err)
 	}
-	app := newOverviewApp(snap, tr, "", modTime, live, false)
+	app := newOverviewApp(initial.snap, tr, "", initial.modTime, initial.live, false)
 	tt := ui.NewTesterWith(app.view, 1280, 900, ui.TesterOptions{
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})
