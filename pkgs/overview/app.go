@@ -37,6 +37,7 @@ type settingPanel struct {
 
 // OverviewApp holds all persistent state of the MyGo native overview app.
 type OverviewApp struct {
+	winMu      sync.RWMutex
 	win        *mygo.Window
 	snap       *Snapshot
 	tr         *I18n
@@ -99,10 +100,9 @@ func newOverviewApp(snap *Snapshot, tr *I18n, repoRoot string, refreshedAt time.
 		locale = prefs.Locale
 	}
 	appSVG, _ := ui.ParseSVG(embeddedAppIcon)
-	return &OverviewApp{
+	a := &OverviewApp{
 		snap:         snap,
 		tr:           tr,
-		icons:        newIconCache(),
 		repoRoot:     repoRoot,
 		appIconSVG:   appSVG,
 		locale:       locale,
@@ -116,6 +116,32 @@ func newOverviewApp(snap *Snapshot, tr *I18n, repoRoot string, refreshedAt time.
 		langCaramel:  newCaramelGroup(999),
 		shelfCaramel: newCaramelGroup(12),
 	}
+	a.icons = newIconCache(func() {
+		if win := a.window(); win != nil {
+			win.Update(func() {})
+		}
+	})
+	return a
+}
+
+func (a *OverviewApp) setWindow(win *mygo.Window) {
+	a.winMu.Lock()
+	a.win = win
+	a.winMu.Unlock()
+}
+
+func (a *OverviewApp) window() *mygo.Window {
+	a.winMu.RLock()
+	win := a.win
+	a.winMu.RUnlock()
+	return win
+}
+
+func (a *OverviewApp) prewarmIcons(snap *Snapshot) {
+	if snap == nil || a.icons == nil {
+		return
+	}
+	a.icons.Prewarm(snapshotIconPaths(snap))
 }
 
 func (a *OverviewApp) t(key string, vars map[string]any) string {
@@ -227,6 +253,7 @@ func (a *OverviewApp) triggerRefresh(c *ui.Context, silent bool) {
 					a.island.noticeText = a.t("island.refreshDone", map[string]any{"count": snap.Meta.PackageCount})
 					a.island.noticeUntil = time.Now().Add(2200 * time.Millisecond)
 				}
+				a.prewarmIcons(snap)
 				a.triggerTranslateMissing()
 			}
 			if a.onRefreshDone != nil {
@@ -259,7 +286,7 @@ func (a *OverviewApp) triggerTranslateMissing() {
 		}
 	}
 
-	win := a.win
+	win := a.window()
 	persist := a.persistPrefs
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
