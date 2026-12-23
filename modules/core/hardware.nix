@@ -22,11 +22,19 @@
   systemd.oomd.enableUserSlices = true;
 
   # Cap dirty writeback so heavy file copies and extractions flush smoothly
-  # instead of buffering gigabytes in RAM and causing I/O stutters.
+  # instead of buffering gigabytes in RAM and causing I/O stutters, and tune
+  # swap behavior for zram-only memory (no disk swap, zero seek latency).
   boot.kernel.sysctl = {
     "vm.dirty_background_bytes" = 67108864;
     "vm.dirty_bytes" = 268435456;
+    "vm.swappiness" = 180;
+    "vm.page-cluster" = 0;
   };
+
+  services.fstrim.enable = true;
+
+  # Skip access-time writes on the NVMe root partition (matching /mnt/data).
+  fileSystems."/".options = [ "noatime" ];
 
   fileSystems."/mnt/windows" = {
     device = "/dev/disk/by-uuid/24224C5D224C3658";
