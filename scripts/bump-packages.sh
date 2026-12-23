@@ -105,9 +105,9 @@ github_token
 #      computes and prints `/nix/store/...-source` lazily without realizing it
 #      on disk, so `nix-instantiate` fails with "No such file or directory" —
 #      both before and immediately after nix-update edits a package file.
-#      Shimming `nix` to run `nix flake prefetch --json .` before `nix flake
-#      metadata --json` realizes the current (including dirty) tree into the
-#      store so the path exists.
+#      Shimming `nix` to capture `nix flake metadata --json` and run `nix flake
+#      prefetch --json .` only when `.path` does not already exist on disk
+#      realizes changed trees without re-hashing unchanged ones.
 #
 # nixpkgs wraps nix-update with makeWrapper, which prepends its own nix/bin to
 # PATH and would shadow our nix shim. When `.nix-update-wrapped` sits beside the
@@ -121,12 +121,26 @@ real_nix="$(command -v nix)" || die "nix is not on PATH"
 	printf '#!/usr/bin/env bash\nreal_nix=%q\n' "$real_nix"
 	cat <<'EOF'
 if [ "${1:-}" = "flake" ] && [ "${2:-}" = "metadata" ]; then
+	is_json=0
 	for arg in "$@"; do
 		if [ "$arg" = "--json" ]; then
-			"$real_nix" flake prefetch --json . >/dev/null 2>&1 || true
+			is_json=1
 			break
 		fi
 	done
+	if [ "$is_json" = 1 ]; then
+		out="$("$real_nix" "$@")"
+		rc=$?
+		if ((rc != 0)); then
+			exit "$rc"
+		fi
+		path="$(jq -r '.path // empty' <<<"$out" 2>/dev/null)"
+		if [ -n "$path" ] && [ ! -e "$path" ]; then
+			"$real_nix" flake prefetch --json . >/dev/null 2>&1 || true
+		fi
+		printf '%s\n' "$out"
+		exit 0
+	fi
 fi
 exec "$real_nix" "$@"
 EOF
@@ -288,10 +302,16 @@ pkgs=("$@")
 if ((${#pkgs[@]} == 0)); then
 	pkgs=("${rolling[@]}")
 else
+	declare -A seen_pkg=()
+	dedup_pkgs=()
 	for p in "${pkgs[@]}"; do
 		printf '%s\n' "${rolling[@]}" | grep -qx -- "$p" ||
 			die "$p does not track a release (no passthru.bump); known: ${rolling[*]}"
+		[ -n "${seen_pkg[$p]:-}" ] && continue
+		seen_pkg[$p]=1
+		dedup_pkgs+=("$p")
 	done
+	pkgs=("${dedup_pkgs[@]}")
 fi
 
 # stdout and stderr are teed to a per-package log, so the terminal keeps showing
@@ -366,88 +386,55 @@ nix_update() {
 	return "$rc"
 }
 
-# Turns what the package declared into the nix-update command line: the flags
-# pass through untouched, a version index is read first. It runs inside
-# run_nix_update's retry loop, so an index that 502s is retried on the same
-# terms as a release asset that does, and its error text is in the log the
-# retry match reads.
-bump_package() {
-	local p="$1"
-	shift
-	local arg url="" manifest="" app_manifest="" version="" build_id="" out current
-	local -a pass=()
-	# The --bump-* flags are read here rather than passed through to nix-update,
-	# inside the retry loop: an index that 502s is then retried on the same terms
-	# as a release asset that does, and its error text is in the log the retry
-	# match reads.
-	for arg in "$@"; do
-		case "$arg" in
-		--bump-maven=*) url="${arg#--bump-maven=}" ;;
-		--bump-manifest=*) manifest="${arg#--bump-manifest=}" ;;
-		--bump-app-manifest=*) app_manifest="${arg#--bump-app-manifest=}" ;;
-		*) pass+=("$arg") ;;
-		esac
-	done
-
-	if [ -n "$manifest" ]; then
-		if ! version="$(manifest_version "$manifest")"; then
-			echo "[bump] $p: cannot read the version manifest $manifest" >&2
+# Reads a package's declared version index once. Runs inside run_nix_update's
+# retry loop so an index that 502s is retried on the same terms as a release
+# asset that does, and its error text is in the log the retry match reads.
+resolve_index_once() {
+	local p="$1" kind="$2" url="$3" out_file="$4"
+	local version="" build_id="" out
+	case "$kind" in
+	manifest)
+		if ! version="$(manifest_version "$url")"; then
+			echo "[bump] $p: cannot read the version manifest $url" >&2
 			return 1
 		fi
-		echo "[bump] $p: $manifest publishes $version" >&2
-	elif [ -n "$app_manifest" ]; then
-		if ! out="$(app_manifest_release "$app_manifest")"; then
-			echo "[bump] $p: cannot read the app manifest $app_manifest" >&2
+		echo "[bump] $p: $url publishes $version" >&2
+		;;
+	app-manifest)
+		if ! out="$(app_manifest_release "$url")"; then
+			echo "[bump] $p: cannot read the app manifest $url" >&2
 			return 1
 		fi
 		version="$(sed -n 1p <<<"$out")"
 		build_id="$(sed -n 2p <<<"$out")"
-		echo "[bump] $p: $app_manifest publishes $version-$build_id" >&2
-	elif [ -n "$url" ]; then
+		echo "[bump] $p: $url publishes $version-$build_id" >&2
+		;;
+	maven)
 		if ! version="$(maven_latest_stable "$url")"; then
 			echo "[bump] $p: cannot read the version index $url" >&2
 			return 1
 		fi
 		echo "[bump] $p: $url publishes $version" >&2
-	fi
-
-	# Compare an indexed version against the pin before running nix-update:
-	# prevents version downgrades when an index trails releases and skips
-	# nix-update's git diff probe on already-current packages.
-	if [ -n "$version" ]; then
-		if ! valid_version "$version"; then
-			echo "[bump] $p: refusing invalid version format" >&2
-			return 1
-		fi
-		current="$(nix eval --raw ".#legacyPackages.$system.$p.version")" || return 1
-		if ! version_newer "$version" "$current"; then
-			echo "[bump] $p: at $current, not older than $version" >&2
-			return 0
-		fi
-		pass+=("--version=$version")
-	fi
-
-	# The download URL carries the build id, so it has to be in the file before
-	# nix-update fetches the release the version names: written from the literal
-	# the derivation reports, so the replacement cannot land on another number.
-	# From here on a failure leaves the file with the new build id and the old
-	# version, which pkgs_checksum reports like any other half-write.
-	if [ -n "$build_id" ]; then
-		write_build_id "$p" "$build_id" || return 1
-	fi
-
-	if ! nix_update "$p" "${pass[@]}"; then
+		;;
+	*)
+		echo "[bump] $p: unknown index kind $kind" >&2
 		return 1
-	fi
+		;;
+	esac
+	printf '%s\n%s\n' "$version" "$build_id" >"$out_file"
 }
 
-# Rewrites the build id a package file pins. The file comes from the derivation
-# and so does the old value (passthru.buildId), so the replacement cannot land
-# on another number that happens to sit in the same file.
+# Rewrites the build id a package file pins. The file and old value come from
+# bumpMatrix (derived from meta.position and passthru.buildId), so the
+# replacement cannot land on another number that happens to sit in the same file.
 write_build_id() {
 	local p="$1" new="$2" file old
 	file="$(package_file "$p")" || return 1
-	old="$(nix eval --raw ".#legacyPackages.$system.$p.passthru.buildId")" || return 1
+	old="$(jq -r --arg p "$p" '.[$p].buildId // empty' <<<"$matrix")"
+	if [ -z "$old" ]; then
+		echo "[bump] $p: missing passthru.buildId in bumpMatrix" >&2
+		return 1
+	fi
 	[ "$old" != "$new" ] || return 0
 	if ! grep -qF -- "$old" "$file"; then
 		echo "[bump] $p: $file carries no build id $old" >&2
@@ -457,23 +444,26 @@ write_build_id() {
 	echo "[bump] $p: build id -> $new" >&2
 }
 
-# The file a package was defined in, as a path in the checkout. meta.position
-# names it in the flake source as nix copied it into the store, which is
-# read-only; the same path under the checkout is the one nix-update rewrites.
+# The file a package was defined in, as a path in the checkout, read from
+# bumpMatrix (which already stripped the store prefix and line number from
+# meta.position).
 package_file() {
-	local p="$1" file store
-	file="$(nix eval --raw ".#legacyPackages.$system.$p.meta.position")" || return 1
-	file="${file%:*}"
-	store="$(nix flake metadata --json | jq -r .path)" || return 1
-	file="$repo_dir/${file#"$store"/}"
-	[ -f "$file" ] || { echo "[bump] $p: $file is not in the checkout" >&2; return 1; }
+	local p="$1" rel file
+	rel="$(jq -r --arg p "$p" '.[$p].file // empty' <<<"$matrix")"
+	if [ -z "$rel" ]; then
+		echo "[bump] $p: missing meta.position in bumpMatrix" >&2
+		return 1
+	fi
+	file="$repo_dir/$rel"
+	[ -f "$file" ] || {
+		echo "[bump] $p: $file is not in the checkout" >&2
+		return 1
+	}
 	printf '%s\n' "$file"
 }
 
-# A checksum of every package file, taken before and after one package's run,
-# is the only objective way to tell whether a failure left a half-written file.
-# The advice has to be per-file: a successful package earlier in the same run
-# has already written its own file, and 'jj restore pkgs/' would undo it too.
+# A checksum of every package file, used only as a fallback when a package's
+# own file is absent from bumpMatrix.
 pkgs_checksum() {
 	find pkgs -maxdepth 1 -type f -name '*.nix' -print0 |
 		sort -z |
@@ -481,19 +471,92 @@ pkgs_checksum() {
 		sha256sum
 }
 
+# A checksum of just one package's own file from bumpMatrix, taken before and
+# after one package's run to tell whether a failure left a half-written file.
+file_checksum() {
+	local p="$1" rel
+	rel="$(jq -r --arg p "$p" '.[$p].file // empty' <<<"$matrix")"
+	if [ -n "$rel" ] && [ -f "$repo_dir/$rel" ]; then
+		sha256sum "$repo_dir/$rel" | awk '{print $1}'
+	else
+		pkgs_checksum | awk '{print $1}'
+	fi
+}
+
 fail=()
 for p in "${pkgs[@]}"; do
-	args=()
+	kind=""
+	url=""
+	pass=()
 	while IFS= read -r arg; do
-		args+=("$arg")
-	done < <(jq -r --arg p "$p" '.[$p][]' <<<"$matrix")
+		case "$arg" in
+		--bump-maven=*)
+			kind="maven"
+			url="${arg#--bump-maven=}"
+			;;
+		--bump-manifest=*)
+			kind="manifest"
+			url="${arg#--bump-manifest=}"
+			;;
+		--bump-app-manifest=*)
+			kind="app-manifest"
+			url="${arg#--bump-app-manifest=}"
+			;;
+		*) pass+=("$arg") ;;
+		esac
+	done < <(jq -r --arg p "$p" '.[$p].flags[]' <<<"$matrix")
 
-	before="$(pkgs_checksum)"
-	if run_nix_update "$p" bump_package "$p" "${args[@]}"; then
+	version=""
+	build_id=""
+	if [ -n "$kind" ]; then
+		res_file="$shim_dir/$p.res"
+		if ! run_nix_update "$p" resolve_index_once "$p" "$kind" "$url" "$res_file"; then
+			fail+=("$p")
+			echo "[bump] $p failed before writing any package file; nothing to restore" >&2
+			continue
+		fi
+		version="$(sed -n 1p "$res_file")"
+		build_id="$(sed -n 2p "$res_file")"
+		if ! valid_version "$version"; then
+			echo "[bump] $p: refusing invalid version format" >&2
+			fail+=("$p")
+			echo "[bump] $p failed before writing any package file; nothing to restore" >&2
+			continue
+		fi
+		current="$(jq -r --arg p "$p" '.[$p].version // empty' <<<"$matrix")"
+		if [ -z "$current" ]; then
+			echo "[bump] $p: missing version in bumpMatrix" >&2
+			fail+=("$p")
+			echo "[bump] $p failed before writing any package file; nothing to restore" >&2
+			continue
+		fi
+		if ! version_newer "$version" "$current"; then
+			echo "[bump] $p: at $current, not older than $version" >&2
+			echo "[bump] $p ok"
+			continue
+		fi
+		pass+=("--version=$version")
+	fi
+
+	before="$(file_checksum "$p")"
+	# The download URL carries the build id, so it has to be in the file before
+	# nix-update fetches the release the version names. Done once before the
+	# retry loop so a network retry does not fail looking for the old build id.
+	if [ -n "$build_id" ] && ! write_build_id "$p" "$build_id"; then
+		fail+=("$p")
+		if [ "$(file_checksum "$p")" = "$before" ]; then
+			echo "[bump] $p failed before writing any package file; nothing to restore" >&2
+		else
+			echo "[bump] $p failed after writing a package file; check 'jj diff' and restore only that file before retrying" >&2
+		fi
+		continue
+	fi
+
+	if run_nix_update "$p" nix_update "$p" "${pass[@]}"; then
 		echo "[bump] $p ok"
 	else
 		fail+=("$p")
-		if [ "$(pkgs_checksum)" = "$before" ]; then
+		if [ "$(file_checksum "$p")" = "$before" ]; then
 			echo "[bump] $p failed before writing any package file; nothing to restore" >&2
 		else
 			echo "[bump] $p failed after writing a package file; check 'jj diff' and restore only that file before retrying" >&2
