@@ -2,38 +2,27 @@
   lib,
   pkgs,
   username,
+  homeDirectory,
   ...
 }:
 
 let
-  sccacheDir = "/var/cache/sccache";
+  sccacheDir = "${homeDirectory}/.cache/sccache";
   sccacheSize = "20G";
-
-  # Share sccache with Nix sandbox builds once systemd-tmpfiles has created it,
-  # falling back to ~/.cache/sccache beforehand so cargo never fails before the
-  # first switch.
-  sccacheWrapper = pkgs.writeShellScript "cargo-sccache-wrapper" ''
-    if [ -d ${sccacheDir} ] && [ -w ${sccacheDir} ]; then
-      export SCCACHE_DIR="${sccacheDir}"
-    fi
-    exec ${lib.getExe pkgs.sccache} "$@"
-  '';
 in
 {
-  # Expose the host's sccache directory to sandboxed builds (the trailing `?`
-  # keeps builds working even before systemd-tmpfiles creates it).
-  nix.settings.extra-sandbox-paths = [
-    "${sccacheDir}?"
-  ];
-
-  # Share sccache between Nix's nixbld workers and the host user via setgid +
-  # default POSIX ACLs so files created by any UID stay writable by all.
+  # Remove the legacy shared /var/cache/sccache directory (and its nixbld ACLs)
+  # so Nix build sandboxes cannot read or poison host compiler cache entries.
   systemd.tmpfiles.rules = [
-    "d ${sccacheDir} 2770 root nixbld -"
-    "a+ ${sccacheDir} - - - - u:${username}:rwx,g:nixbld:rwx,m::rwx,d:u:${username}:rwx,d:g:nixbld:rwx,d:m::rwx"
+    "R /var/cache/sccache - - - -"
   ];
 
   home-manager.users.${username} = {
+    # Keep the user's sccache directory private (0700).
+    systemd.user.tmpfiles.rules = [
+      "d ${sccacheDir} 0700 - - -"
+    ];
+
     # Rust toolchain. rustup also ships bin/cargo, bin/rustc, and zsh _cargo
     # completion, which collide with nixpkgs's toolchain in buildEnv (rustc
     # already has priority 10, so lowPrio's 10 still collides). Priority 20
@@ -60,7 +49,7 @@ in
     # so Android/wasm cross-compilation via rustup keeps its own target linker.
     home.file.".cargo/config.toml".text = ''
       [build]
-      rustc-wrapper = "${sccacheWrapper}"
+      rustc-wrapper = "${lib.getExe pkgs.sccache}"
 
       [target.x86_64-unknown-linux-gnu]
       linker = "${lib.getExe' pkgs.clang "clang"}"
