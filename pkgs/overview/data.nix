@@ -13,24 +13,11 @@ let
   nixos = flake.nixosConfigurations.${hostName};
   system = nixos.pkgs.stdenv.hostPlatform.system;
   pkgs = flake.legacyPackages.${system};
+  inherit (pkgs) lib;
   systemConfig = nixos.config;
   userName = builtins.head (builtins.attrNames systemConfig.home-manager.users);
   home = systemConfig.home-manager.users.${userName};
   hmOpts = nixos.options.home-manager.users.valueMeta.attrs.${userName}.configuration.options;
-
-  hasPrefix =
-    prefix: str:
-    builtins.stringLength str >= builtins.stringLength prefix
-    && builtins.substring 0 (builtins.stringLength prefix) str == prefix;
-
-  stripPrefix =
-    prefix: str:
-    if hasPrefix prefix str then
-      builtins.substring (builtins.stringLength prefix) (
-        builtins.stringLength str - builtins.stringLength prefix
-      ) str
-    else
-      str;
 
   # Extract scenario name and repo-relative module path from a module file path
   # inside this flake's modules/<scenario>/ tree.
@@ -38,9 +25,9 @@ let
 
   originOf =
     file:
-    if hasPrefix modulesPrefix file then
+    if lib.hasPrefix modulesPrefix file then
       let
-        rel = stripPrefix modulesPrefix file;
+        rel = lib.removePrefix modulesPrefix file;
         m = builtins.match "([^/]+)(/.*)?" rel;
       in
       if m == null then
@@ -55,74 +42,80 @@ let
 
   originFromEnable =
     opt:
-    let
-      defs = opt.definitionsWithLocations or [ ];
-      origins = builtins.filter (x: x != null) (map (d: originOf d.file) defs);
-    in
-    if origins == [ ] then null else builtins.head origins;
+    lib.findFirst (origin: origin != null) null (
+      map (def: originOf def.file) (opt.definitionsWithLocations or [ ])
+    );
+
+  originFromProgramEnable =
+    programName:
+    if
+      programName != null
+      && programName != ""
+      && hmOpts.programs ? ${programName}
+      && hmOpts.programs.${programName} ? enable
+    then
+      originFromEnable hmOpts.programs.${programName}.enable
+    else
+      null;
 
   # Resolve the owning modules/<scenario>/ file for each home.packages
-  # definition: either directly from our repo module, or via the HM
-  # programs.<name>.enable / xdg.mimeApps.enable option that added it.
+  # definition in 4-tier fallback order:
+  # 1. Directly from a module in this repo's modules/<scenario>/ tree
+  # 2. Via the HM programs.<name>.enable matching the module filename
+  # 3. Via xdg.mimeApps.enable for HM's mime.nix module
+  # 4. Via programs.<name>.enable matching the first package's pname/name
   originForDef =
-    d:
+    definition:
     let
-      direct = originOf d.file;
-      progMatch = builtins.match ".*/modules/programs/([^/.]+)(\\.nix)?" d.file;
+      direct = originOf definition.file;
+      progMatch = builtins.match ".*/modules/programs/([^/.]+)(\\.nix)?" definition.file;
       progName = if progMatch == null then null else builtins.head progMatch;
-      fromProg =
-        if progName != null && hmOpts.programs ? ${progName} && hmOpts.programs.${progName} ? enable then
-          originFromEnable hmOpts.programs.${progName}.enable
-        else
-          null;
+      fromProg = originFromProgramEnable progName;
       fromMime =
-        if builtins.match ".*/modules/misc/xdg/mime\\.nix" d.file != null then
+        if builtins.match ".*/modules/misc/xdg/mime\\.nix" definition.file != null then
           originFromEnable hmOpts.xdg.mimeApps.enable
         else
           null;
       fromFirstPkg =
-        if d.value != [ ] then
+        if definition.value != [ ] then
           let
-            p0 = builtins.head d.value;
-            n = if builtins.isAttrs p0 then p0.pname or p0.name or "" else "";
+            firstPkg = builtins.head definition.value;
+            firstPkgName = if builtins.isAttrs firstPkg then firstPkg.pname or firstPkg.name or "" else "";
           in
-          if n != "" && hmOpts.programs ? ${n} && hmOpts.programs.${n} ? enable then
-            originFromEnable hmOpts.programs.${n}.enable
-          else
-            null
+          originFromProgramEnable firstPkgName
         else
           null;
     in
-    if direct != null then
+    lib.findFirst (origin: origin != null) null [
       direct
-    else if fromProg != null then
       fromProg
-    else if fromMime != null then
       fromMime
-    else
-      fromFirstPkg;
+      fromFirstPkg
+    ];
 
   originMap = builtins.listToAttrs (
     builtins.concatMap (
-      d:
+      definition:
       let
-        origin = originForDef d;
+        origin = originForDef definition;
       in
       if origin == null then
         [ ]
       else
         builtins.concatMap (
-          p:
-          if builtins.isAttrs p then
+          pkg:
+          if builtins.isAttrs pkg then
             [
               {
-                name = p.pname or p.name or "?";
+                # Fallback to "?" for unnamed derivations so listToAttrs always
+                # receives a valid string key without matching pkgInfo's "unknown".
+                name = pkg.pname or pkg.name or "?";
                 value = origin;
               }
             ]
           else
             [ ]
-        ) d.value
+        ) definition.value
     ) hmOpts.home.packages.definitionsWithLocations
   );
 
@@ -142,7 +135,7 @@ let
       pos = (drv.meta or { }).position or "";
       pname = drv.pname or drv.name or "";
     in
-    (pos != "" && hasPrefix repoSrc pos) || localBumpSet ? ${pname};
+    (pos != "" && lib.hasPrefix repoSrc pos) || localBumpSet ? ${pname};
 
   # home-manager's own build-time scaffolding lands in home.packages too
   # (session variables, a manpage, empty MIME and font directories). None of it
@@ -165,18 +158,18 @@ let
     drv:
     let
       out = drv.outPath or null;
-      go =
-        dirs:
-        if dirs == [ ] then
-          null
-        else
-          let
-            full = out + "/share/icons/hicolor/" + builtins.head dirs;
-            names = if builtins.pathExists full then builtins.attrNames (builtins.readDir full) else [ ];
-          in
-          if names != [ ] then full + "/" + builtins.head names else go (builtins.tail dirs);
+      firstIconInDir =
+        dir:
+        let
+          full = out + "/share/icons/hicolor/" + dir;
+          names = if builtins.pathExists full then builtins.attrNames (builtins.readDir full) else [ ];
+        in
+        if names != [ ] then full + "/" + builtins.head names else null;
     in
-    if out == null then null else go iconCandidates;
+    if out == null then
+      null
+    else
+      lib.findFirst (path: path != null) null (map firstIconInDir iconCandidates);
 
   pkgInfo =
     drv:
@@ -191,10 +184,8 @@ let
       licences =
         if meta.license or null == null then
           [ ]
-        else if builtins.isList meta.license then
-          map (l: l.shortName or l.spdxId or "unknown") meta.license
         else
-          [ (meta.license.shortName or meta.license.spdxId or "unknown") ];
+          map (l: l.shortName or l.spdxId or "unknown") (lib.toList meta.license);
     in
     {
       inherit pname;
@@ -210,26 +201,20 @@ let
 
   # A package is reachable from more than one module (fish arrives with zoxide
   # and with home-manager's own list), and the page shows one card per app.
+  # builtins.listToAttrs keeps the first entry for each pname, and sorting by
+  # the original index restores input order after attrValues sorts by key.
   dedupe =
     list:
     let
-      indexed = builtins.genList (
-        i:
-        let
-          item = builtins.elemAt list i;
-        in
-        {
-          name = item.pname;
-          value = {
-            inherit i item;
-          };
-        }
-      ) (builtins.length list);
+      indexed = lib.imap0 (index: item: {
+        name = item.pname;
+        value = {
+          inherit index item;
+        };
+      }) list;
       unique = builtins.attrValues (builtins.listToAttrs indexed);
     in
-    map (entry: entry.item) (builtins.sort (a: b: a.i < b.i) unique);
-
-  flatten = groups: builtins.concatMap (group: group.items) groups;
+    map (entry: entry.item) (builtins.sort (a: b: a.index < b.index) unique);
 
   packages = builtins.filter (p: !isInternal p.pname) (dedupe (map pkgInfo home.home.packages));
 
@@ -253,7 +238,7 @@ in
   };
 
   inherit sections;
-  total = builtins.length (flatten sections);
+  total = builtins.length (builtins.concatMap (section: section.items) sections);
 
   core = {
     kernel = "${systemConfig.boot.kernelPackages.kernel.pname or "linux"} ${
