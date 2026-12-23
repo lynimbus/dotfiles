@@ -225,9 +225,6 @@ func loadInitialSnapshot(dataPath string) (initialSnapshot, error) {
 // resolveRepoRoot locates the dotfiles repository holding pkgs/overview/data.nix.
 func resolveRepoRoot(explicit, builtIn string) string {
 	candidates := []string{explicit}
-	if cwd, err := os.Getwd(); err == nil {
-		candidates = append(candidates, cwd, filepath.Clean(filepath.Join(cwd, "../..")))
-	}
 	if builtIn != "" {
 		candidates = append(candidates, builtIn)
 	}
@@ -243,6 +240,49 @@ func resolveRepoRoot(explicit, builtIn string) string {
 		}
 	}
 	return builtIn
+}
+
+func writeSnapshotCache(cachePath string, raw []byte) error {
+	cacheDir := filepath.Dir(cachePath)
+	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+		return err
+	}
+	_ = os.Chmod(cacheDir, 0o700)
+
+	payload := raw
+	var pretty bytes.Buffer
+	if json.Indent(&pretty, raw, "", "  ") == nil {
+		payload = pretty.Bytes()
+	}
+
+	tmp, err := os.CreateTemp(cacheDir, "snapshot-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(payload); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, cachePath); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 // evalFlakeSnapshot runs `nix eval --json -f pkgs/overview/data.nix` inside
@@ -269,14 +309,7 @@ func evalFlakeSnapshot(ctx context.Context, repoRoot string) (*Snapshot, error) 
 		return nil, err
 	}
 	if cachePath := snapshotCachePath(); cachePath != "" {
-		if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err == nil {
-			var pretty bytes.Buffer
-			if json.Indent(&pretty, out, "", "  ") == nil {
-				_ = os.WriteFile(cachePath, pretty.Bytes(), 0o644)
-			} else {
-				_ = os.WriteFile(cachePath, out, 0o644)
-			}
-		}
+		_ = writeSnapshotCache(cachePath, out)
 	}
 	return snap, nil
 }
