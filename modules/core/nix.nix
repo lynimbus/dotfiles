@@ -6,6 +6,7 @@
 }:
 
 {
+  nix.channel.enable = false;
   nix.registry.nixpkgs.flake = inputs.nixpkgs;
 
   programs.nh = {
@@ -44,6 +45,10 @@
       "@wheel"
     ];
     connect-timeout = 5;
+    stalled-download-timeout = 30;
+    http-connections = 50;
+    max-substitution-jobs = 32;
+    fallback = true;
     download-buffer-size = 524288000;
     warn-dirty = false;
 

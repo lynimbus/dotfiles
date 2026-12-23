@@ -59,6 +59,13 @@ in
 
   boot.kernelPackages = kernelPackages;
 
+  # Default zstd level 19 makes initrd generation slow on every switch; level 6
+  # cuts compression time dramatically while keeping fast boot decompression.
+  boot.initrd.compressorArgs = [
+    "-6"
+    "-T0"
+  ];
+
   boot.tmp.cleanOnBoot = true;
 
   boot.plymouth = {

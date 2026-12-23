@@ -8,7 +8,14 @@
 {
   system.stateVersion = "26.05";
 
-  documentation.nixos.enable = false;
+  documentation = {
+    nixos.enable = false;
+    info.enable = false;
+    doc.enable = false;
+    # programs.fish enables mandb cache generation by default, which rebuilds
+    # the man-cache derivation on every switch; `man <cmd>` still works.
+    man.cache.enable = false;
+  };
 
   # Keep generated /etc as a read-only lower layer with a writable upper layer
   # at /.rw-etc/upper so local edits survive reboots and upgrades rewrite only
@@ -42,6 +49,8 @@
     home.username = username;
     home.homeDirectory = homeDirectory;
     home.stateVersion = "26.05";
+
+    manual.manpages.enable = false;
 
     home.sessionPath = [
       "${homeDirectory}/.local/share/npm/bin"

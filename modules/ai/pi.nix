@@ -34,16 +34,20 @@ in
       home.sessionVariables.PI_SKIP_VERSION_CHECK = "1";
 
       home.activation.piSettingsMerge = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-        target="$HOME/.pi/agent/settings.json"
-        merged="$(mktemp)"
-        if [ -f "$target" ]; then
-          ${lib.getExe pkgs.jq} -s '.[0] * .[1]' "$target" "${ownedSettings}" > "$merged"
-        else
-          cp -f "${ownedSettings}" "$merged"
-        fi
-        $DRY_RUN_CMD mkdir -p "$(dirname "$target")"
-        $DRY_RUN_CMD install -m 0644 "$merged" "$target"
-        rm -f "$merged"
+        (
+          target="$HOME/.pi/agent/settings.json"
+          merged="$(mktemp)"
+          trap 'rm -f "$merged"' EXIT
+          if [ -f "$target" ]; then
+            ${lib.getExe pkgs.jq} -s '.[0] * .[1]' "$target" "${ownedSettings}" > "$merged"
+          else
+            cp -f "${ownedSettings}" "$merged"
+          fi
+          if [ ! -f "$target" ] || ! cmp -s "$merged" "$target"; then
+            $DRY_RUN_CMD mkdir -p "$(dirname "$target")"
+            $DRY_RUN_CMD install -m 0644 "$merged" "$target"
+          fi
+        )
       '';
     };
 }
