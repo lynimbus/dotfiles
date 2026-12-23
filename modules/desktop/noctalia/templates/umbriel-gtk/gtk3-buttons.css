@@ -17,60 +17,71 @@ headerbar button.titlebutton,
 button.titlebutton {
   min-width: __UMBRIEL_BUTTON_SIZE__px;
   min-height: __UMBRIEL_BUTTON_SIZE__px;
-  padding: 0;
+  padding: __UMBRIEL_HIT_PAD__px;
   margin: 0 __UMBRIEL_BUTTON_GAP_RIGHT__px 0 __UMBRIEL_BUTTON_GAP_LEFT__px;
   border-radius: __UMBRIEL_BUTTON_RADIUS__;
   background-image: none;
   background-color: transparent;
+  background-clip: content-box;
   box-shadow: none;
 }
 headerbar button.titlebutton image,
 button.titlebutton image {
-  opacity: 0;
+  -gtk-icon-shadow: none;
 }
 headerbar button.titlebutton.close,
 button.titlebutton.close {
   background-color: {{ colors.error.default.hex }};
+  color: {{ colors.on_error.default.hex }};
 }
 headerbar button.titlebutton.maximize,
 button.titlebutton.maximize {
   background-color: {{ colors.primary.default.hex }};
+  color: {{ colors.on_primary.default.hex }};
 }
 headerbar button.titlebutton.minimize,
 button.titlebutton.minimize {
   background-color: {{ colors.secondary.default.hex }};
+  color: {{ colors.on_secondary.default.hex }};
 }
 headerbar button.titlebutton.close:hover,
 button.titlebutton.close:hover {
   background-color: {{ colors.error.default.hex | lighten 8 }};
+  color: {{ colors.on_error.default.hex }};
 }
 headerbar button.titlebutton.maximize:hover,
 button.titlebutton.maximize:hover {
   background-color: {{ colors.primary.default.hex | lighten 8 }};
+  color: {{ colors.on_primary.default.hex }};
 }
 headerbar button.titlebutton.minimize:hover,
 button.titlebutton.minimize:hover {
   background-color: {{ colors.secondary.default.hex | lighten 8 }};
+  color: {{ colors.on_secondary.default.hex }};
 }
 headerbar button.titlebutton.close:active,
 button.titlebutton.close:active {
   background-color: {{ colors.error.default.hex | darken 8 }};
+  color: {{ colors.on_error.default.hex }};
 }
 headerbar button.titlebutton.maximize:active,
 button.titlebutton.maximize:active {
   background-color: {{ colors.primary.default.hex | darken 8 }};
+  color: {{ colors.on_primary.default.hex }};
 }
 headerbar button.titlebutton.minimize:active,
 button.titlebutton.minimize:active {
   background-color: {{ colors.secondary.default.hex | darken 8 }};
+  color: {{ colors.on_secondary.default.hex }};
+}
+headerbar button.titlebutton:focus,
+button.titlebutton:focus {
+  outline: 2px solid {{ colors.outline.default.hex }};
+  outline-offset: -1px;
 }
 window.maximized headerbar button.titlebutton,
 window.maximized button.titlebutton,
 window:maximized headerbar button.titlebutton,
 window:maximized button.titlebutton {
   border-radius: 0;
-}
-headerbar button.titlebutton:active,
-headerbar button.titlebutton:checked {
-  outline: none;
 }

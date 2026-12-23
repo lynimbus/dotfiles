@@ -310,7 +310,7 @@ index = 1
 input_path = "$XDG_CACHE_HOME/noctalia/umbriel-gtk/gtk4-input.css"
 output_path = "$XDG_CONFIG_HOME/gtk-4.0/umbriel.css"
 hook_async = false
-pre_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk4-input.sh\" > /dev/null"
+pre_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/generate-input.sh\" --target gtk4 > /dev/null"
 post_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk4-apply.sh\""
 
 [theme.templates.user.umbriel_gtk4_extras]
@@ -318,7 +318,7 @@ index = 2
 input_path = "$XDG_CACHE_HOME/noctalia/umbriel-gtk/gtk4-extras-input.css"
 output_path = "$XDG_CONFIG_HOME/gtk-4.0/umbriel-extras.css"
 hook_async = false
-pre_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk4-input.sh\" > /dev/null"
+pre_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/generate-input.sh\" --target gtk4 > /dev/null"
 post_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk4-apply.sh\""
 
 [theme.templates.user.umbriel_gtk3]
@@ -326,7 +326,7 @@ index = 3
 input_path = "$XDG_CACHE_HOME/noctalia/umbriel-gtk/gtk3-buttons-input.css"
 output_path = "$XDG_CONFIG_HOME/gtk-3.0/colors.css"
 hook_async = false
-pre_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk3-input.sh\" > /dev/null"
+pre_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/generate-input.sh\" --target gtk3 > /dev/null"
 post_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk3-apply.sh\""
 
 [theme.templates.user.umbriel_gtk3_extras]
@@ -334,7 +334,7 @@ index = 4
 input_path = "$XDG_CACHE_HOME/noctalia/umbriel-gtk/gtk3-extras-input.css"
 output_path = "$XDG_CONFIG_HOME/gtk-3.0/colors-extras.css"
 hook_async = false
-pre_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk3-input.sh\" > /dev/null"
+pre_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/generate-input.sh\" --target gtk3 > /dev/null"
 post_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk3-apply.sh\""
 
 [theme.templates.user.umbriel_firefox_buttons]
@@ -342,7 +342,7 @@ index = 5
 input_path = "$XDG_CACHE_HOME/noctalia/umbriel-gtk/firefox-buttons-input.css"
 output_path = "$XDG_CACHE_HOME/noctalia/umbriel-gtk/firefox-buttons.css"
 hook_async = false
-pre_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/firefox-input.sh\" > /dev/null"
+pre_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/generate-input.sh\" --target firefox > /dev/null"
 post_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/firefox-apply.sh\""
 
 [theme.templates.user.fcitx5_mellow_panel]

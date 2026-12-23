@@ -37,8 +37,8 @@ menu,
 }
 
 /* ---- 选中/激活的按钮和 tab：细轮廓，不改变尺寸（Darkly FullOutline） ---- */
-button:checked,
-button:active,
+button:not(.titlebutton):checked,
+button:not(.titlebutton):active,
 notebook tab:checked {
   outline: __DARKLY_OUTLINE_WIDTH__px solid {{ colors.outline.default.hex }};
   outline-offset: -1px;
