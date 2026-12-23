@@ -20,9 +20,24 @@ const (
 	viewSettings activeView = "settings"
 )
 
+type settingTag struct {
+	raw    string
+	pretty string
+}
+
 type settingRow struct {
 	Key   string
 	Value any
+
+	// Precomputed display and search fields (populated once per cached panel).
+	empty      bool
+	label      string
+	haystack   string
+	codeBody   string
+	codeLines  int
+	tags       []settingTag
+	scalarRaw  string
+	scalarText string
 }
 
 type codeValue struct {
@@ -33,6 +48,59 @@ type settingPanel struct {
 	Scenario string
 	Key      string
 	Rows     []settingRow
+
+	// Precomputed header and search fields.
+	title         string
+	tag           string
+	scenarioLabel string
+	headHay       string
+	nonEmptyRows  []settingRow
+}
+
+type pkgKey struct {
+	section string
+	pname   string
+}
+
+type pkgIndexEntry struct {
+	desc     string
+	haystack string
+}
+
+type pkgIndexCache struct {
+	snap        *Snapshot
+	locale      string
+	autoDescVer uint64
+	sections    [][]pkgIndexEntry
+	descByKey   map[pkgKey]string
+}
+
+type filteredSectionsCache struct {
+	valid       bool
+	snap        *Snapshot
+	locale      string
+	autoDescVer uint64
+	sectionID   string
+	query       string
+	localOnly   bool
+	sections    []Section
+	shown       int
+}
+
+type settingsPanelsCache struct {
+	snap   *Snapshot
+	locale string
+	panels []settingPanel
+	counts map[string]int
+}
+
+type filteredSettingsCache struct {
+	valid     bool
+	snap      *Snapshot
+	locale    string
+	sectionID string
+	query     string
+	panels    []settingPanel
 }
 
 // OverviewApp holds all persistent state of the MyGo native overview app.
@@ -77,6 +145,15 @@ type OverviewApp struct {
 	viewCaramel  *CaramelGroup
 	langCaramel  *CaramelGroup
 	shelfCaramel *CaramelGroup
+
+	// Memoized per-frame caches
+	cachedTheme      *ui.Theme
+	cachedPal        Palette
+	cachedThemeDark  bool
+	pkgIndex         pkgIndexCache
+	filteredSecCache filteredSectionsCache
+	settingsCache    settingsPanelsCache
+	filteredSetCache filteredSettingsCache
 
 	// Optional hooks for tests.
 	refreshFunc     func(ctx context.Context) (*Snapshot, error)
@@ -367,6 +444,71 @@ func (a *OverviewApp) triggerTranslateMissing() {
 	}()
 }
 
+func containsAll(hay string, words []string) bool {
+	for _, word := range words {
+		if !strings.Contains(hay, word) {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *OverviewApp) ensurePkgIndex() *pkgIndexCache {
+	ver := a.tr.AutoDescVersion()
+	if a.pkgIndex.snap == a.snap &&
+		a.pkgIndex.locale == a.locale &&
+		a.pkgIndex.autoDescVer == ver &&
+		a.pkgIndex.sections != nil {
+		return &a.pkgIndex
+	}
+
+	secs := make([][]pkgIndexEntry, len(a.snap.Sections))
+	descByKey := make(map[pkgKey]string, a.snap.Total)
+	for i, sec := range a.snap.Sections {
+		secLabel := a.t("sections."+sec.ID, nil)
+		entries := make([]pkgIndexEntry, len(sec.Items))
+		for j, pkg := range sec.Items {
+			desc := a.describe(pkg)
+			pkgSecLabel := secLabel
+			if pkg.Section != sec.ID {
+				pkgSecLabel = a.t("sections."+pkg.Section, nil)
+			}
+			hay := strings.ToLower(strings.Join([]string{
+				pkg.Pname,
+				strVal(pkg.Description),
+				desc,
+				strVal(pkg.Version),
+				strVal(pkg.Module),
+				pkg.Section,
+				pkgSecLabel,
+				strings.Join(pkg.License, " "),
+			}, " "))
+			entries[j] = pkgIndexEntry{
+				desc:     desc,
+				haystack: hay,
+			}
+			descByKey[pkgKey{section: pkg.Section, pname: pkg.Pname}] = desc
+		}
+		secs[i] = entries
+	}
+	a.pkgIndex = pkgIndexCache{
+		snap:        a.snap,
+		locale:      a.locale,
+		autoDescVer: ver,
+		sections:    secs,
+		descByKey:   descByKey,
+	}
+	return &a.pkgIndex
+}
+
+func (a *OverviewApp) cachedPkgDescription(pkg Package) string {
+	idx := a.ensurePkgIndex()
+	if desc, ok := idx.descByKey[pkgKey{section: pkg.Section, pname: pkg.Pname}]; ok {
+		return desc
+	}
+	return a.describe(pkg)
+}
+
 // matchesPkg matches the exact multi-word case-insensitive semantics of the
 // original overview page, including localized descriptions.
 func (a *OverviewApp) matchesPkg(pkg Package) bool {
@@ -390,31 +532,58 @@ func (a *OverviewApp) matchesPkg(pkg Package) bool {
 		a.t("sections."+pkg.Section, nil),
 		strings.Join(pkg.License, " "),
 	}, " "))
-	for _, word := range strings.Fields(strings.ToLower(q)) {
-		if !strings.Contains(hay, word) {
-			return false
-		}
-	}
-	return true
+	return containsAll(hay, strings.Fields(strings.ToLower(q)))
 }
 
 func (a *OverviewApp) filteredSections() ([]Section, int) {
+	ver := a.tr.AutoDescVersion()
+	if a.filteredSecCache.valid &&
+		a.filteredSecCache.snap == a.snap &&
+		a.filteredSecCache.locale == a.locale &&
+		a.filteredSecCache.autoDescVer == ver &&
+		a.filteredSecCache.sectionID == a.sectionID &&
+		a.filteredSecCache.query == a.query &&
+		a.filteredSecCache.localOnly == a.localOnly {
+		return a.filteredSecCache.sections, a.filteredSecCache.shown
+	}
+
+	idx := a.ensurePkgIndex()
+	words := strings.Fields(strings.ToLower(strings.TrimSpace(a.query)))
 	out := make([]Section, 0, len(a.snap.Sections))
 	shown := 0
-	for _, sec := range a.snap.Sections {
+	for i, sec := range a.snap.Sections {
 		if a.sectionID != "" && sec.ID != a.sectionID {
 			continue
 		}
+		entries := idx.sections[i]
 		items := make([]Package, 0, len(sec.Items))
-		for _, pkg := range sec.Items {
-			if a.matchesPkg(pkg) {
-				items = append(items, pkg)
+		for j, pkg := range sec.Items {
+			if a.localOnly && !pkg.Local {
+				continue
 			}
+			if a.sectionID != "" && pkg.Section != a.sectionID {
+				continue
+			}
+			if len(words) > 0 && !containsAll(entries[j].haystack, words) {
+				continue
+			}
+			items = append(items, pkg)
 		}
 		if len(items) > 0 {
 			out = append(out, Section{ID: sec.ID, Label: sec.Label, Items: items})
 			shown += len(items)
 		}
+	}
+	a.filteredSecCache = filteredSectionsCache{
+		valid:       true,
+		snap:        a.snap,
+		locale:      a.locale,
+		autoDescVer: ver,
+		sectionID:   a.sectionID,
+		query:       a.query,
+		localOnly:   a.localOnly,
+		sections:    out,
+		shown:       shown,
 	}
 	return out, shown
 }
@@ -429,8 +598,13 @@ func (a *OverviewApp) view(c *ui.Context) {
 	case ThemeDark:
 		isDark = true
 	}
-	pal := paletteFor(isDark)
-	c.SetTheme(buildUITheme(pal))
+	if a.cachedTheme == nil || a.cachedThemeDark != isDark {
+		a.cachedPal = paletteFor(isDark)
+		a.cachedTheme = buildUITheme(a.cachedPal)
+		a.cachedThemeDark = isDark
+	}
+	pal := a.cachedPal
+	c.SetTheme(a.cachedTheme)
 
 	// Keep the OS window title synchronized with the active locale.
 	title := a.t("app.title", map[string]any{"host": a.snap.Meta.Hostname})
@@ -658,11 +832,7 @@ func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
 	}
 	shelves := make([]shelfItem, 0, len(a.snap.Sections)+1)
 	if a.viewMode == viewSettings {
-		allPanels := a.buildSettingsPanels()
-		counts := make(map[string]int, len(a.snap.Sections))
-		for _, pan := range allPanels {
-			counts[pan.Scenario]++
-		}
+		allPanels, counts := a.cachedSettingsPanels()
 		shelves = append(shelves, shelfItem{
 			id:    "",
 			label: a.t("nav.allSections", nil),
@@ -747,11 +917,7 @@ func (a *OverviewApp) buildShelfNavHorizontal(c *ui.Context, pal Palette) {
 	}
 	shelves := make([]shelfItem, 0, len(a.snap.Sections)+1)
 	if a.viewMode == viewSettings {
-		allPanels := a.buildSettingsPanels()
-		counts := make(map[string]int, len(a.snap.Sections))
-		for _, pan := range allPanels {
-			counts[pan.Scenario]++
-		}
+		allPanels, counts := a.cachedSettingsPanels()
 		shelves = append(shelves, shelfItem{
 			id:    "",
 			label: a.t("nav.allSections", nil),
@@ -1053,7 +1219,7 @@ func (a *OverviewApp) buildPackageCard(c *ui.Context, pal Palette, pkg Package) 
 			})
 
 			// Description (2 lines max)
-			ui.Text(c, a.describe(pkg)).FontSize(12.5).LineHeight(1.42).TextColor(pal.Mute).MaxLines(2)
+			ui.Text(c, a.cachedPkgDescription(pkg)).FontSize(12.5).LineHeight(1.42).TextColor(pal.Mute).MaxLines(2)
 
 			// Footer: homepage + license
 			hp := strVal(pkg.Homepage)
@@ -1312,73 +1478,149 @@ func isEmptySettingValue(v any) bool {
 	return false
 }
 
-func (a *OverviewApp) settingRowMatches(r settingRow) bool {
-	q := strings.TrimSpace(a.query)
-	if q == "" {
-		return true
-	}
+func (a *OverviewApp) prepareSettingRow(r settingRow) settingRow {
+	r.empty = isEmptySettingValue(r.Value)
+	r.label = a.ts(r.Key)
+
 	var raw string
 	switch x := r.Value.(type) {
 	case codeValue:
 		raw = x.Code
+		r.codeBody, r.codeLines = dedentCode(x.Code)
 	case []string:
 		raw = strings.Join(x, " ")
+		r.tags = make([]settingTag, len(x))
+		for i, s := range x {
+			r.tags[i] = settingTag{raw: s, pretty: prettyPath(s)}
+		}
+	case []any:
+		b, _ := json.Marshal(x)
+		raw = string(b)
+		r.tags = make([]settingTag, len(x))
+		for i, item := range x {
+			s := formatAnyCompact(item)
+			r.tags[i] = settingTag{raw: s, pretty: prettyPath(s)}
+		}
+	case map[string]string:
+		b, _ := json.Marshal(x)
+		raw = string(b)
+		keys := sortedMapKeys(x)
+		r.tags = make([]settingTag, len(keys))
+		for i, k := range keys {
+			s := k + "=" + x[k]
+			r.tags[i] = settingTag{raw: s, pretty: prettyPath(s)}
+		}
+	case map[string]any:
+		b, _ := json.Marshal(x)
+		raw = string(b)
+		keys := sortedMapKeys(x)
+		r.tags = make([]settingTag, len(keys))
+		for i, k := range keys {
+			s := k + "=" + formatAnyCompact(x[k])
+			r.tags[i] = settingTag{raw: s, pretty: prettyPath(s)}
+		}
 	case string:
 		raw = x
+		r.scalarRaw = x
+		r.scalarText = prettyPath(x)
 	default:
 		b, _ := json.Marshal(x)
 		raw = string(b)
+		r.scalarRaw = fmt.Sprint(x)
+		r.scalarText = prettyPath(r.scalarRaw)
 	}
-	hay := strings.ToLower(a.ts(r.Key) + " " + r.Key + " " + raw)
-	for _, w := range strings.Fields(strings.ToLower(q)) {
-		if !strings.Contains(hay, w) {
-			return false
+	r.haystack = strings.ToLower(r.label + " " + r.Key + " " + raw)
+	return r
+}
+
+func (a *OverviewApp) cachedSettingsPanels() ([]settingPanel, map[string]int) {
+	if a.settingsCache.snap == a.snap &&
+		a.settingsCache.locale == a.locale &&
+		a.settingsCache.panels != nil {
+		return a.settingsCache.panels, a.settingsCache.counts
+	}
+
+	panels := a.buildSettingsPanels()
+	counts := make(map[string]int, len(a.snap.Sections))
+	for i := range panels {
+		pan := &panels[i]
+		counts[pan.Scenario]++
+		pan.title = a.ts(pan.Key)
+		pan.tag = a.ts(pan.Key + ".tag")
+		pan.scenarioLabel = a.t("sections."+pan.Scenario, nil)
+		pan.headHay = strings.ToLower(pan.title + " " + pan.tag + " " + pan.Scenario + " " + pan.scenarioLabel)
+		nonEmpty := make([]settingRow, 0, len(pan.Rows))
+		for j := range pan.Rows {
+			pan.Rows[j] = a.prepareSettingRow(pan.Rows[j])
+			if !pan.Rows[j].empty {
+				nonEmpty = append(nonEmpty, pan.Rows[j])
+			}
 		}
+		pan.nonEmptyRows = nonEmpty
 	}
-	return true
+	a.settingsCache = settingsPanelsCache{
+		snap:   a.snap,
+		locale: a.locale,
+		panels: panels,
+		counts: counts,
+	}
+	return panels, counts
+}
+
+func (a *OverviewApp) settingRowMatches(r settingRow, words []string) bool {
+	if len(words) == 0 {
+		return true
+	}
+	hay := r.haystack
+	if hay == "" {
+		hay = a.prepareSettingRow(r).haystack
+	}
+	return containsAll(hay, words)
 }
 
 func (a *OverviewApp) filteredSettingsPanels() []settingPanel {
-	all := a.buildSettingsPanels()
+	if a.filteredSetCache.valid &&
+		a.filteredSetCache.snap == a.snap &&
+		a.filteredSetCache.locale == a.locale &&
+		a.filteredSetCache.sectionID == a.sectionID &&
+		a.filteredSetCache.query == a.query {
+		return a.filteredSetCache.panels
+	}
+
+	all, _ := a.cachedSettingsPanels()
 	words := strings.Fields(strings.ToLower(strings.TrimSpace(a.query)))
 	var out []settingPanel
 	for _, pan := range all {
 		if a.sectionID != "" && pan.Scenario != a.sectionID {
 			continue
 		}
-		nonEmpty := make([]settingRow, 0, len(pan.Rows))
-		for _, r := range pan.Rows {
-			if !isEmptySettingValue(r.Value) {
-				nonEmpty = append(nonEmpty, r)
-			}
-		}
-		if len(nonEmpty) == 0 {
+		if len(pan.nonEmptyRows) == 0 {
 			continue
 		}
-		title := a.ts(pan.Key)
-		tag := a.ts(pan.Key + ".tag")
-		scenarioLabel := a.t("sections."+pan.Scenario, nil)
-		headHay := strings.ToLower(title + " " + tag + " " + pan.Scenario + " " + scenarioLabel)
-		headHit := len(words) > 0
-		for _, w := range words {
-			if !strings.Contains(headHay, w) {
-				headHit = false
-				break
-			}
-		}
+		headHit := len(words) > 0 && containsAll(pan.headHay, words)
 		var kept []settingRow
 		if headHit || len(words) == 0 {
-			kept = nonEmpty
+			kept = pan.nonEmptyRows
 		} else {
-			for _, r := range nonEmpty {
-				if a.settingRowMatches(r) {
+			for _, r := range pan.nonEmptyRows {
+				if a.settingRowMatches(r, words) {
 					kept = append(kept, r)
 				}
 			}
 		}
 		if len(kept) > 0 {
-			out = append(out, settingPanel{Scenario: pan.Scenario, Key: pan.Key, Rows: kept})
+			filtered := pan
+			filtered.Rows = kept
+			out = append(out, filtered)
 		}
+	}
+	a.filteredSetCache = filteredSettingsCache{
+		valid:     true,
+		snap:      a.snap,
+		locale:    a.locale,
+		sectionID: a.sectionID,
+		query:     a.query,
+		panels:    out,
 	}
 	return out
 }
@@ -1421,8 +1663,14 @@ func (a *OverviewApp) buildSettingsContent(c *ui.Context, pal Palette, contentW 
 			})
 
 			for _, pan := range grp.panels {
-				title := a.ts(pan.Key)
-				tag := a.ts(pan.Key + ".tag")
+				title := pan.title
+				if title == "" {
+					title = a.ts(pan.Key)
+				}
+				tag := pan.tag
+				if tag == "" {
+					tag = a.ts(pan.Key + ".tag")
+				}
 
 				ui.Column(c.Key("panel-"+pan.Key)).Radius(22).
 					Background(pal.Card).Border(1, pal.Line).
@@ -1445,19 +1693,23 @@ func (a *OverviewApp) buildSettingsContent(c *ui.Context, pal Palette, contentW 
 							if i == len(pan.Rows)-1 {
 								bw = 0
 							}
+							rowLabel := r.label
+							if rowLabel == "" {
+								rowLabel = a.ts(r.Key)
+							}
 							if narrowRows {
 								ui.Column(c.Key(r.Key)).Padding(10, 18).Gap(4).
 									BorderWidth(0, 0, bw, 0).BorderColor(pal.Line).Children(func() {
-									ui.Text(c, a.ts(r.Key)).Font("monospace").FontSize(12).TextColor(pal.Mute)
-									a.renderSettingValue(c, pal, r.Key, r.Value)
+									ui.Text(c, rowLabel).Font("monospace").FontSize(12).TextColor(pal.Mute)
+									a.renderSettingValue(c, pal, r)
 								})
 							} else {
 								ui.Row(c.Key(r.Key)).Padding(10, 18).Gap(16).AlignItems(ui.Start).
 									BorderWidth(0, 0, bw, 0).BorderColor(pal.Line).Children(func() {
-									ui.Text(c, a.ts(r.Key)).Width(210).Shrink(0).
+									ui.Text(c, rowLabel).Width(210).Shrink(0).
 										Font("monospace").FontSize(12.5).TextColor(pal.Mute)
 									ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-										a.renderSettingValue(c, pal, r.Key, r.Value)
+										a.renderSettingValue(c, pal, r)
 									})
 								})
 							}
@@ -1472,10 +1724,10 @@ func (a *OverviewApp) buildSettingsContent(c *ui.Context, pal Palette, contentW 
 	})
 }
 
-func (a *OverviewApp) renderSettingValue(c *ui.Context, pal Palette, key string, val any) {
-	switch x := val.(type) {
+func (a *OverviewApp) renderSettingValue(c *ui.Context, pal Palette, r settingRow) {
+	switch x := r.Value.(type) {
 	case codeValue:
-		body, lineCount := dedentCode(x.Code)
+		body, lineCount := r.codeBody, r.codeLines
 		// Collapsible script block: intentionally NOT pudding-animated (Pitfall #9).
 		ui.Column(c).Gap(8).Children(func() {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -1483,7 +1735,7 @@ func (a *OverviewApp) renderSettingValue(c *ui.Context, pal Palette, key string,
 				if a.fishCodeOpen {
 					marker = "▾ "
 				}
-				toggle := ui.Row(c.Key("toggle-"+key)).Padding(4, 10).Radius(10).
+				toggle := ui.Row(c.Key("toggle-"+r.Key)).Padding(4, 10).Radius(10).
 					Background(pal.Soft).Cursor(ui.CursorPointer).Role(ui.RoleButton).
 					Label(a.t("card.lines", map[string]any{"n": lineCount}))
 				applyTinyFade(toggle)
@@ -1518,42 +1770,17 @@ func (a *OverviewApp) renderSettingValue(c *ui.Context, pal Palette, key string,
 		}
 		ui.Text(c, label).FontSize(13).FontWeight(700).TextColor(color)
 
-	case []string:
-		a.renderInlineTags(c, pal, x)
-
-	case []any:
-		strs := make([]string, 0, len(x))
-		for _, item := range x {
-			strs = append(strs, formatAnyCompact(item))
-		}
-		a.renderInlineTags(c, pal, strs)
-
-	case map[string]string:
-		keys := sortedMapKeys(x)
-		pairs := make([]string, 0, len(keys))
-		for _, k := range keys {
-			pairs = append(pairs, k+"="+x[k])
-		}
-		a.renderInlineTags(c, pal, pairs)
-
-	case map[string]any:
-		keys := sortedMapKeys(x)
-		pairs := make([]string, 0, len(keys))
-		for _, k := range keys {
-			pairs = append(pairs, k+"="+formatAnyCompact(x[k]))
-		}
-		a.renderInlineTags(c, pal, pairs)
+	case []string, []any, map[string]string, map[string]any:
+		a.renderInlineTags(c, pal, r.tags)
 
 	default:
-		raw := fmt.Sprint(x)
-		pretty := prettyPath(raw)
 		btn := ui.Box(c).Cursor(ui.CursorPointer)
 		applyTinyFade(btn)
 		btn.Children(func() {
-			ui.Text(c, pretty).Font("monospace").FontSize(12.5).TextColor(pal.Ink)
+			ui.Text(c, r.scalarText).Font("monospace").FontSize(12.5).TextColor(pal.Ink)
 		})
 		if btn.Clicked() {
-			a.copyAndFlash(c, raw)
+			a.copyAndFlash(c, r.scalarRaw)
 		}
 	}
 }
@@ -1576,10 +1803,9 @@ func formatAnyCompact(v any) string {
 	}
 }
 
-func (a *OverviewApp) renderInlineTags(c *ui.Context, pal Palette, rawItems []string) {
+func (a *OverviewApp) renderInlineTags(c *ui.Context, pal Palette, items []settingTag) {
 	ui.Row(c).Gap(6).Wrap().Children(func() {
-		for idx, raw := range rawItems {
-			pretty := prettyPath(raw)
+		for idx, item := range items {
 			tag := ui.Box(c.Key(fmt.Sprintf("tag-%d", idx))).Padding(3, 9).Radius(9).
 				Background(pal.Bg).Border(1, pal.Line).Cursor(ui.CursorPointer)
 			if tag.Hovered() {
@@ -1587,10 +1813,10 @@ func (a *OverviewApp) renderInlineTags(c *ui.Context, pal Palette, rawItems []st
 			}
 			applyTinyFade(tag)
 			tag.Children(func() {
-				ui.Text(c, pretty).Font("monospace").FontSize(11.5).TextColor(pal.Ink)
+				ui.Text(c, item.pretty).Font("monospace").FontSize(11.5).TextColor(pal.Ink)
 			})
 			if tag.Clicked() {
-				a.copyAndFlash(c, raw)
+				a.copyAndFlash(c, item.raw)
 			}
 		}
 	})
@@ -1599,8 +1825,6 @@ func (a *OverviewApp) renderInlineTags(c *ui.Context, pal Palette, rawItems []st
 // buildIslandOverlay renders the floating top-center CaramelIsland driven by
 // three analytical damped springs (real W/H/R — never scaled!).
 func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float32) {
-	_, shown := a.filteredSections()
-
 	// Keep idle bean width neatly sized to current filter/host text.
 	var pillText string
 	var pillRight string
@@ -1608,6 +1832,7 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 	case a.island.noticeText != "":
 		pillText = a.island.noticeText
 	case a.viewMode == viewOverview && (a.query != "" || a.localOnly || a.sectionID != ""):
+		_, shown := a.filteredSections()
 		pillText = a.snap.Meta.Hostname
 		pillRight = a.t("island.filtered", map[string]any{
 			"shown": shown,

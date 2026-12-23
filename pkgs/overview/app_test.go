@@ -1182,3 +1182,297 @@ func BenchmarkIconCacheGetCold(b *testing.B) {
 		}
 	})
 }
+
+func TestI18nFlatLookupsAndAutoDescVersion(t *testing.T) {
+	tr, err := loadI18n()
+	if err != nil {
+		t.Fatalf("loadI18n: %v", err)
+	}
+
+	if got := tr.T("en", "nav.installed", nil); got != "Installed" {
+		t.Fatalf("expected en nav.installed=Installed, got %q", got)
+	}
+	if got := tr.T("en", "missing.key.path", nil); got != "missing.key.path" {
+		t.Fatalf("expected missing key fallback, got %q", got)
+	}
+	if got := tr.TS("en", "core.tag"); got != "modules/core" {
+		t.Fatalf("expected en TS core.tag=modules/core, got %q", got)
+	}
+	if got := tr.TS("en", "no.such.setting"); got != "no.such.setting" {
+		t.Fatalf("expected missing TS key fallback, got %q", got)
+	}
+
+	v0 := tr.AutoDescVersion()
+	tr.SetAutoDescription("zh", "demo-pkg", "Demo tool", "演示工具")
+	v1 := tr.AutoDescVersion()
+	if v1 <= v0 {
+		t.Fatalf("expected AutoDescVersion to increment on SetAutoDescription: before=%d after=%d", v0, v1)
+	}
+
+	cacheFile := t.TempDir() + "/translations-zh.json"
+	if err := saveTranslationCache(cacheFile, tr.SnapshotAutoDescriptions("zh")); err != nil {
+		t.Fatalf("saveTranslationCache: %v", err)
+	}
+	tr2, err := loadI18n()
+	if err != nil {
+		t.Fatalf("loadI18n: %v", err)
+	}
+	v2Before := tr2.AutoDescVersion()
+	tr2.LoadAutoDescriptions("zh", cacheFile)
+	v2After := tr2.AutoDescVersion()
+	if v2After <= v2Before {
+		t.Fatalf("expected AutoDescVersion to increment on LoadAutoDescriptions: before=%d after=%d", v2Before, v2After)
+	}
+}
+
+func TestCacheInvalidation(t *testing.T) {
+	app := mustTestApp(t)
+	tt := ui.NewTesterWith(app.view, 1280, 900, ui.TesterOptions{
+		Preferences: ui.Preferences{ReduceMotion: true},
+	})
+
+	// 1. Theme cache reuses *ui.Theme on unchanged mode and invalidates on dark/light change.
+	app.themeMode = ThemeLight
+	tt.Frame()
+	lightTheme := app.cachedTheme
+	if lightTheme == nil || app.cachedThemeDark {
+		t.Fatalf("expected cached light theme, got theme=%v dark=%v", lightTheme, app.cachedThemeDark)
+	}
+	tt.Frame()
+	if app.cachedTheme != lightTheme {
+		t.Fatalf("expected *ui.Theme to be reused across frames with unchanged dark mode")
+	}
+	app.themeMode = ThemeDark
+	tt.Frame()
+	if app.cachedTheme == lightTheme || !app.cachedThemeDark {
+		t.Fatalf("expected *ui.Theme to rebuild when switching to ThemeDark")
+	}
+	darkTheme := app.cachedTheme
+	tt.Frame()
+	if app.cachedTheme != darkTheme {
+		t.Fatalf("expected dark *ui.Theme to be reused across frames")
+	}
+
+	// 2. Overview filteredSections cache invalidates on query, sectionID, localOnly, locale, snap, and auto-translations.
+	_, allCount := app.filteredSections()
+	if allCount != app.snap.Total {
+		t.Fatalf("expected %d packages, got %d", app.snap.Total, allCount)
+	}
+
+	app.query = "zzzz-no-match"
+	if _, n := app.filteredSections(); n != 0 {
+		t.Fatalf("expected 0 matches after query change, got %d", n)
+	}
+	app.query = ""
+	if _, n := app.filteredSections(); n != allCount {
+		t.Fatalf("expected %d after clearing query, got %d", allCount, n)
+	}
+
+	app.sectionID = app.snap.Sections[0].ID
+	if _, n := app.filteredSections(); n != len(app.snap.Sections[0].Items) {
+		t.Fatalf("expected %d in section %q, got %d", len(app.snap.Sections[0].Items), app.sectionID, n)
+	}
+	app.sectionID = ""
+
+	app.localOnly = true
+	if _, n := app.filteredSections(); n != app.snap.Meta.LocalCount {
+		t.Fatalf("expected %d local packages, got %d", app.snap.Meta.LocalCount, n)
+	}
+	app.localOnly = false
+
+	// Locale switch invalidates package index & search haystacks.
+	app.query = "文件管理器"
+	_, zhHits := app.filteredSections()
+	if zhHits == 0 {
+		t.Fatalf("expected zh search hits for '文件管理器'")
+	}
+	app.setLocale("en")
+	if _, enHits := app.filteredSections(); enHits != 0 {
+		t.Fatalf("expected 0 en hits for Chinese description query, got %d", enHits)
+	}
+	app.setLocale("zh")
+	app.query = ""
+
+	// Snapshot pointer replacement + auto-translation invalidation.
+	enDesc := "Unique synthetic package for cache test"
+	nixStoreVal := "/nix/store/0123456789abcdefghijklmnopqrstuv-demo-tool-1.2/bin/demo"
+	newSnap := *app.snap
+	newSnap.Sections = append([]Section(nil), app.snap.Sections...)
+	newSnap.Sections[0] = Section{
+		ID:    app.snap.Sections[0].ID,
+		Label: app.snap.Sections[0].Label,
+		Items: append([]Package{{
+			Pname:       "cache-synth-pkg",
+			Description: &enDesc,
+			Section:     app.snap.Sections[0].ID,
+		}}, app.snap.Sections[0].Items...),
+	}
+	newSnap.Total = app.snap.Total + 1
+	newSnap.Core.Kernel = nixStoreVal
+	newSnap.Programs.Zoxide.Options = []string{nixStoreVal}
+	app.snap = &newSnap
+
+	if _, n := app.filteredSections(); n != newSnap.Total {
+		t.Fatalf("expected filteredSections to reflect new snap total %d, got %d", newSnap.Total, n)
+	}
+
+	app.query = "缓存失效测试工具"
+	if _, n := app.filteredSections(); n != 0 {
+		t.Fatalf("expected 0 hits before auto-translation, got %d", n)
+	}
+	app.tr.SetAutoDescription("zh", "cache-synth-pkg", enDesc, "用于缓存失效测试工具")
+	if _, n := app.filteredSections(); n != 1 {
+		t.Fatalf("expected 1 hit after SetAutoDescription invalidated cache, got %d", n)
+	}
+	app.query = ""
+
+	// 3. Settings cache invalidates on snap, sectionID, query, and locale, while preserving raw values for copy.
+	app.viewMode = viewSettings
+	panels := app.filteredSettingsPanels()
+	var foundScalar, foundTag bool
+	for _, pan := range panels {
+		for _, r := range pan.Rows {
+			if r.Key == "core.kernel" {
+				foundScalar = true
+				if r.scalarRaw != nixStoreVal || r.scalarText != "demo-tool-1.2/bin/demo" {
+					t.Fatalf("core.kernel precomputed mismatch: raw=%q text=%q", r.scalarRaw, r.scalarText)
+				}
+			}
+			if r.Key == "zoxide.options" {
+				foundTag = true
+				if len(r.tags) != 1 || r.tags[0].raw != nixStoreVal || r.tags[0].pretty != "demo-tool-1.2/bin/demo" {
+					t.Fatalf("zoxide.options precomputed tags mismatch: %+v", r.tags)
+				}
+			}
+		}
+	}
+	if !foundScalar || !foundTag {
+		t.Fatalf("expected updated snap settings rows to be present: scalar=%v tag=%v", foundScalar, foundTag)
+	}
+
+	app.sectionID = "gaming"
+	if got := len(app.filteredSettingsPanels()); got != 1 {
+		t.Fatalf("expected 1 gaming settings panel, got %d", got)
+	}
+	app.sectionID = ""
+
+	app.query = "demo-tool-1.2"
+	if got := len(app.filteredSettingsPanels()); got != 2 {
+		t.Fatalf("expected 2 panels matching 'demo-tool-1.2' (core & zoxide), got %d", got)
+	}
+
+	// Locale switch invalidates settings panel cache (localized labels & haystacks).
+	app.query = "系统与启动"
+	if got := len(app.filteredSettingsPanels()); got == 0 {
+		t.Fatalf("expected zh settings title match for '系统与启动'")
+	}
+	app.setLocale("en")
+	if got := len(app.filteredSettingsPanels()); got != 0 {
+		t.Fatalf("expected 0 en settings matches for Chinese title '系统与启动', got %d", got)
+	}
+}
+
+func mustBenchApp(b *testing.B) *OverviewApp {
+	b.Helper()
+	tr, err := loadI18n()
+	if err != nil {
+		b.Fatalf("loadI18n: %v", err)
+	}
+	snap, err := parseSnapshot(embeddedSnapshot)
+	if err != nil {
+		b.Fatalf("parseSnapshot: %v", err)
+	}
+	app := newOverviewApp(snap, tr, "", time.Time{}, false, false)
+	b.Cleanup(app.icons.Close)
+	return app
+}
+
+func BenchmarkFilteredSections(b *testing.B) {
+	for _, tc := range []struct {
+		name  string
+		query string
+	}{
+		{"all", ""},
+		{"search", "editor"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			app := mustBenchApp(b)
+			app.query = tc.query
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				_, _ = app.filteredSections()
+			}
+		})
+	}
+}
+
+func BenchmarkFilteredSettingsPanels(b *testing.B) {
+	for _, tc := range []struct {
+		name  string
+		query string
+	}{
+		{"all", ""},
+		{"search", "fish"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			app := mustBenchApp(b)
+			app.viewMode = viewSettings
+			app.query = tc.query
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				_ = app.filteredSettingsPanels()
+			}
+		})
+	}
+}
+
+func BenchmarkFrameOverview(b *testing.B) {
+	for _, tc := range []struct {
+		name  string
+		query string
+	}{
+		{"all", ""},
+		{"search", "editor"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			app := mustBenchApp(b)
+			app.query = tc.query
+			tt := ui.NewTesterWith(app.view, 1280, 900, ui.TesterOptions{
+				Preferences: ui.Preferences{ReduceMotion: true},
+			})
+			tt.Frame()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				tt.Frame()
+			}
+		})
+	}
+}
+
+func BenchmarkFrameSettings(b *testing.B) {
+	for _, tc := range []struct {
+		name  string
+		query string
+	}{
+		{"all", ""},
+		{"search", "fish"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			app := mustBenchApp(b)
+			app.viewMode = viewSettings
+			app.query = tc.query
+			tt := ui.NewTesterWith(app.view, 1280, 900, ui.TesterOptions{
+				Preferences: ui.Preferences{ReduceMotion: true},
+			})
+			tt.Frame()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				tt.Frame()
+			}
+		})
+	}
+}

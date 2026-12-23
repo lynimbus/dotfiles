@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 type LocaleInfo struct {
@@ -17,11 +18,33 @@ type LocaleInfo struct {
 }
 
 type I18n struct {
-	packs     map[string]map[string]any
-	languages []LocaleInfo
+	packs        map[string]map[string]any
+	flat         map[string]map[string]string
+	settings     map[string]map[string]string
+	descriptions map[string]map[string]string
+	languages    []LocaleInfo
 
-	mu       sync.RWMutex
-	autoDesc map[string]map[string]TranslatedEntry
+	mu          sync.RWMutex
+	autoDesc    map[string]map[string]TranslatedEntry
+	autoDescVer atomic.Uint64
+}
+
+func flattenI18nMap(prefix string, m map[string]any, out map[string]string) {
+	for k, v := range m {
+		if strings.Contains(k, ".") {
+			continue
+		}
+		full := k
+		if prefix != "" {
+			full = prefix + "." + k
+		}
+		switch x := v.(type) {
+		case string:
+			out[full] = x
+		case map[string]any:
+			flattenI18nMap(full, x, out)
+		}
+	}
 }
 
 func loadI18n() (*I18n, error) {
@@ -31,8 +54,11 @@ func loadI18n() (*I18n, error) {
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	res := &I18n{
-		packs:    make(map[string]map[string]any),
-		autoDesc: make(map[string]map[string]TranslatedEntry),
+		packs:        make(map[string]map[string]any),
+		flat:         make(map[string]map[string]string),
+		settings:     make(map[string]map[string]string),
+		descriptions: make(map[string]map[string]string),
+		autoDesc:     make(map[string]map[string]TranslatedEntry),
 	}
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
@@ -56,6 +82,27 @@ func loadI18n() (*I18n, error) {
 			name = code
 		}
 		res.packs[code] = doc
+		flat := make(map[string]string)
+		flattenI18nMap("", doc, flat)
+		res.flat[code] = flat
+		if rawSettings, ok := doc["settings"].(map[string]any); ok {
+			sMap := make(map[string]string, len(rawSettings))
+			for k, v := range rawSettings {
+				if s, ok := v.(string); ok && s != "" {
+					sMap[k] = s
+				}
+			}
+			res.settings[code] = sMap
+		}
+		if rawDescs, ok := doc["descriptions"].(map[string]any); ok {
+			dMap := make(map[string]string, len(rawDescs))
+			for k, v := range rawDescs {
+				if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+					dMap[k] = s
+				}
+			}
+			res.descriptions[code] = dMap
+		}
 		res.languages = append(res.languages, LocaleInfo{Code: code, Name: name})
 	}
 	if len(res.languages) == 0 {
@@ -95,34 +142,24 @@ func (tr *I18n) T(locale, key string, vars map[string]any) string {
 }
 
 func (tr *I18n) lookup(locale, key string) string {
-	node := any(tr.packs[locale])
-	for _, part := range strings.Split(key, ".") {
-		m, ok := node.(map[string]any)
-		if !ok {
-			return ""
-		}
-		node = m[part]
+	if m := tr.flat[locale]; m != nil {
+		return m[key]
 	}
-	s, _ := node.(string)
-	return s
+	return ""
 }
 
 // TS looks up flat setting keys (e.g. "git.user.name") under the pack's
 // "settings" map without splitting on dots.
 func (tr *I18n) TS(locale, key string) string {
-	if pack := tr.packs[locale]; pack != nil {
-		if settings, ok := pack["settings"].(map[string]any); ok {
-			if s, ok := settings[key].(string); ok && s != "" {
-				return s
-			}
+	if m := tr.settings[locale]; m != nil {
+		if s := m[key]; s != "" {
+			return s
 		}
 	}
 	if locale != "en" {
-		if pack := tr.packs["en"]; pack != nil {
-			if settings, ok := pack["settings"].(map[string]any); ok {
-				if s, ok := settings[key].(string); ok && s != "" {
-					return s
-				}
+		if m := tr.settings["en"]; m != nil {
+			if s := m[key]; s != "" {
+				return s
 			}
 		}
 	}
@@ -130,14 +167,14 @@ func (tr *I18n) TS(locale, key string) string {
 }
 
 func (tr *I18n) staticDescription(locale, pname string) string {
-	if pack := tr.packs[locale]; pack != nil {
-		if descs, ok := pack["descriptions"].(map[string]any); ok {
-			if s, ok := descs[pname].(string); ok && strings.TrimSpace(s) != "" {
-				return s
-			}
-		}
+	if m := tr.descriptions[locale]; m != nil {
+		return m[pname]
 	}
 	return ""
+}
+
+func (tr *I18n) AutoDescVersion() uint64 {
+	return tr.autoDescVer.Load()
 }
 
 func (tr *I18n) LoadAutoDescriptions(locale, path string) {
@@ -153,6 +190,7 @@ func (tr *I18n) LoadAutoDescriptions(locale, path string) {
 	for k, v := range loaded {
 		tr.autoDesc[locale][k] = v
 	}
+	tr.autoDescVer.Add(1)
 }
 
 func (tr *I18n) SetAutoDescription(locale, pname, source, text string) {
@@ -162,6 +200,7 @@ func (tr *I18n) SetAutoDescription(locale, pname, source, text string) {
 		tr.autoDesc[locale] = make(map[string]TranslatedEntry)
 	}
 	tr.autoDesc[locale][pname] = TranslatedEntry{Source: source, Text: text}
+	tr.autoDescVer.Add(1)
 }
 
 func (tr *I18n) SnapshotAutoDescriptions(locale string) map[string]TranslatedEntry {
