@@ -1,6 +1,7 @@
 package main
 
 import (
+	"embed"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -46,6 +47,9 @@ func flattenI18nMap(prefix string, m map[string]any, out map[string]string) {
 		}
 	}
 }
+
+//go:embed i18n/*.json
+var embeddedI18n embed.FS
 
 func loadI18n() (*I18n, error) {
 	entries, err := fs.ReadDir(embeddedI18n, "i18n")
