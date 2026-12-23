@@ -20,6 +20,30 @@ namespace fcitx {
 namespace {
 
 constexpr char kConfigFile[] = "hymttranslate.conf";
+constexpr std::size_t kCacheCapacity = 256;
+constexpr uint64_t kMicrosecondsPerMs = 1000ULL;
+
+constexpr std::string_view kStatusPending = "...";
+constexpr std::string_view kStatusTranslating = "translating...";
+constexpr std::string_view kStatusFailed = "(translation failed)";
+constexpr std::string_view kStatusOffline = "(offline)";
+constexpr char kModeEnabledInfo[] = "Hy-MT2 EN: ON";
+constexpr char kModeDisabledInfo[] = "Hy-MT2 EN: OFF";
+
+class ScopedFlag {
+public:
+    explicit ScopedFlag(bool &flag) : flag_(flag), prev_(flag) {
+        flag_ = true;
+    }
+    ~ScopedFlag() { flag_ = prev_; }
+
+    ScopedFlag(const ScopedFlag &) = delete;
+    ScopedFlag &operator=(const ScopedFlag &) = delete;
+
+private:
+    bool &flag_;
+    bool prev_;
+};
 
 bool matchesKeyList(const KeyEvent &event, const KeyList &keys) {
     const Key normKey = event.key().normalize();
@@ -35,10 +59,40 @@ bool matchesKeyList(const KeyEvent &event, const KeyList &keys) {
 
 } // namespace
 
+template <typename Fn>
+void HyMtTranslateEngine::runIfContextAlive(
+    const std::shared_ptr<std::atomic<bool>> &aliveFlag,
+    const TrackableObjectReference<InputContext> &icRef,
+    FocusRequirement focusReq, Fn &&fn) {
+    if (!aliveFlag->load(std::memory_order_acquire)) {
+        return;
+    }
+    InputContext *ic = icRef.get();
+    if (!ic) {
+        return;
+    }
+    if (focusReq == FocusRequirement::FocusedOnly && !ic->hasFocus()) {
+        return;
+    }
+    std::forward<Fn>(fn)(ic);
+}
+
+template <typename Fn>
+void HyMtTranslateEngine::dispatchToContext(
+    TrackableObjectReference<InputContext> icRef, FocusRequirement focusReq,
+    Fn &&fn) {
+    auto aliveFlag = alive_;
+    instance_->eventDispatcher().scheduleWithContext(
+        icRef, [aliveFlag = std::move(aliveFlag), icRef, focusReq,
+                fn = std::forward<Fn>(fn)]() mutable {
+            runIfContextAlive(aliveFlag, icRef, focusReq, std::move(fn));
+        });
+}
+
 HyMtTranslateEngine::HyMtTranslateEngine(Instance *instance)
     : instance_(instance),
       stateFactory_([](InputContext &) { return new HyMtContextState(); }),
-      cache_(256),
+      cache_(kCacheCapacity),
       alive_(std::make_shared<std::atomic<bool>>(true)) {
     instance_->inputContextManager().registerProperty("hymtTranslateState",
                                                       &stateFactory_);
@@ -158,7 +212,7 @@ std::string HyMtTranslateEngine::combinedSource(const HyMtContextState *state,
 void HyMtTranslateEngine::updatePanelDisplay(InputContext *ic,
                                                std::string_view buffer,
                                                std::string_view preview,
-                                               bool flushUi) {
+                                               UiFlush flush) {
     if (!ic) {
         return;
     }
@@ -169,28 +223,28 @@ void HyMtTranslateEngine::updatePanelDisplay(InputContext *ic,
     }
 
     const std::string curDown = ic->inputPanel().auxDown().toString();
-    const std::string nextDown = hymt::formatAuxWithPreview(curDown, preview);
+    const std::string nextDown =
+        hymt::formatAuxDownWithPreview(curDown, preview);
     if (nextDown != curDown) {
         ic->inputPanel().setAuxDown(Text(nextDown));
     }
 
-    if (flushUi) {
-        updatingPanel_ = true;
+    if (flush == UiFlush::Immediate) {
+        ScopedFlag guard(updatingPanel_);
         ic->updateUserInterface(UserInterfaceComponent::InputPanel, true);
-        updatingPanel_ = false;
     }
 }
 
 void HyMtTranslateEngine::refreshBufferPanel(InputContext *ic,
                                                HyMtContextState *state,
-                                               bool flushUi) {
+                                               UiFlush flush) {
     if (!ic || !state) {
         return;
     }
     const std::string source = combinedSource(state, ic);
     if (source.empty() || !hymt::containsChinese(source)) {
         state->cancelPreview();
-        updatePanelDisplay(ic, state->sentenceBuffer, "", flushUi);
+        updatePanelDisplay(ic, state->sentenceBuffer, "", flush);
         return;
     }
 
@@ -199,45 +253,45 @@ void HyMtTranslateEngine::refreshBufferPanel(InputContext *ic,
         if (state->debounceTimer) {
             state->debounceTimer->setEnabled(false);
         }
-        updatePanelDisplay(ic, state->sentenceBuffer, *cached, flushUi);
+        updatePanelDisplay(ic, state->sentenceBuffer, *cached, flush);
         return;
     }
 
     if (state->activePreviewSource != source) {
         state->activePreviewSource = source;
-        updatePanelDisplay(ic, state->sentenceBuffer, "...", flushUi);
+        updatePanelDisplay(ic, state->sentenceBuffer, kStatusPending, flush);
         scheduleDebounce(ic, state, source);
-    } else if (flushUi) {
-        updatePanelDisplay(ic, state->sentenceBuffer, "...", true);
+    } else if (flush == UiFlush::Immediate) {
+        updatePanelDisplay(ic, state->sentenceBuffer, kStatusPending,
+                           UiFlush::Immediate);
     }
 }
 
 void HyMtTranslateEngine::commitTextBypass(InputContext *ic,
                                            const std::string &text,
-                                           bool isEnglish) {
+                                           CommitKind kind) {
     if (!ic) {
         return;
     }
     std::string out = text;
-    if (isEnglish && config_.appendSpace.value() && !out.empty() &&
-        out.back() != ' ') {
+    if (kind == CommitKind::English && config_.appendSpace.value() &&
+        !out.empty() && out.back() != ' ') {
         out.push_back(' ');
     }
     if (auto *state = ic->propertyFor(&stateFactory_)) {
         state->clearAll();
     }
     ic->reset();
-    updatePanelDisplay(ic, "", "", true);
-    bypassCommitFilter_ = true;
+    updatePanelDisplay(ic, "", "", UiFlush::Immediate);
+    ScopedFlag guard(bypassCommitFilter_);
     ic->commitString(out);
-    bypassCommitFilter_ = false;
 }
 
 void HyMtTranslateEngine::triggerCommitTranslation(InputContext *ic,
                                                    HyMtContextState *state,
                                                    const std::string &source) {
     if (auto cached = cache_.get(source)) {
-        commitTextBypass(ic, *cached, true);
+        commitTextBypass(ic, *cached, CommitKind::English);
         return;
     }
 
@@ -245,8 +299,8 @@ void HyMtTranslateEngine::triggerCommitTranslation(InputContext *ic,
         state->pendingCommitSource = source;
     }
     updatePanelDisplay(ic, state ? state->sentenceBuffer : std::string_view(),
-                       "translating...", true);
-    enqueueTranslation(ic, source, true);
+                       kStatusTranslating, UiFlush::Immediate);
+    enqueueTranslation(ic, source, TranslationMode::Commit);
 }
 
 void HyMtTranslateEngine::workerLoop() {
@@ -265,7 +319,7 @@ void HyMtTranslateEngine::workerLoop() {
             pendingTask_.reset();
         }
 
-        if (!task.commitOnDone &&
+        if (task.mode == TranslationMode::Preview &&
             task.generation !=
                 latestGeneration_.load(std::memory_order_acquire)) {
             continue;
@@ -273,31 +327,25 @@ void HyMtTranslateEngine::workerLoop() {
 
         auto result = http.translate(task.reqCfg, task.source);
 
-        if (!task.commitOnDone &&
+        if (task.mode == TranslationMode::Preview &&
             task.generation !=
                 latestGeneration_.load(std::memory_order_acquire)) {
             continue;
         }
 
-        auto aliveFlag = alive_;
-        instance_->eventDispatcher().scheduleWithContext(
-            task.icRef,
-            [this, aliveFlag = std::move(aliveFlag), gen = task.generation,
-             icRef = task.icRef, source = std::move(task.source),
+        dispatchToContext(
+            task.icRef, FocusRequirement::Any,
+            [this, gen = task.generation, source = std::move(task.source),
              result = std::move(result),
-             commitOnDone = task.commitOnDone]() mutable {
-                if (!aliveFlag->load(std::memory_order_acquire)) {
-                    return;
-                }
-                handleTranslationDone(gen, std::move(icRef), source,
-                                      std::move(result), commitOnDone);
+             mode = task.mode](InputContext *ic) mutable {
+                handleTranslationDone(gen, ic, source, std::move(result), mode);
             });
     }
 }
 
 void HyMtTranslateEngine::enqueueTranslation(InputContext *ic,
                                              const std::string &source,
-                                             bool commitOnDone) {
+                                             TranslationMode mode) {
     if (!ic || source.empty()) {
         return;
     }
@@ -309,7 +357,7 @@ void HyMtTranslateEngine::enqueueTranslation(InputContext *ic,
     task.icRef = ic->watch();
     task.source = source;
     task.reqCfg = currentRequestConfig();
-    task.commitOnDone = commitOnDone;
+    task.mode = mode;
 
     {
         std::lock_guard<std::mutex> lock(taskMutex_);
@@ -318,15 +366,11 @@ void HyMtTranslateEngine::enqueueTranslation(InputContext *ic,
     taskCv_.notify_one();
 }
 
-void HyMtTranslateEngine::handleTranslationDone(
-    uint64_t generation, TrackableObjectReference<InputContext> icRef,
-    const std::string &source, hymt::TranslationResult result,
-    bool commitOnDone) {
-    InputContext *ic = icRef.get();
-    if (!ic) {
-        return;
-    }
-
+void HyMtTranslateEngine::handleTranslationDone(uint64_t generation,
+                                                InputContext *ic,
+                                                const std::string &source,
+                                                hymt::TranslationResult result,
+                                                TranslationMode mode) {
     if (result.ok) {
         cache_.put(source, result.text);
     } else {
@@ -338,16 +382,16 @@ void HyMtTranslateEngine::handleTranslationDone(
     }
 
     auto *state = ic->propertyFor(&stateFactory_);
-    if (commitOnDone) {
+    if (mode == TranslationMode::Commit) {
         if (!state || state->pendingCommitSource != source) {
             return;
         }
         state->pendingCommitSource.clear();
         if (result.ok) {
-            commitTextBypass(ic, result.text, true);
+            commitTextBypass(ic, result.text, CommitKind::English);
         } else {
-            updatePanelDisplay(ic, state->sentenceBuffer, "(translation failed)",
-                               true);
+            updatePanelDisplay(ic, state->sentenceBuffer, kStatusFailed,
+                               UiFlush::Immediate);
         }
         return;
     }
@@ -363,7 +407,23 @@ void HyMtTranslateEngine::handleTranslationDone(
     }
 
     updatePanelDisplay(ic, state ? state->sentenceBuffer : std::string_view(),
-                       result.ok ? result.text : "(offline)", true);
+                       result.ok ? std::string_view(result.text)
+                                 : kStatusOffline,
+                       UiFlush::Immediate);
+}
+
+void HyMtTranslateEngine::onDebounceTimeout(InputContext *ic) {
+    if (!config_.autoTranslate.value()) {
+        return;
+    }
+    auto *ctxState = ic->propertyFor(&stateFactory_);
+    if (!ctxState || ctxState->activePreviewSource.empty()) {
+        return;
+    }
+    const std::string cur = combinedSource(ctxState, ic);
+    if (cur == ctxState->activePreviewSource && !cache_.get(cur).has_value()) {
+        enqueueTranslation(ic, cur, TranslationMode::Preview);
+    }
 }
 
 void HyMtTranslateEngine::scheduleDebounce(InputContext *ic,
@@ -371,37 +431,25 @@ void HyMtTranslateEngine::scheduleDebounce(InputContext *ic,
                                            const std::string &source) {
     const int delayMs = config_.debounceMs.value();
     if (delayMs <= 0) {
-        enqueueTranslation(ic, source, false);
+        enqueueTranslation(ic, source, TranslationMode::Preview);
         return;
     }
 
     const uint64_t targetTime =
-        now(CLOCK_MONOTONIC) + static_cast<uint64_t>(delayMs) * 1000ULL;
-    auto icRef = ic->watch();
-    auto aliveFlag = alive_;
+        now(CLOCK_MONOTONIC) + static_cast<uint64_t>(delayMs) * kMicrosecondsPerMs;
 
     if (!state->debounceTimer) {
+        auto icRef = ic->watch();
+        auto aliveFlag = alive_;
         state->debounceTimer = instance_->eventLoop().addTimeEvent(
             CLOCK_MONOTONIC, targetTime, 0,
             [this, aliveFlag = std::move(aliveFlag), icRef](
                 EventSourceTime *, uint64_t) {
-                if (!aliveFlag->load(std::memory_order_acquire)) {
-                    return false;
-                }
-                InputContext *targetIc = icRef.get();
-                if (!targetIc || !targetIc->hasFocus() ||
-                    !config_.autoTranslate.value()) {
-                    return false;
-                }
-                auto *ctxState = targetIc->propertyFor(&stateFactory_);
-                if (!ctxState || ctxState->activePreviewSource.empty()) {
-                    return false;
-                }
-                const std::string cur = combinedSource(ctxState, targetIc);
-                if (cur == ctxState->activePreviewSource &&
-                    !cache_.get(cur).has_value()) {
-                    enqueueTranslation(targetIc, cur, false);
-                }
+                runIfContextAlive(aliveFlag, icRef,
+                                  FocusRequirement::FocusedOnly,
+                                  [this](InputContext *targetIc) {
+                                      onDebounceTimeout(targetIc);
+                                  });
                 return false;
             });
         state->debounceTimer->setOneShot();
@@ -409,6 +457,71 @@ void HyMtTranslateEngine::scheduleDebounce(InputContext *ic,
         state->debounceTimer->setTime(targetTime);
         state->debounceTimer->setOneShot();
         state->debounceTimer->setEnabled(true);
+    }
+}
+
+void HyMtTranslateEngine::handleToggleKey(KeyEvent &event, InputContext *ic,
+                                          HyMtContextState *state) {
+    const bool next = !config_.autoTranslate.value();
+    config_.autoTranslate.setValue(next);
+    safeSaveAsIni(config_, StandardPathsType::PkgConfig, kConfigFile);
+    instance_->showCustomInputMethodInformation(
+        ic, next ? kModeEnabledInfo : kModeDisabledInfo);
+
+    const UiFlush flush =
+        isImComposing(ic) ? UiFlush::Immediate : UiFlush::Deferred;
+    if (!next) {
+        if (!state->sentenceBuffer.empty()) {
+            // Flush buffered Chinese as-is when turning the mode off.
+            commitTextBypass(ic, state->sentenceBuffer, CommitKind::Raw);
+        } else {
+            state->cancelPreview();
+            updatePanelDisplay(ic, "", "", flush);
+        }
+    } else {
+        refreshBufferPanel(ic, state, flush);
+    }
+    event.filterAndAccept();
+}
+
+void HyMtTranslateEngine::handleBufferedSentenceKey(KeyEvent &event,
+                                                    InputContext *ic,
+                                                    HyMtContextState *state) {
+    const Key norm = event.key().normalize();
+    if (norm.check(Key(FcitxKey_Return)) ||
+        norm.check(Key(FcitxKey_KP_Enter))) {
+        event.filterAndAccept();
+        if (hymt::containsChinese(state->sentenceBuffer)) {
+            triggerCommitTranslation(ic, state, state->sentenceBuffer);
+        } else {
+            commitTextBypass(ic, state->sentenceBuffer, CommitKind::Raw);
+        }
+        return;
+    }
+    if (norm.check(Key(FcitxKey_Return, KeyState::Shift)) ||
+        norm.check(Key(FcitxKey_KP_Enter, KeyState::Shift))) {
+        event.filterAndAccept();
+        commitTextBypass(ic, state->sentenceBuffer, CommitKind::Raw);
+        return;
+    }
+    if (norm.check(Key(FcitxKey_BackSpace))) {
+        event.filterAndAccept();
+        hymt::popLastUtf8Char(state->sentenceBuffer);
+        state->pendingCommitSource.clear();
+        refreshBufferPanel(ic, state, UiFlush::Immediate);
+        return;
+    }
+    if (norm.check(Key(FcitxKey_Escape))) {
+        event.filterAndAccept();
+        state->clearAll();
+        updatePanelDisplay(ic, "", "", UiFlush::Immediate);
+        return;
+    }
+    if (norm.check(Key(FcitxKey_space))) {
+        event.filterAndAccept();
+        state->sentenceBuffer.push_back(' ');
+        refreshBufferPanel(ic, state, UiFlush::Immediate);
+        return;
     }
 }
 
@@ -426,24 +539,7 @@ void HyMtTranslateEngine::onKeyEvent(KeyEvent &event) {
     }
 
     if (matchesKeyList(event, config_.toggleKey.value())) {
-        const bool next = !config_.autoTranslate.value();
-        config_.autoTranslate.setValue(next);
-        safeSaveAsIni(config_, StandardPathsType::PkgConfig, kConfigFile);
-        instance_->showCustomInputMethodInformation(
-            ic, next ? "Hy-MT2 EN: ON" : "Hy-MT2 EN: OFF");
-
-        if (!next) {
-            if (!state->sentenceBuffer.empty()) {
-                // Flush buffered Chinese as-is when turning the mode off.
-                commitTextBypass(ic, state->sentenceBuffer, false);
-            } else {
-                state->cancelPreview();
-                updatePanelDisplay(ic, "", "", isImComposing(ic));
-            }
-        } else {
-            refreshBufferPanel(ic, state, isImComposing(ic));
-        }
-        event.filterAndAccept();
+        handleToggleKey(event, ic, state);
         return;
     }
 
@@ -466,42 +562,7 @@ void HyMtTranslateEngine::onKeyEvent(KeyEvent &event) {
     // drive the buffer without interfering with Rime while it is composing.
     if (config_.autoTranslate.value() && !state->sentenceBuffer.empty() &&
         !isImComposing(ic)) {
-        const Key norm = event.key().normalize();
-        if (norm.check(Key(FcitxKey_Return)) ||
-            norm.check(Key(FcitxKey_KP_Enter))) {
-            event.filterAndAccept();
-            if (hymt::containsChinese(state->sentenceBuffer)) {
-                triggerCommitTranslation(ic, state, state->sentenceBuffer);
-            } else {
-                commitTextBypass(ic, state->sentenceBuffer, false);
-            }
-            return;
-        }
-        if (norm.check(Key(FcitxKey_Return, KeyState::Shift)) ||
-            norm.check(Key(FcitxKey_KP_Enter, KeyState::Shift))) {
-            event.filterAndAccept();
-            commitTextBypass(ic, state->sentenceBuffer, false);
-            return;
-        }
-        if (norm.check(Key(FcitxKey_BackSpace))) {
-            event.filterAndAccept();
-            hymt::popLastUtf8Char(state->sentenceBuffer);
-            state->pendingCommitSource.clear();
-            refreshBufferPanel(ic, state, true);
-            return;
-        }
-        if (norm.check(Key(FcitxKey_Escape))) {
-            event.filterAndAccept();
-            state->clearAll();
-            updatePanelDisplay(ic, "", "", true);
-            return;
-        }
-        if (norm.check(Key(FcitxKey_space))) {
-            event.filterAndAccept();
-            state->sentenceBuffer.push_back(' ');
-            refreshBufferPanel(ic, state, true);
-            return;
-        }
+        handleBufferedSentenceKey(event, ic, state);
     }
 }
 
@@ -525,7 +586,7 @@ void HyMtTranslateEngine::onUpdateUI(InputContextUpdateUIEvent &event) {
         return;
     }
 
-    refreshBufferPanel(ic, state, false);
+    refreshBufferPanel(ic, state, UiFlush::Deferred);
 }
 
 void HyMtTranslateEngine::onCommitFilter(InputContext *ic, std::string &orig) {
@@ -547,21 +608,17 @@ void HyMtTranslateEngine::onCommitFilter(InputContext *ic, std::string &orig) {
     state->sentenceBuffer.append(orig);
     orig.clear();
 
-    auto icRef = ic->watch();
-    auto aliveFlag = alive_;
-    instance_->eventDispatcher().scheduleWithContext(
-        icRef, [this, aliveFlag = std::move(aliveFlag), icRef]() {
-            if (!aliveFlag->load(std::memory_order_acquire)) {
-                return;
-            }
-            InputContext *targetIc = icRef.get();
-            if (!targetIc || !config_.autoTranslate.value()) {
-                return;
-            }
-            if (auto *ctxState = targetIc->propertyFor(&stateFactory_)) {
-                refreshBufferPanel(targetIc, ctxState, true);
-            }
-        });
+    dispatchToContext(ic->watch(), FocusRequirement::Any,
+                      [this](InputContext *targetIc) {
+                          if (!config_.autoTranslate.value()) {
+                              return;
+                          }
+                          if (auto *ctxState =
+                                  targetIc->propertyFor(&stateFactory_)) {
+                              refreshBufferPanel(targetIc, ctxState,
+                                                 UiFlush::Immediate);
+                          }
+                      });
 }
 
 } // namespace fcitx

@@ -54,10 +54,16 @@ int main() {
     const auto badRes = parseChatResponseJson(R"({"choices":[]})");
     assert(!badRes.ok);
 
-    assert(formatAuxWithPreview("", "Hello") == "EN: Hello");
-    assert(formatAuxWithPreview("EN: Old", "New") == "EN: New");
-    assert(formatAuxWithPreview("Page 1", "Hello") == "Page 1\nEN: Hello");
-    assert(formatAuxWithPreview("Page 1\nEN: Old", "") == "Page 1");
+    assert(stripAuxPreview("EN: Only") == "");
+    assert(stripAuxPreview("Line 1\nLine 2\nEN: Preview") == "Line 1\nLine 2");
+    assert(stripAuxPreview("Line 1\nLine 2") == "Line 1\nLine 2");
+
+    assert(formatAuxDownWithPreview("", "Hello") == "EN: Hello");
+    assert(formatAuxDownWithPreview("EN: Old", "New") == "EN: New");
+    assert(formatAuxDownWithPreview("Page 1", "Hello") == "Page 1\nEN: Hello");
+    assert(formatAuxDownWithPreview("Page 1\nEN: Old", "") == "Page 1");
+    assert(formatAuxDownWithPreview("Line 1\nLine 2\nEN: Old", "New") ==
+           "Line 1\nLine 2\nEN: New");
 
     assert(formatAuxUpWithBuffer("", "今天天气") == "[ZH] 今天天气");
     assert(formatAuxUpWithBuffer("[ZH] 今天", "今天天气") ==

@@ -9,24 +9,7 @@
 namespace hymt {
 namespace {
 
-constexpr std::string_view kPromptPrefix =
-    "Translate the following text into English. Note that you should only "
-    "output the translated result without any additional explanation: ";
-
-constexpr std::string_view kAuxPrefix = "EN: ";
-constexpr std::string_view kBufferPrefix = "[ZH] ";
-
-size_t writeCurlCallback(char *ptr, size_t size, size_t nmemb, void *userdata) {
-    const size_t total = size * nmemb;
-    auto *out = static_cast<std::string *>(userdata);
-    out->append(ptr, total);
-    return total;
-}
-
-void ensureCurlGlobalInit() {
-    static std::once_flag flag;
-    std::call_once(flag, []() { curl_global_init(CURL_GLOBAL_DEFAULT); });
-}
+// --- UTF-8 decoding helpers ---
 
 bool isCjkIdeograph(uint32_t cp) {
     return (cp >= 0x4E00 && cp <= 0x9FFF) ||   // CJK Unified Ideographs
@@ -81,7 +64,32 @@ bool decodeNextUtf8(std::string_view s, size_t &i, uint32_t &cp) {
     return true;
 }
 
+// --- Prompt and aux panel constants ---
+
+constexpr std::string_view kPromptPrefix =
+    "Translate the following text into English. Note that you should only "
+    "output the translated result without any additional explanation: ";
+
+constexpr std::string_view kAuxPrefix = "EN: ";
+constexpr std::string_view kBufferPrefix = "[ZH] ";
+
+// --- libcurl helpers ---
+
+size_t writeCurlCallback(char *ptr, size_t size, size_t nmemb, void *userdata) {
+    const size_t total = size * nmemb;
+    auto *out = static_cast<std::string *>(userdata);
+    out->append(ptr, total);
+    return total;
+}
+
+void ensureCurlGlobalInit() {
+    static std::once_flag flag;
+    std::call_once(flag, []() { curl_global_init(CURL_GLOBAL_DEFAULT); });
+}
+
 } // namespace
+
+// --- UTF-8 and buffer helpers ---
 
 bool containsChinese(std::string_view text) {
     size_t i = 0;
@@ -92,6 +100,32 @@ bool containsChinese(std::string_view text) {
         }
     }
     return false;
+}
+
+void popLastUtf8Char(std::string &text) {
+    if (text.empty()) {
+        return;
+    }
+    size_t pos = text.size() - 1;
+    while (pos > 0 && (static_cast<uint8_t>(text[pos]) & 0xC0) == 0x80) {
+        --pos;
+    }
+    text.resize(pos);
+}
+
+std::string trimWhitespace(std::string_view text) {
+    const auto isWs = [](char ch) {
+        return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n';
+    };
+    size_t start = 0;
+    while (start < text.size() && isWs(text[start])) {
+        ++start;
+    }
+    size_t end = text.size();
+    while (end > start && isWs(text[end - 1])) {
+        --end;
+    }
+    return std::string(text.substr(start, end - start));
 }
 
 bool shouldBufferCommit(std::string_view currentBuffer,
@@ -105,16 +139,7 @@ bool shouldBufferCommit(std::string_view currentBuffer,
     return true;
 }
 
-void popLastUtf8Char(std::string &text) {
-    if (text.empty()) {
-        return;
-    }
-    size_t pos = text.size() - 1;
-    while (pos > 0 && (static_cast<uint8_t>(text[pos]) & 0xC0) == 0x80) {
-        --pos;
-    }
-    text.resize(pos);
-}
+// --- Prompt and JSON codecs ---
 
 std::string buildEnglishPrompt(std::string_view sourceText) {
     std::string prompt;
@@ -141,21 +166,6 @@ std::string buildChatRequestJson(const RequestConfig &cfg,
         {"stream", false},
     };
     return body.dump();
-}
-
-std::string trimWhitespace(std::string_view text) {
-    const auto isWs = [](char ch) {
-        return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n';
-    };
-    size_t start = 0;
-    while (start < text.size() && isWs(text[start])) {
-        ++start;
-    }
-    size_t end = text.size();
-    while (end > start && isWs(text[end - 1])) {
-        --end;
-    }
-    return std::string(text.substr(start, end - start));
 }
 
 TranslationResult parseChatResponseJson(std::string_view responseBody) {
@@ -193,11 +203,13 @@ TranslationResult parseChatResponseJson(std::string_view responseBody) {
     return res;
 }
 
+// --- Aux panel formatters ---
+
 std::string stripAuxPreview(std::string_view existingAux) {
     if (existingAux.starts_with(kAuxPrefix)) {
         return {};
     }
-    const std::string needle = "\nEN: ";
+    const std::string needle = "\n" + std::string(kAuxPrefix);
     const size_t pos = existingAux.rfind(needle);
     if (pos != std::string_view::npos) {
         return std::string(existingAux.substr(0, pos));
@@ -205,8 +217,8 @@ std::string stripAuxPreview(std::string_view existingAux) {
     return std::string(existingAux);
 }
 
-std::string formatAuxWithPreview(std::string_view existingAux,
-                                 std::string_view preview) {
+std::string formatAuxDownWithPreview(std::string_view existingAux,
+                                     std::string_view preview) {
     std::string base = stripAuxPreview(existingAux);
     if (preview.empty()) {
         return base;
@@ -242,6 +254,8 @@ std::string formatAuxUpWithBuffer(std::string_view existingAux,
     return out;
 }
 
+// --- TranslationCache ---
+
 TranslationCache::TranslationCache(std::size_t maxEntries)
     : maxEntries_(maxEntries == 0 ? 1 : maxEntries) {}
 
@@ -275,6 +289,8 @@ void TranslationCache::clear() {
     lru_.clear();
     index_.clear();
 }
+
+// --- HttpTranslator ---
 
 HttpTranslator::HttpTranslator() {
     ensureCurlGlobalInit();

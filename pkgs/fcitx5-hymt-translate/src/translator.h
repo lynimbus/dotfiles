@@ -23,15 +23,22 @@ struct TranslationResult {
     std::string error;
 };
 
+// --- UTF-8 and buffer helpers ---
+
 /// Return true if UTF-8 input contains at least one CJK ideograph.
 bool containsChinese(std::string_view text);
+
+/// Remove the last UTF-8 codepoint from a string in place.
+void popLastUtf8Char(std::string &text);
+
+/// Trim leading and trailing ASCII whitespace.
+std::string trimWhitespace(std::string_view text);
 
 /// Return true if a committed string should be captured into the phrase buffer.
 bool shouldBufferCommit(std::string_view currentBuffer,
                         std::string_view committed);
 
-/// Remove the last UTF-8 codepoint from a string in place.
-void popLastUtf8Char(std::string &text);
+// --- Prompt and JSON codecs ---
 
 /// Build the official Hy-MT2 English translation user prompt.
 std::string buildEnglishPrompt(std::string_view sourceText);
@@ -43,15 +50,14 @@ std::string buildChatRequestJson(const RequestConfig &cfg,
 /// Parse an OpenAI-compatible chat completion response and trim whitespace.
 TranslationResult parseChatResponseJson(std::string_view responseBody);
 
-/// Trim leading and trailing ASCII whitespace.
-std::string trimWhitespace(std::string_view text);
+// --- Aux panel formatters ---
 
 /// Strip any previously appended "EN: ..." preview from auxDown text.
 std::string stripAuxPreview(std::string_view existingAux);
 
 /// Format auxDown text combining any existing Rime text with the EN preview.
-std::string formatAuxWithPreview(std::string_view existingAux,
-                                 std::string_view preview);
+std::string formatAuxDownWithPreview(std::string_view existingAux,
+                                     std::string_view preview);
 
 /// Strip any previously prepended "[ZH] ..." buffer line from auxUp text.
 std::string stripAuxBuffer(std::string_view existingAux);
@@ -59,6 +65,8 @@ std::string stripAuxBuffer(std::string_view existingAux);
 /// Format auxUp text combining the buffered Chinese sentence and existing auxUp.
 std::string formatAuxUpWithBuffer(std::string_view existingAux,
                                   std::string_view buffer);
+
+// --- TranslationCache ---
 
 /// Simple bounded LRU cache for translated sentences.
 class TranslationCache {
@@ -75,6 +83,8 @@ private:
     std::list<Entry> lru_;
     std::unordered_map<std::string, std::list<Entry>::iterator> index_;
 };
+
+// --- HttpTranslator ---
 
 /// Persistent single-thread HTTP client backed by libcurl.
 class HttpTranslator {

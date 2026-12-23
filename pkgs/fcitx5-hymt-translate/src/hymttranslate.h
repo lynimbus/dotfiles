@@ -91,26 +91,44 @@ public:
     void setConfig(const RawConfig &config) override;
 
 private:
+    enum class TranslationMode { Preview, Commit };
+    enum class CommitKind { Raw, English };
+    enum class UiFlush { Deferred, Immediate };
+    enum class FocusRequirement { Any, FocusedOnly };
+
     struct PendingTask {
         uint64_t generation = 0;
         TrackableObjectReference<InputContext> icRef;
         std::string source;
         hymt::RequestConfig reqCfg;
-        bool commitOnDone = false;
+        TranslationMode mode = TranslationMode::Preview;
     };
+
+    template <typename Fn>
+    static void runIfContextAlive(
+        const std::shared_ptr<std::atomic<bool>> &aliveFlag,
+        const TrackableObjectReference<InputContext> &icRef,
+        FocusRequirement focusReq, Fn &&fn);
+    template <typename Fn>
+    void dispatchToContext(TrackableObjectReference<InputContext> icRef,
+                           FocusRequirement focusReq, Fn &&fn);
 
     void workerLoop();
     void enqueueTranslation(InputContext *ic, const std::string &source,
-                            bool commitOnDone);
-    void handleTranslationDone(uint64_t generation,
-                               TrackableObjectReference<InputContext> icRef,
+                            TranslationMode mode);
+    void handleTranslationDone(uint64_t generation, InputContext *ic,
                                const std::string &source,
                                hymt::TranslationResult result,
-                               bool commitOnDone);
+                               TranslationMode mode);
 
     void onKeyEvent(KeyEvent &event);
+    void handleToggleKey(KeyEvent &event, InputContext *ic,
+                         HyMtContextState *state);
+    void handleBufferedSentenceKey(KeyEvent &event, InputContext *ic,
+                                   HyMtContextState *state);
     void onUpdateUI(InputContextUpdateUIEvent &event);
     void onCommitFilter(InputContext *ic, std::string &orig);
+    void onDebounceTimeout(InputContext *ic);
 
     hymt::RequestConfig currentRequestConfig() const;
     static std::optional<std::string> currentCandidateText(InputContext *ic);
@@ -119,29 +137,31 @@ private:
                                       InputContext *ic);
 
     void updatePanelDisplay(InputContext *ic, std::string_view buffer,
-                            std::string_view preview, bool flushUi);
+                            std::string_view preview, UiFlush flush);
     void refreshBufferPanel(InputContext *ic, HyMtContextState *state,
-                            bool flushUi);
+                            UiFlush flush);
     void commitTextBypass(InputContext *ic, const std::string &text,
-                          bool isEnglish);
+                          CommitKind kind);
     void triggerCommitTranslation(InputContext *ic, HyMtContextState *state,
                                   const std::string &source);
     void scheduleDebounce(InputContext *ic, HyMtContextState *state,
                           const std::string &source);
 
+    // UI-thread state (accessed only on the Fcitx5 event-loop thread).
     Instance *instance_;
     HyMtTranslateConfig config_;
     FactoryFor<HyMtContextState> stateFactory_;
     hymt::TranslationCache cache_;
-
     std::vector<std::unique_ptr<HandlerTableEntry<EventHandler>>> eventWatchers_;
     ScopedConnection commitFilterConn_;
-
-    std::shared_ptr<std::atomic<bool>> alive_;
-    std::atomic<uint64_t> latestGeneration_{0};
     bool updatingPanel_ = false;
     bool bypassCommitFilter_ = false;
 
+    // Lock-free cross-thread coordination.
+    std::shared_ptr<std::atomic<bool>> alive_;
+    std::atomic<uint64_t> latestGeneration_{0};
+
+    // Worker-thread queue state (guarded by taskMutex_).
     std::mutex taskMutex_;
     std::condition_variable taskCv_;
     std::optional<PendingTask> pendingTask_;
