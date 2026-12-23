@@ -23,6 +23,13 @@ size_t writeCurlCallback(char *ptr, size_t size, size_t nmemb, void *userdata) {
     return total;
 }
 
+int xferInfoCurlCallback(void *clientp, curl_off_t /*dltotal*/,
+                         curl_off_t /*dlnow*/, curl_off_t /*ultotal*/,
+                         curl_off_t /*ulnow*/) {
+    auto *shouldCancel = static_cast<std::function<bool()> *>(clientp);
+    return (shouldCancel && *shouldCancel && (*shouldCancel)()) ? 1 : 0;
+}
+
 void ensureCurlGlobalInit() {
     static std::once_flag flag;
     std::call_once(flag, []() { curl_global_init(CURL_GLOBAL_DEFAULT); });
@@ -289,8 +296,13 @@ HttpTranslator::~HttpTranslator() {
 }
 
 TranslationResult HttpTranslator::translate(const RequestConfig &cfg,
-                                            std::string_view sourceText) {
+                                            std::string_view sourceText,
+                                            std::function<bool()> shouldCancel) {
     TranslationResult out;
+    if (shouldCancel && shouldCancel()) {
+        out.cancelled = true;
+        return out;
+    }
     if (!curl_) {
         out.error = "curl handle not initialized";
         return out;
@@ -316,6 +328,12 @@ TranslationResult HttpTranslator::translate(const RequestConfig &cfg,
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT_MS, cfg.connectTimeoutMs);
     curl_easy_setopt(handle, CURLOPT_TIMEOUT_MS, cfg.timeoutMs);
     curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
+    if (shouldCancel) {
+        curl_easy_setopt(handle, CURLOPT_NOPROGRESS, 0L);
+        curl_easy_setopt(handle, CURLOPT_XFERINFOFUNCTION,
+                         xferInfoCurlCallback);
+        curl_easy_setopt(handle, CURLOPT_XFERINFODATA, &shouldCancel);
+    }
 
     const CURLcode rc = curl_easy_perform(handle);
     long httpStatus = 0;
@@ -325,6 +343,9 @@ TranslationResult HttpTranslator::translate(const RequestConfig &cfg,
     curl_slist_free_all(headers);
 
     if (rc != CURLE_OK) {
+        if (rc == CURLE_ABORTED_BY_CALLBACK) {
+            out.cancelled = true;
+        }
         out.error = curl_easy_strerror(rc);
         return out;
     }

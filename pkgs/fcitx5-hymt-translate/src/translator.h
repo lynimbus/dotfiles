@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <list>
 #include <optional>
 #include <string>
@@ -19,6 +20,7 @@ struct RequestConfig {
 
 struct TranslationResult {
     bool ok = false;
+    bool cancelled = false;
     std::string text;
     std::string error;
 };
@@ -86,7 +88,8 @@ public:
     HttpTranslator &operator=(const HttpTranslator &) = delete;
 
     TranslationResult translate(const RequestConfig &cfg,
-                                std::string_view sourceText);
+                                std::string_view sourceText,
+                                std::function<bool()> shouldCancel = {});
 
 private:
     void *curl_ = nullptr;
