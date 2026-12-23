@@ -1,9 +1,11 @@
 --!nonstrict
 -- Editorial Telemetry Plate (FIG. 03 // TELEMETRY).
--- Directly echoes the FIG. 03 spectrum bar charts in both wallpapers using native
--- UI primitives (zero async SVG reloads -> completely flicker-free 2s live updates).
+-- Directly echoes the FIG. 03 spectrum bar charts in both wallpapers.
 
+local MONO_FONT = "JetBrainsMono NF"
+local SERIF_FONT = "Liberation Serif"
 local HISTORY_LEN = 10
+local BAR_MAX_HEIGHT = 22
 
 local cpuHist: { number } = {}
 local ramHist: { number } = {}
@@ -19,13 +21,19 @@ local function pushSample(buf: { number }, val: number)
   buf[HISTORY_LEN] = math.max(0, math.min(100, val))
 end
 
+local function meterContainer(bars: { any }, baselineFill: string)
+  return ui.column({ gap = 0 }, {
+    ui.row({ height = BAR_MAX_HEIGHT, gap = 3, align = "end" }, bars),
+    ui.row({ height = 1, fill = baselineFill }, {}),
+  })
+end
+
 local function spectrumBars(keyPrefix: string, values: { number }, role: string)
   local bars = {}
-  local maxH = 22
   local count = #values
   for i = 1, count do
     local pct = values[i]
-    local bh = math.max(2, math.floor((pct / 100.0) * maxH + 0.5))
+    local bh = math.max(2, math.floor((pct / 100.0) * BAR_MAX_HEIGHT + 0.5))
     local alpha = if i == count then 0.95 else (0.45 + 0.35 * (i / count))
     table.insert(
       bars,
@@ -39,20 +47,16 @@ local function spectrumBars(keyPrefix: string, values: { number }, role: string)
     )
   end
 
-  return ui.column({ gap = 0 }, {
-    ui.row({ height = maxH, gap = 3, align = "end" }, bars),
-    ui.row({ height = 1, fill = role .. "/0.35" }, {}),
-  })
+  return meterContainer(bars, role .. "/0.35")
 end
 
 local function diskMeter(diskPct: number, role: string)
   local bars = {}
-  local maxH = 22
   local count = HISTORY_LEN
   local filledCount = math.max(1, math.floor((diskPct / 100.0) * count + 0.5))
   for i = 1, count do
     local filled = (i <= filledCount)
-    local bh = if filled then math.floor(5 + (i / count) * (maxH - 5) + 0.5) else 3
+    local bh = if filled then math.floor(5 + (i / count) * (BAR_MAX_HEIGHT - 5) + 0.5) else 3
     table.insert(
       bars,
       ui.row({
@@ -65,17 +69,14 @@ local function diskMeter(diskPct: number, role: string)
     )
   end
 
-  return ui.column({ gap = 0 }, {
-    ui.row({ height = maxH, gap = 3, align = "end" }, bars),
-    ui.row({ height = 1, fill = "outline_variant/0.40" }, {}),
-  })
+  return meterContainer(bars, "outline_variant/0.40")
 end
 
 local function metricColumn(key: string, title: string, pct: number, role: string, meterNode: any)
   return ui.column({ key = key, flexGrow = 1, gap = 2, align = "start" }, {
     ui.label({
       text = title,
-      fontFamily = "JetBrainsMono NF",
+      fontFamily = MONO_FONT,
       fontSize = 9.5,
       fontWeight = "bold",
       color = role,
@@ -83,14 +84,14 @@ local function metricColumn(key: string, title: string, pct: number, role: strin
     ui.row({ align = "end", gap = 1 }, {
       ui.label({
         text = tostring(pct),
-        fontFamily = "Liberation Serif",
+        fontFamily = SERIF_FONT,
         fontSize = 22,
         fontWeight = "bold",
         color = "on_surface",
       }),
       ui.label({
         text = "%",
-        fontFamily = "Liberation Serif",
+        fontFamily = SERIF_FONT,
         fontSize = 12,
         fontWeight = "medium",
         color = "on_surface_variant/0.82",
@@ -98,6 +99,46 @@ local function metricColumn(key: string, title: string, pct: number, role: strin
     }),
     meterNode,
   })
+end
+
+local function headerRow()
+  return ui.row({ justify = "space_between", align = "center" }, {
+    ui.row({ gap = 6, align = "center" }, {
+      ui.label({
+        text = "FIG. 03",
+        fontFamily = MONO_FONT,
+        fontSize = 9.5,
+        fontWeight = "bold",
+        color = "primary",
+      }),
+      ui.label({
+        text = "// TELEMETRY",
+        fontFamily = MONO_FONT,
+        fontSize = 9.5,
+        fontWeight = "medium",
+        color = "on_surface_variant/0.82",
+      }),
+    }),
+    ui.row({ gap = 5, align = "center" }, {
+      ui.row({
+        width = 5,
+        height = 5,
+        radius = 999,
+        fill = "primary",
+      }, {}),
+      ui.label({
+        text = "LIVE",
+        fontFamily = MONO_FONT,
+        fontSize = 9,
+        fontWeight = "medium",
+        color = "on_surface_variant/0.72",
+      }),
+    }),
+  })
+end
+
+local function columnDivider()
+  return ui.row({ width = 1, height = 64, fill = "outline_variant/0.28" }, {})
 end
 
 local function render()
@@ -130,40 +171,7 @@ local function render()
     borderWidth = 1,
     justify = "space_between",
   }, {
-    -- Header index row
-    ui.row({ justify = "space_between", align = "center" }, {
-      ui.row({ gap = 6, align = "center" }, {
-        ui.label({
-          text = "FIG. 03",
-          fontFamily = "JetBrainsMono NF",
-          fontSize = 9.5,
-          fontWeight = "bold",
-          color = "primary",
-        }),
-        ui.label({
-          text = "// TELEMETRY",
-          fontFamily = "JetBrainsMono NF",
-          fontSize = 9.5,
-          fontWeight = "medium",
-          color = "on_surface_variant/0.82",
-        }),
-      }),
-      ui.row({ gap = 5, align = "center" }, {
-        ui.row({
-          width = 5,
-          height = 5,
-          radius = 999,
-          fill = "primary",
-        }, {}),
-        ui.label({
-          text = "LIVE",
-          fontFamily = "JetBrainsMono NF",
-          fontSize = 9,
-          fontWeight = "medium",
-          color = "on_surface_variant/0.72",
-        }),
-      }),
-    }),
+    headerRow(),
     ui.row({
       height = 1,
       fill = "outline_variant/0.38",
@@ -171,9 +179,9 @@ local function render()
     -- Three synchronized telemetry columns
     ui.row({ gap = 10, align = "end" }, {
       metricColumn("cpu", "CPU", cpuPct, "primary", spectrumBars("cpub", cpuHist, "primary")),
-      ui.row({ width = 1, height = 64, fill = "outline_variant/0.28" }, {}),
+      columnDivider(),
       metricColumn("ram", "RAM", ramPct, "secondary", spectrumBars("ramb", ramHist, "secondary")),
-      ui.row({ width = 1, height = 64, fill = "outline_variant/0.28" }, {}),
+      columnDivider(),
       metricColumn("disk", "DISK", diskPct, "tertiary", diskMeter(diskPct, "tertiary")),
     }),
   }))
