@@ -1,5 +1,36 @@
-{ pkgs, username, ... }:
+{
+  lib,
+  pkgs,
+  username,
+  ...
+}:
 
+let
+  mediainfoRules = [
+    {
+      mime = "{audio,video,image}/*";
+      run = "mediainfo";
+    }
+    {
+      mime = "application/{subrip,postscript,illustrator,dvb.ait,vnd.adobe.illustrator,eps}";
+      run = "mediainfo";
+    }
+    {
+      url = "*.{ai,eps,ait}";
+      run = "mediainfo";
+    }
+  ];
+
+  key =
+    on: run: desc:
+    let
+      chord = lib.splitString " " on;
+    in
+    {
+      on = if builtins.length chord == 1 then on else chord;
+      inherit run desc;
+    };
+in
 {
   home-manager.users.${username} = {
     programs.yazi = {
@@ -89,37 +120,15 @@
               group = "git";
             }
           ];
-          prepend_preloaders = [
-            {
-              mime = "{audio,video,image}/*";
-              run = "mediainfo";
-            }
-            {
-              mime = "application/{subrip,postscript,illustrator,dvb.ait,vnd.adobe.illustrator,eps}";
-              run = "mediainfo";
-            }
-            {
-              url = "*.{ai,eps,ait}";
-              run = "mediainfo";
-            }
-          ];
+          prepend_preloaders = mediainfoRules;
           prepend_previewers = [
             {
               mime = "application/{*zip,tar,bzip2,7z*,rar,xz,zstd,java-archive}";
               run = "ouch --show-file-icons";
             }
-            {
-              mime = "{audio,video,image}/*";
-              run = "mediainfo";
-            }
-            {
-              mime = "application/{subrip,postscript,illustrator,dvb.ait,vnd.adobe.illustrator,eps}";
-              run = "mediainfo";
-            }
-            {
-              url = "*.{ai,eps,ait}";
-              run = "mediainfo";
-            }
+          ]
+          ++ mediainfoRules
+          ++ [
             {
               url = "*.md";
               run = ''piper -- CLICOLOR_FORCE=1 glow -w=$w -s=dark "$1"'';
@@ -130,188 +139,38 @@
 
       keymap = {
         mgr.prepend_keymap = [
-          {
-            on = "l";
-            run = "plugin smart-enter";
-            desc = "Enter the child directory, or open the file";
-          }
-          {
-            on = "C";
-            run = "plugin ouch";
-            desc = "Compress selected files with ouch";
-          }
-          {
-            on = [
-              "c"
-              "a"
-              "a"
-            ];
-            run = "plugin compress";
-            desc = "Archive selected files";
-          }
-          {
-            on = [
-              "c"
-              "a"
-              "p"
-            ];
-            run = "plugin compress -p";
-            desc = "Archive selected files (password)";
-          }
-          {
-            on = [
-              "c"
-              "a"
-              "h"
-            ];
-            run = "plugin compress -ph";
-            desc = "Archive selected files (password + header)";
-          }
-          {
-            on = [
-              "c"
-              "a"
-              "l"
-            ];
-            run = "plugin compress -l";
-            desc = "Archive selected files (compression level)";
-          }
-          {
-            on = [
-              "c"
-              "a"
-              "u"
-            ];
-            run = "plugin compress -phl";
-            desc = "Archive selected files (password + header + level)";
-          }
-          {
-            on = [
-              "c"
-              "m"
-            ];
-            run = "plugin chmod";
-            desc = "Chmod on selected files";
-          }
-          {
-            on = "M";
-            run = "plugin mount";
-            desc = "Open mount manager";
-          }
-          {
-            on = "u";
-            run = "plugin restore";
-            desc = "Restore last trashed files/folders";
-          }
-          {
-            on = "U";
-            run = "plugin restore -- --interactive";
-            desc = "Restore trashed files/folders interactively";
-          }
-          {
-            on = "=";
-            run = "plugin diff";
-            desc = "Diff selected file with hovered file";
-          }
-          {
-            on = "<C-g>";
-            run = "plugin drag";
-            desc = "Drag selected files with ripdrag";
-          }
-          {
-            on = "<F3>";
-            run = "plugin mediainfo -- toggle-metadata";
-            desc = "Toggle media preview metadata";
-          }
-          {
-            on = "<F4>";
-            run = "plugin mediainfo -- toggle-preview";
-            desc = "Toggle media preview image";
-          }
-          {
-            on = [
-              "R"
-              "p"
-              "p"
-            ];
-            run = "plugin sudo -- paste";
-            desc = "Sudo paste";
-          }
-          {
-            on = [
-              "R"
-              "P"
-            ];
-            run = "plugin sudo -- paste --force";
-            desc = "Sudo paste (overwrite)";
-          }
-          {
-            on = [
-              "R"
-              "r"
-            ];
-            run = "plugin sudo -- rename";
-            desc = "Sudo rename/bulk-rename";
-          }
-          {
-            on = [
-              "R"
-              "p"
-              "l"
-            ];
-            run = "plugin sudo -- link";
-            desc = "Sudo symlink (absolute)";
-          }
-          {
-            on = [
-              "R"
-              "p"
-              "r"
-            ];
-            run = "plugin sudo -- link --relative";
-            desc = "Sudo symlink (relative)";
-          }
-          {
-            on = [
-              "R"
-              "p"
-              "L"
-            ];
-            run = "plugin sudo -- hardlink";
-            desc = "Sudo hardlink";
-          }
-          {
-            on = [
-              "R"
-              "a"
-            ];
-            run = "plugin sudo -- create";
-            desc = "Sudo create";
-          }
-          {
-            on = [
-              "R"
-              "d"
-            ];
-            run = "plugin sudo -- remove";
-            desc = "Sudo trash";
-          }
-          {
-            on = [
-              "R"
-              "D"
-            ];
-            run = "plugin sudo -- remove --permanently";
-            desc = "Sudo delete permanently";
-          }
-          {
-            on = [
-              "R"
-              "m"
-            ];
-            run = "plugin sudo -- chmod";
-            desc = "Sudo chmod";
-          }
+          # Navigation and file utilities
+          (key "l" "plugin smart-enter" "Enter the child directory, or open the file")
+          (key "c m" "plugin chmod" "Chmod on selected files")
+          (key "M" "plugin mount" "Open mount manager")
+          (key "u" "plugin restore" "Restore last trashed files/folders")
+          (key "U" "plugin restore -- --interactive" "Restore trashed files/folders interactively")
+          (key "=" "plugin diff" "Diff selected file with hovered file")
+          (key "<C-g>" "plugin drag" "Drag selected files with ripdrag")
+
+          # Archives
+          (key "C" "plugin ouch" "Compress selected files with ouch")
+          (key "c a a" "plugin compress" "Archive selected files")
+          (key "c a p" "plugin compress -p" "Archive selected files (password)")
+          (key "c a h" "plugin compress -ph" "Archive selected files (password + header)")
+          (key "c a l" "plugin compress -l" "Archive selected files (compression level)")
+          (key "c a u" "plugin compress -phl" "Archive selected files (password + header + level)")
+
+          # Media preview toggles
+          (key "<F3>" "plugin mediainfo -- toggle-metadata" "Toggle media preview metadata")
+          (key "<F4>" "plugin mediainfo -- toggle-preview" "Toggle media preview image")
+
+          # Sudo operations
+          (key "R p p" "plugin sudo -- paste" "Sudo paste")
+          (key "R P" "plugin sudo -- paste --force" "Sudo paste (overwrite)")
+          (key "R r" "plugin sudo -- rename" "Sudo rename/bulk-rename")
+          (key "R p l" "plugin sudo -- link" "Sudo symlink (absolute)")
+          (key "R p r" "plugin sudo -- link --relative" "Sudo symlink (relative)")
+          (key "R p L" "plugin sudo -- hardlink" "Sudo hardlink")
+          (key "R a" "plugin sudo -- create" "Sudo create")
+          (key "R d" "plugin sudo -- remove" "Sudo trash")
+          (key "R D" "plugin sudo -- remove --permanently" "Sudo delete permanently")
+          (key "R m" "plugin sudo -- chmod" "Sudo chmod")
         ];
       };
     };

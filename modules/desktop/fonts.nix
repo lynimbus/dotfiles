@@ -1,4 +1,9 @@
-{ pkgs, username, ... }:
+{
+  lib,
+  pkgs,
+  username,
+  ...
+}:
 
 let
   # Shared fontconfig defaults and CJK alias rules used by both NixOS system
@@ -29,83 +34,53 @@ let
     emoji = [ "Noto Color Emoji" ];
   };
 
+  genericMatch = from: to: ''
+    <match target="pattern">
+      <test qual="any" name="family"><string>${from}</string></test>
+      <edit name="family" mode="assign" binding="same"><string>${to}</string></edit>
+    </match>
+  '';
+
+  preferAliases =
+    target: families:
+    lib.concatMapStrings (family: ''
+      <alias>
+        <family>${family}</family>
+        <prefer><family>${target}</family></prefer>
+      </alias>
+    '') families;
+
   cjkAliasesXml = ''
     <?xml version="1.0"?>
     <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
     <fontconfig>
-      <match target="pattern">
-        <test qual="any" name="family"><string>system-ui</string></test>
-        <edit name="family" mode="assign" binding="same"><string>sans-serif</string></edit>
-      </match>
-      <match target="pattern">
-        <test qual="any" name="family"><string>ui-sans-serif</string></test>
-        <edit name="family" mode="assign" binding="same"><string>sans-serif</string></edit>
-      </match>
-      <match target="pattern">
-        <test qual="any" name="family"><string>ui-serif</string></test>
-        <edit name="family" mode="assign" binding="same"><string>serif</string></edit>
-      </match>
-      <match target="pattern">
-        <test qual="any" name="family"><string>ui-monospace</string></test>
-        <edit name="family" mode="assign" binding="same"><string>monospace</string></edit>
-      </match>
-
-      <alias>
-        <family>Motiva Sans</family>
-        <default><family>sans-serif</family></default>
-      </alias>
-      <alias>
-        <family>Microsoft YaHei</family>
-        <prefer><family>Noto Sans CJK SC</family></prefer>
-      </alias>
-      <alias>
-        <family>Microsoft YaHei UI</family>
-        <prefer><family>Noto Sans CJK SC</family></prefer>
-      </alias>
-      <alias>
-        <family>PingFang SC</family>
-        <prefer><family>Noto Sans CJK SC</family></prefer>
-      </alias>
-      <alias>
-        <family>Hiragino Sans GB</family>
-        <prefer><family>Noto Sans CJK SC</family></prefer>
-      </alias>
-      <alias>
-        <family>SimHei</family>
-        <prefer><family>Noto Sans CJK SC</family></prefer>
-      </alias>
-      <alias>
-        <family>WenQuanYi Zen Hei</family>
-        <prefer><family>Noto Sans CJK SC</family></prefer>
-      </alias>
-      <alias>
-        <family>WenQuanYi Micro Hei</family>
-        <prefer><family>Noto Sans CJK SC</family></prefer>
-      </alias>
-      <alias>
-        <family>Noto Sans SC</family>
-        <prefer><family>Noto Sans CJK SC</family></prefer>
-      </alias>
-      <alias>
-        <family>PingFang TC</family>
-        <prefer><family>Noto Sans CJK TC</family></prefer>
-      </alias>
-      <alias>
-        <family>Microsoft JhengHei</family>
-        <prefer><family>Noto Sans CJK TC</family></prefer>
-      </alias>
-      <alias>
-        <family>SimSun</family>
-        <prefer><family>Noto Serif CJK SC</family></prefer>
-      </alias>
-      <alias>
-        <family>NSimSun</family>
-        <prefer><family>Noto Serif CJK SC</family></prefer>
-      </alias>
-      <alias>
-        <family>Songti SC</family>
-        <prefer><family>Noto Serif CJK SC</family></prefer>
-      </alias>
+    ${genericMatch "system-ui" "sans-serif"}
+    ${genericMatch "ui-sans-serif" "sans-serif"}
+    ${genericMatch "ui-serif" "serif"}
+    ${genericMatch "ui-monospace" "monospace"}
+    <alias>
+      <family>Motiva Sans</family>
+      <default><family>sans-serif</family></default>
+    </alias>
+    ${preferAliases "Noto Sans CJK SC" [
+      "Microsoft YaHei"
+      "Microsoft YaHei UI"
+      "PingFang SC"
+      "Hiragino Sans GB"
+      "SimHei"
+      "WenQuanYi Zen Hei"
+      "WenQuanYi Micro Hei"
+      "Noto Sans SC"
+    ]}
+    ${preferAliases "Noto Sans CJK TC" [
+      "PingFang TC"
+      "Microsoft JhengHei"
+    ]}
+    ${preferAliases "Noto Serif CJK SC" [
+      "SimSun"
+      "NSimSun"
+      "Songti SC"
+    ]}
     </fontconfig>
   '';
 in

@@ -158,48 +158,48 @@ action = "overview-open"
 
 [keybinds]
 # Applications and launcher
-# Send Noctalia IPC directly over its Unix socket (~2-6ms via socat) instead of
-# spawning the wrapped noctalia CLI (~40-100ms linking 118 libraries).
+# noctalia-ipc (defined in modules/desktop/noctalia) talks directly to
+# Noctalia's Unix socket (~2-6ms via socat) instead of spawning the wrapped CLI.
 "Mod+Return" = { action = "spawn kero", repeat = false }
 "Mod+Shift+Return" = { action = "spawn ghostty --class=com.mitchellh.ghostty.float --maximize=false", repeat = false }
 "Mod+Y" = { action = "spawn ghostty --class=com.mitchellh.ghostty.float --maximize=false -e yazi", repeat = false }
 "Mod+B" = { action = "spawn chromium", repeat = false }
-"Mod+D" = { action = 'spawn printf %s "panel-toggle launcher" | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', repeat = false }
-"Mod+Space" = { action = 'spawn printf %s "panel-toggle launcher" | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', repeat = false }
-"XF86Search" = { action = 'spawn printf %s "panel-toggle launcher" | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', repeat = false }
-"Mod+S" = { action = 'spawn printf %s "panel-toggle control-center" | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', repeat = false }
-"Mod+Shift+comma" = { action = 'spawn printf %s settings-toggle | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', repeat = false }
-"Mod+E" = { action = 'spawn printf %s "panel-toggle session" | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', repeat = false }
-"Mod+Shift+V" = { action = 'spawn printf %s "panel-toggle clipboard" | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', repeat = false }
-"Ctrl+Alt+L" = { action = 'spawn printf %s "session lock" | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', repeat = false }
-"Alt+Tab" = { action = 'spawn printf %s "window-switcher hold" | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', repeat = false }
-"Alt+Shift+Tab" = { action = 'spawn printf %s "window-switcher hold reverse" | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', repeat = false }
+"Mod+D" = { action = "spawn noctalia-ipc panel-toggle launcher", repeat = false }
+"Mod+Space" = { action = "spawn noctalia-ipc panel-toggle launcher", repeat = false }
+"XF86Search" = { action = "spawn noctalia-ipc panel-toggle launcher", repeat = false }
+"Mod+S" = { action = "spawn noctalia-ipc panel-toggle control-center", repeat = false }
+"Mod+Shift+comma" = { action = "spawn noctalia-ipc settings-toggle", repeat = false }
+"Mod+E" = { action = "spawn noctalia-ipc panel-toggle session", repeat = false }
+"Mod+Shift+V" = { action = "spawn noctalia-ipc panel-toggle clipboard", repeat = false }
+"Ctrl+Alt+L" = { action = "spawn noctalia-ipc session lock", repeat = false }
+"Alt+Tab" = { action = "spawn noctalia-ipc window-switcher hold", repeat = false }
+"Alt+Shift+Tab" = { action = "spawn noctalia-ipc window-switcher hold reverse", repeat = false }
 
 # Quick desktop utilities (color picker, night light, caffeine, theme, power profile)
-"Mod+Shift+C" = { action = 'spawn printf %s color-pick | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', repeat = false }
-"Mod+N" = { action = 'spawn printf %s nightlight-force-toggle | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', repeat = false }
-"Mod+Ctrl+C" = { action = 'spawn printf %s caffeine-toggle | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', repeat = false }
-"Mod+Shift+T" = { action = 'spawn printf %s theme-mode-toggle | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', repeat = false }
-"Mod+Alt+P" = { action = 'spawn printf %s power-cycle | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', repeat = false }
+"Mod+Shift+C" = { action = "spawn noctalia-ipc color-pick", repeat = false }
+"Mod+N" = { action = "spawn noctalia-ipc nightlight-force-toggle", repeat = false }
+"Mod+Ctrl+C" = { action = "spawn noctalia-ipc caffeine-toggle", repeat = false }
+"Mod+Shift+T" = { action = "spawn noctalia-ipc theme-mode-toggle", repeat = false }
+"Mod+Alt+P" = { action = "spawn noctalia-ipc power-cycle", repeat = false }
 
 # Media, volume, and brightness
-"XF86AudioRaiseVolume" = { action = 'spawn printf %s volume-up | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', allow_when_locked = true }
-"XF86AudioLowerVolume" = { action = 'spawn printf %s volume-down | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', allow_when_locked = true }
-"XF86AudioMute" = { action = 'spawn printf %s volume-mute | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', allow_when_locked = true, repeat = false }
-"XF86AudioMicMute" = { action = 'spawn printf %s mic-mute | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', allow_when_locked = true, repeat = false }
-"XF86AudioPlay" = { action = 'spawn printf %s "media toggle" | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', allow_when_locked = true, repeat = false }
-"XF86AudioStop" = { action = 'spawn printf %s "media pause" | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', allow_when_locked = true, repeat = false }
-"XF86AudioPrev" = { action = 'spawn printf %s "media previous" | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', allow_when_locked = true }
-"XF86AudioNext" = { action = 'spawn printf %s "media next" | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', allow_when_locked = true }
-"XF86MonBrightnessUp" = { action = 'spawn printf %s brightness-up | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', allow_when_locked = true }
-"XF86MonBrightnessDown" = { action = 'spawn printf %s brightness-down | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', allow_when_locked = true }
+"XF86AudioRaiseVolume" = { action = "spawn noctalia-ipc volume-up", allow_when_locked = true }
+"XF86AudioLowerVolume" = { action = "spawn noctalia-ipc volume-down", allow_when_locked = true }
+"XF86AudioMute" = { action = "spawn noctalia-ipc volume-mute", allow_when_locked = true, repeat = false }
+"XF86AudioMicMute" = { action = "spawn noctalia-ipc mic-mute", allow_when_locked = true, repeat = false }
+"XF86AudioPlay" = { action = "spawn noctalia-ipc media toggle", allow_when_locked = true, repeat = false }
+"XF86AudioStop" = { action = "spawn noctalia-ipc media pause", allow_when_locked = true, repeat = false }
+"XF86AudioPrev" = { action = "spawn noctalia-ipc media previous", allow_when_locked = true }
+"XF86AudioNext" = { action = "spawn noctalia-ipc media next", allow_when_locked = true }
+"XF86MonBrightnessUp" = { action = "spawn noctalia-ipc brightness-up", allow_when_locked = true }
+"XF86MonBrightnessDown" = { action = "spawn noctalia-ipc brightness-down", allow_when_locked = true }
 "XF86KbdBrightnessUp" = { action = "spawn kbd-backlight 10%+", allow_when_locked = true }
 "XF86KbdBrightnessDown" = { action = "spawn kbd-backlight 10%-", allow_when_locked = true }
 
 # Screenshot, cheatsheet, overview, and session
-"Print" = { action = 'spawn printf %s screenshot-region | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', repeat = false }
-"Mod+Shift+A" = { action = 'spawn printf %s screenshot-annotate | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', repeat = false }
-"Mod+Ctrl+A" = { action = 'spawn printf %s annotate | socat -T 2 - UNIX-CONNECT:"$XDG_RUNTIME_DIR/noctalia-${WAYLAND_DISPLAY:-wayland-0}.sock"', repeat = false }
+"Print" = { action = "spawn noctalia-ipc screenshot-region", repeat = false }
+"Mod+Shift+A" = { action = "spawn noctalia-ipc screenshot-annotate", repeat = false }
+"Mod+Ctrl+A" = { action = "spawn noctalia-ipc annotate", repeat = false }
 "Mod+Shift+slash" = { action = "cheatsheet-toggle", repeat = false }
 "Mod+O" = { action = "overview-toggle", repeat = false }
 "Mod+Escape" = { action = "shortcuts-inhibit-toggle", allow_when_inhibited = true, repeat = false }

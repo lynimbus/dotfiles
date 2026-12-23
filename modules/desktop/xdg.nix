@@ -1,5 +1,13 @@
-{ pkgs, username, ... }:
+{
+  lib,
+  pkgs,
+  username,
+  ...
+}:
 
+let
+  forApp = desktop: types: lib.genAttrs types (_: [ desktop ]);
+in
 {
   services.gvfs.enable = true;
   services.avahi.enable = true;
@@ -33,82 +41,85 @@
     xdg.mimeApps = {
       enable = true;
 
-      defaultApplications = {
+      defaultApplications =
         # chromium
-        "application/xhtml+xml" = [ "chromium-browser.desktop" ];
-        "text/html" = [ "chromium-browser.desktop" ];
-        "x-scheme-handler/http" = [ "chromium-browser.desktop" ];
-        "x-scheme-handler/https" = [ "chromium-browser.desktop" ];
-
+        forApp "chromium-browser.desktop" [
+          "application/xhtml+xml"
+          "text/html"
+          "x-scheme-handler/http"
+          "x-scheme-handler/https"
+        ]
         # qbittorrent
-        "application/x-bittorrent" = [ "org.qbittorrent.qBittorrent.desktop" ];
-        "x-scheme-handler/magnet" = [ "org.qbittorrent.qBittorrent.desktop" ];
-
+        // forApp "org.qbittorrent.qBittorrent.desktop" [
+          "application/x-bittorrent"
+          "x-scheme-handler/magnet"
+        ]
         # haruna: double-clicking a video opens the GUI player; mpv itself is the
         # CLI and keeps its own desktop entry for "Open with".
-        "video/mp4" = [ "org.kde.haruna.desktop" ];
-        "video/mp2t" = [ "org.kde.haruna.desktop" ];
-        "video/mpeg" = [ "org.kde.haruna.desktop" ];
-        "video/ogg" = [ "org.kde.haruna.desktop" ];
-        "video/quicktime" = [ "org.kde.haruna.desktop" ];
-        "video/vnd.avi" = [ "org.kde.haruna.desktop" ];
-        "video/webm" = [ "org.kde.haruna.desktop" ];
-        "video/x-flv" = [ "org.kde.haruna.desktop" ];
-        "video/x-matroska" = [ "org.kde.haruna.desktop" ];
-        "video/x-ms-wmv" = [ "org.kde.haruna.desktop" ];
-        "video/x-msvideo" = [ "org.kde.haruna.desktop" ];
-
+        // forApp "org.kde.haruna.desktop" [
+          "video/mp4"
+          "video/mp2t"
+          "video/mpeg"
+          "video/ogg"
+          "video/quicktime"
+          "video/vnd.avi"
+          "video/webm"
+          "video/x-flv"
+          "video/x-matroska"
+          "video/x-ms-wmv"
+          "video/x-msvideo"
+        ]
         # luciole
-        "inode/directory" = [ "dev.noctalia.luciole.desktop" ];
-
+        // forApp "dev.noctalia.luciole.desktop" [ "inode/directory" ]
         # imv: native Wayland image viewer instead of launching Chromium.
-        "image/avif" = [ "imv.desktop" ];
-        "image/bmp" = [ "imv.desktop" ];
-        "image/gif" = [ "imv.desktop" ];
-        "image/jpeg" = [ "imv.desktop" ];
-        "image/jxl" = [ "imv.desktop" ];
-        "image/png" = [ "imv.desktop" ];
-        "image/svg+xml" = [ "imv.desktop" ];
-        "image/tiff" = [ "imv.desktop" ];
-        "image/webp" = [ "imv.desktop" ];
-
+        // forApp "imv.desktop" [
+          "image/avif"
+          "image/bmp"
+          "image/gif"
+          "image/jpeg"
+          "image/jxl"
+          "image/png"
+          "image/svg+xml"
+          "image/tiff"
+          "image/webp"
+        ]
         # zathura: lightweight keyboard-driven PDF viewer.
-        "application/pdf" = [ "org.pwmt.zathura.desktop" ];
-
+        // forApp "org.pwmt.zathura.desktop" [ "application/pdf" ]
         # file-roller: browse/extract/create archives instead of opening folders
-        "application/bzip2" = [ "org.gnome.FileRoller.desktop" ];
-        "application/gzip" = [ "org.gnome.FileRoller.desktop" ];
-        "application/vnd.ms-cab-compressed" = [ "org.gnome.FileRoller.desktop" ];
-        "application/vnd.rar" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-7z-compressed" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-7z-compressed-tar" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-archive" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-bzip" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-bzip-compressed-tar" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-cd-image" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-compress" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-compressed-tar" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-cpio" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-gzip" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-lha" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-lz4" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-lz4-compressed-tar" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-lzip" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-lzip-compressed-tar" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-lzma" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-lzma-compressed-tar" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-ms-wim" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-rar" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-rar-compressed" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-tar" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-xz" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-xz-compressed-tar" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-zip" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-zip-compressed" = [ "org.gnome.FileRoller.desktop" ];
-        "application/x-zstd-compressed-tar" = [ "org.gnome.FileRoller.desktop" ];
-        "application/zip" = [ "org.gnome.FileRoller.desktop" ];
-        "application/zstd" = [ "org.gnome.FileRoller.desktop" ];
-      };
+        // forApp "org.gnome.FileRoller.desktop" [
+          "application/bzip2"
+          "application/gzip"
+          "application/vnd.ms-cab-compressed"
+          "application/vnd.rar"
+          "application/x-7z-compressed"
+          "application/x-7z-compressed-tar"
+          "application/x-archive"
+          "application/x-bzip"
+          "application/x-bzip-compressed-tar"
+          "application/x-cd-image"
+          "application/x-compress"
+          "application/x-compressed-tar"
+          "application/x-cpio"
+          "application/x-gzip"
+          "application/x-lha"
+          "application/x-lz4"
+          "application/x-lz4-compressed-tar"
+          "application/x-lzip"
+          "application/x-lzip-compressed-tar"
+          "application/x-lzma"
+          "application/x-lzma-compressed-tar"
+          "application/x-ms-wim"
+          "application/x-rar"
+          "application/x-rar-compressed"
+          "application/x-tar"
+          "application/x-xz"
+          "application/x-xz-compressed-tar"
+          "application/x-zip"
+          "application/x-zip-compressed"
+          "application/x-zstd-compressed-tar"
+          "application/zip"
+          "application/zstd"
+        ];
     };
   };
 }

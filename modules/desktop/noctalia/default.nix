@@ -58,11 +58,14 @@
 
       # Runtime tools for the official noctalia/mpvpaper video wallpaper plugin
       # (mpvpaper renders the background layer; socat tracks slideshow state over
-      # mpv JSON IPC and is also used by Umbriel screenshot keybinds for low-latency
-      # direct IPC to Noctalia's Unix socket).
+      # mpv JSON IPC). noctalia-ipc sends commands directly over Noctalia's Unix
+      # socket (~2-6ms) for Umbriel keybindings without spawning the wrapped CLI.
       home.packages = with pkgs; [
         mpvpaper
         socat
+        (writeShellScriptBin "noctalia-ipc" ''
+          printf '%s' "$*" | exec ${socat}/bin/socat -T 2 - "UNIX-CONNECT:''${XDG_RUNTIME_DIR}/noctalia-''${WAYLAND_DISPLAY:-wayland-0}.sock"
+        '')
       ];
 
       dconf.settings."org/gnome/desktop/interface" = {
