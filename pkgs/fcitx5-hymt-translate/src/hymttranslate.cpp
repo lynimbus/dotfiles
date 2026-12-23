@@ -91,7 +91,7 @@ HyMtTranslateEngine::~HyMtTranslateEngine() {
     {
         std::lock_guard<std::mutex> lock(taskMutex_);
         stopping_ = true;
-        pendingTask_.reset();
+        scheduler_.clearPending();
     }
     taskCv_.notify_all();
     if (workerThread_.joinable()) {
@@ -242,6 +242,7 @@ void HyMtTranslateEngine::triggerCommitTranslation(InputContext *ic,
     }
 
     if (state) {
+        state->cancelPreview();
         state->pendingCommitSource = source;
     }
     updatePanelDisplay(ic, state ? state->sentenceBuffer : std::string_view(),
@@ -252,40 +253,41 @@ void HyMtTranslateEngine::triggerCommitTranslation(InputContext *ic,
 void HyMtTranslateEngine::workerLoop() {
     hymt::HttpTranslator http;
     while (true) {
-        PendingTask task;
+        std::optional<TaskScheduler::Task> task;
         {
             std::unique_lock<std::mutex> lock(taskMutex_);
             taskCv_.wait(lock, [this]() {
-                return stopping_ || pendingTask_.has_value();
+                return stopping_ || scheduler_.hasPending();
             });
             if (stopping_) {
                 return;
             }
-            task = std::move(*pendingTask_);
-            pendingTask_.reset();
+            task = scheduler_.beginNext();
         }
 
-        if (!task.commitOnDone &&
-            task.generation !=
-                latestGeneration_.load(std::memory_order_acquire)) {
+        if (!task.has_value()) {
             continue;
         }
 
-        auto result = http.translate(task.reqCfg, task.source);
+        auto result = http.translate(task->reqCfg, task->source);
 
-        if (!task.commitOnDone &&
-            task.generation !=
-                latestGeneration_.load(std::memory_order_acquire)) {
+        std::optional<TaskScheduler::Task> completed;
+        {
+            std::lock_guard<std::mutex> lock(taskMutex_);
+            completed = scheduler_.finishActive(result.ok);
+        }
+
+        if (!completed.has_value()) {
             continue;
         }
 
         auto aliveFlag = alive_;
         instance_->eventDispatcher().scheduleWithContext(
-            task.icRef,
-            [this, aliveFlag = std::move(aliveFlag), gen = task.generation,
-             icRef = task.icRef, source = std::move(task.source),
+            completed->icRef,
+            [this, aliveFlag = std::move(aliveFlag), gen = completed->generation,
+             icRef = completed->icRef, source = std::move(completed->source),
              result = std::move(result),
-             commitOnDone = task.commitOnDone]() mutable {
+             commitOnDone = completed->commitOnDone]() mutable {
                 if (!aliveFlag->load(std::memory_order_acquire)) {
                     return;
                 }
@@ -301,21 +303,16 @@ void HyMtTranslateEngine::enqueueTranslation(InputContext *ic,
     if (!ic || source.empty()) {
         return;
     }
-    const uint64_t gen =
-        latestGeneration_.fetch_add(1, std::memory_order_acq_rel) + 1;
 
-    PendingTask task;
-    task.generation = gen;
-    task.icRef = ic->watch();
-    task.source = source;
-    task.reqCfg = currentRequestConfig();
-    task.commitOnDone = commitOnDone;
-
+    bool queued = false;
     {
         std::lock_guard<std::mutex> lock(taskMutex_);
-        pendingTask_ = std::move(task);
+        queued = scheduler_.enqueue(ic->watch(), source, currentRequestConfig(),
+                                    commitOnDone);
     }
-    taskCv_.notify_one();
+    if (queued) {
+        taskCv_.notify_one();
+    }
 }
 
 void HyMtTranslateEngine::handleTranslationDone(
@@ -352,7 +349,7 @@ void HyMtTranslateEngine::handleTranslationDone(
         return;
     }
 
-    if (generation != latestGeneration_.load(std::memory_order_acquire)) {
+    if (generation != scheduler_.latestGeneration()) {
         return;
     }
     if (!config_.autoTranslate.value()) {

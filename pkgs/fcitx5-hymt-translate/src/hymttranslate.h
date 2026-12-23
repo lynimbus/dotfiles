@@ -91,13 +91,8 @@ public:
     void setConfig(const RawConfig &config) override;
 
 private:
-    struct PendingTask {
-        uint64_t generation = 0;
-        TrackableObjectReference<InputContext> icRef;
-        std::string source;
-        hymt::RequestConfig reqCfg;
-        bool commitOnDone = false;
-    };
+    using TaskScheduler =
+        hymt::TranslationScheduler<TrackableObjectReference<InputContext>>;
 
     void workerLoop();
     void enqueueTranslation(InputContext *ic, const std::string &source,
@@ -138,13 +133,12 @@ private:
     ScopedConnection commitFilterConn_;
 
     std::shared_ptr<std::atomic<bool>> alive_;
-    std::atomic<uint64_t> latestGeneration_{0};
     bool updatingPanel_ = false;
     bool bypassCommitFilter_ = false;
 
     std::mutex taskMutex_;
     std::condition_variable taskCv_;
-    std::optional<PendingTask> pendingTask_;
+    TaskScheduler scheduler_;
     bool stopping_ = false;
     std::thread workerThread_;
 };

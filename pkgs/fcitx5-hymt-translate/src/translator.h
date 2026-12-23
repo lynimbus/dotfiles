@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <list>
@@ -7,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 
 namespace hymt {
 
@@ -74,6 +76,94 @@ private:
     using Entry = std::pair<std::string, std::string>;
     std::list<Entry> lru_;
     std::unordered_map<std::string, std::list<Entry>::iterator> index_;
+};
+
+/// Translation work item tracked by TranslationScheduler.
+template <typename ContextRef>
+struct TranslationTask {
+    uint64_t generation = 0;
+    ContextRef icRef{};
+    std::string source;
+    RequestConfig reqCfg;
+    bool commitOnDone = false;
+};
+
+/// Single-worker translation scheduler supporting in-flight preview promotion.
+/// Callers must synchronize mutating calls externally (e.g. with a mutex).
+template <typename ContextRef>
+class TranslationScheduler {
+public:
+    using Task = TranslationTask<ContextRef>;
+
+    /// Enqueue a translation task or promote a matching in-flight task.
+    /// Returns true if a new pending task was queued, or false if an active
+    /// task was promoted in place.
+    bool enqueue(ContextRef icRef, std::string source, RequestConfig reqCfg,
+                 bool commitOnDone) {
+        if (commitOnDone && activeTask_.has_value() &&
+            activeTask_->source == source &&
+            activeTask_->reqCfg.endpoint == reqCfg.endpoint &&
+            activeTask_->reqCfg.model == reqCfg.model) {
+            activeTask_->commitOnDone = true;
+            activeTask_->icRef = std::move(icRef);
+            pendingTask_.reset();
+            return false;
+        }
+
+        const uint64_t gen =
+            latestGeneration_.fetch_add(1, std::memory_order_acq_rel) + 1;
+
+        Task task;
+        task.generation = gen;
+        task.icRef = std::move(icRef);
+        task.source = std::move(source);
+        task.reqCfg = std::move(reqCfg);
+        task.commitOnDone = commitOnDone;
+        pendingTask_ = std::move(task);
+        return true;
+    }
+
+    bool hasPending() const { return pendingTask_.has_value(); }
+
+    void clearPending() { pendingTask_.reset(); }
+
+    uint64_t latestGeneration() const {
+        return latestGeneration_.load(std::memory_order_acquire);
+    }
+
+    /// Pop the next pending task and record it as active if still current.
+    std::optional<Task> beginNext() {
+        if (!pendingTask_.has_value()) {
+            return std::nullopt;
+        }
+        Task task = std::move(*pendingTask_);
+        pendingTask_.reset();
+        if (!task.commitOnDone && task.generation != latestGeneration()) {
+            return std::nullopt;
+        }
+        activeTask_ = task;
+        return task;
+    }
+
+    /// Clear the active task and return its final (possibly promoted) state
+    /// when the result should be delivered to the UI/cache handler.
+    std::optional<Task> finishActive(bool resultOk) {
+        if (!activeTask_.has_value()) {
+            return std::nullopt;
+        }
+        Task completed = std::move(*activeTask_);
+        activeTask_.reset();
+        if (!completed.commitOnDone && !resultOk &&
+            completed.generation != latestGeneration()) {
+            return std::nullopt;
+        }
+        return completed;
+    }
+
+private:
+    std::atomic<uint64_t> latestGeneration_{0};
+    std::optional<Task> pendingTask_;
+    std::optional<Task> activeTask_;
 };
 
 /// Persistent single-thread HTTP client backed by libcurl.
