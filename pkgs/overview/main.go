@@ -39,6 +39,7 @@ func main() {
 
 	repoRoot := resolveRepoRoot(*repoFlag, defaultRepoRoot)
 	app := newOverviewApp(snap, tr, repoRoot, modTime, live, true)
+	defer app.icons.Close()
 
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{
@@ -50,8 +51,9 @@ func main() {
 			StateKey:  "overview-main",
 			Content:   ui.View(app.view),
 		})
-		app.win = win
+		app.setWindow(win)
 		app.lastWinTitle = app.t("app.title", map[string]any{"host": snap.Meta.Hostname})
+		app.prewarmIcons(app.snap)
 		// Automatically refresh from the live flake in the background on launch
 		// while immediately showing the cached/embedded snapshot.
 		if *dataFlag == "" && repoRoot != "" {

@@ -290,32 +290,223 @@ func evalFlakeSnapshot(ctx context.Context, repoRoot string) (*Snapshot, error) 
 	return snap, nil
 }
 
-// IconCache decodes PNG and SVG icons from Nix store paths once and reuses the
-// decoded handles across frames.
+const (
+	defaultIconWorkers  = 4
+	iconNotifyBatchSize = 4
+)
+
+// IconCache decodes PNG and SVG icons from Nix store paths asynchronously on a
+// bounded worker pool and reuses the decoded handles across frames.
 type IconCache struct {
-	mu    sync.RWMutex
-	items map[string]ui.ImageSource
+	mu               sync.RWMutex
+	cond             *sync.Cond
+	idleCond         *sync.Cond
+	items            map[string]ui.ImageSource
+	pending          map[string]struct{}
+	queue            []string
+	workers          int
+	maxWorkers       int
+	closed           bool
+	readySinceNotify int
+	notifying        int
+	onReady          func()
+	decodeFunc       func(string) ui.ImageSource
+	workerWG         sync.WaitGroup
 }
 
-func newIconCache() *IconCache {
-	return &IconCache{items: make(map[string]ui.ImageSource)}
+func newIconCache(onReady func()) *IconCache {
+	ic := &IconCache{
+		items:      make(map[string]ui.ImageSource),
+		pending:    make(map[string]struct{}),
+		maxWorkers: defaultIconWorkers,
+		onReady:    onReady,
+		decodeFunc: decodeIconFile,
+	}
+	ic.cond = sync.NewCond(&ic.mu)
+	ic.idleCond = sync.NewCond(&ic.mu)
+	return ic
 }
 
+// Get returns the cached icon immediately without blocking the UI thread. On a
+// cache miss, it enqueues the path once for background decoding and returns nil.
 func (ic *IconCache) Get(path string) ui.ImageSource {
 	if path == "" {
 		return nil
 	}
 	ic.mu.RLock()
-	img, ok := ic.items[path]
-	ic.mu.RUnlock()
-	if ok {
+	if img, ok := ic.items[path]; ok {
+		ic.mu.RUnlock()
 		return img
 	}
-	img = decodeIconFile(path)
+	_, inFlight := ic.pending[path]
+	closed := ic.closed
+	ic.mu.RUnlock()
+	if inFlight || closed {
+		return nil
+	}
+
 	ic.mu.Lock()
-	ic.items[path] = img
+	if img, ok := ic.items[path]; ok {
+		ic.mu.Unlock()
+		return img
+	}
+	if !ic.closed {
+		if _, inFlight := ic.pending[path]; !inFlight {
+			ic.pending[path] = struct{}{}
+			ic.queue = append(ic.queue, path)
+			ic.ensureWorkersLocked()
+			ic.cond.Signal()
+		}
+	}
 	ic.mu.Unlock()
-	return img
+	return nil
+}
+
+// Prewarm enqueues all unique non-empty icon paths that are not yet cached or
+// already pending so they decode in the background.
+func (ic *IconCache) Prewarm(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	ic.mu.Lock()
+	if ic.closed {
+		ic.mu.Unlock()
+		return
+	}
+	added := 0
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		if _, ok := ic.items[p]; ok {
+			continue
+		}
+		if _, inFlight := ic.pending[p]; inFlight {
+			continue
+		}
+		ic.pending[p] = struct{}{}
+		ic.queue = append(ic.queue, p)
+		added++
+	}
+	if added > 0 {
+		ic.ensureWorkersLocked()
+		ic.cond.Broadcast()
+	}
+	ic.mu.Unlock()
+}
+
+// Wait blocks until all queued and in-flight icon decodes (and their onReady
+// callbacks) have completed.
+func (ic *IconCache) Wait() {
+	ic.mu.Lock()
+	for len(ic.pending) > 0 || ic.notifying > 0 {
+		ic.idleCond.Wait()
+	}
+	ic.mu.Unlock()
+}
+
+// Close stops background workers and waits for them to exit cleanly.
+func (ic *IconCache) Close() {
+	ic.mu.Lock()
+	if ic.closed {
+		ic.mu.Unlock()
+		return
+	}
+	ic.closed = true
+	for _, p := range ic.queue {
+		delete(ic.pending, p)
+	}
+	ic.queue = nil
+	ic.cond.Broadcast()
+	if len(ic.pending) == 0 && ic.notifying == 0 {
+		ic.idleCond.Broadcast()
+	}
+	ic.mu.Unlock()
+	ic.workerWG.Wait()
+}
+
+func (ic *IconCache) ensureWorkersLocked() {
+	target := ic.maxWorkers
+	if target <= 0 {
+		target = 1
+	}
+	if len(ic.queue) < target {
+		target = len(ic.queue)
+	}
+	for ic.workers < target {
+		ic.workers++
+		ic.workerWG.Add(1)
+		go ic.worker()
+	}
+}
+
+func (ic *IconCache) worker() {
+	defer ic.workerWG.Done()
+	for {
+		ic.mu.Lock()
+		for !ic.closed && len(ic.queue) == 0 {
+			ic.cond.Wait()
+		}
+		if ic.closed {
+			ic.mu.Unlock()
+			return
+		}
+		path := ic.queue[0]
+		ic.queue[0] = ""
+		ic.queue = ic.queue[1:]
+		if len(ic.queue) == 0 {
+			ic.queue = nil
+		}
+		decode := ic.decodeFunc
+		ic.mu.Unlock()
+
+		img := decode(path)
+
+		var notify func()
+		ic.mu.Lock()
+		ic.items[path] = img
+		delete(ic.pending, path)
+		if !ic.closed {
+			if img != nil {
+				ic.readySinceNotify++
+			}
+			if ic.readySinceNotify >= iconNotifyBatchSize || (len(ic.pending) == 0 && ic.readySinceNotify > 0) {
+				ic.readySinceNotify = 0
+				notify = ic.onReady
+			}
+		}
+		if notify != nil {
+			ic.notifying++
+		} else if len(ic.pending) == 0 && ic.notifying == 0 {
+			ic.idleCond.Broadcast()
+		}
+		ic.mu.Unlock()
+
+		if notify != nil {
+			notify()
+			ic.mu.Lock()
+			ic.notifying--
+			if len(ic.pending) == 0 && ic.notifying == 0 {
+				ic.idleCond.Broadcast()
+			}
+			ic.mu.Unlock()
+		}
+	}
+}
+
+func snapshotIconPaths(snap *Snapshot) []string {
+	if snap == nil {
+		return nil
+	}
+	var paths []string
+	for _, sec := range snap.Sections {
+		for _, pkg := range sec.Items {
+			if p := strVal(pkg.Icon); p != "" {
+				paths = append(paths, p)
+			}
+		}
+	}
+	return paths
 }
 
 func decodeIconFile(path string) ui.ImageSource {

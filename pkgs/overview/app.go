@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -36,6 +37,7 @@ type settingPanel struct {
 
 // OverviewApp holds all persistent state of the MyGo native overview app.
 type OverviewApp struct {
+	winMu      sync.RWMutex
 	win        *mygo.Window
 	snap       *Snapshot
 	tr         *I18n
@@ -98,10 +100,9 @@ func newOverviewApp(snap *Snapshot, tr *I18n, repoRoot string, refreshedAt time.
 		locale = prefs.Locale
 	}
 	appSVG, _ := ui.ParseSVG(embeddedAppIcon)
-	return &OverviewApp{
+	a := &OverviewApp{
 		snap:         snap,
 		tr:           tr,
-		icons:        newIconCache(),
 		repoRoot:     repoRoot,
 		appIconSVG:   appSVG,
 		locale:       locale,
@@ -115,6 +116,32 @@ func newOverviewApp(snap *Snapshot, tr *I18n, repoRoot string, refreshedAt time.
 		langCaramel:  newCaramelGroup(999),
 		shelfCaramel: newCaramelGroup(12),
 	}
+	a.icons = newIconCache(func() {
+		if win := a.window(); win != nil {
+			win.Update(func() {})
+		}
+	})
+	return a
+}
+
+func (a *OverviewApp) setWindow(win *mygo.Window) {
+	a.winMu.Lock()
+	a.win = win
+	a.winMu.Unlock()
+}
+
+func (a *OverviewApp) window() *mygo.Window {
+	a.winMu.RLock()
+	win := a.win
+	a.winMu.RUnlock()
+	return win
+}
+
+func (a *OverviewApp) prewarmIcons(snap *Snapshot) {
+	if snap == nil || a.icons == nil {
+		return
+	}
+	a.icons.Prewarm(snapshotIconPaths(snap))
 }
 
 func (a *OverviewApp) t(key string, vars map[string]any) string {
@@ -225,6 +252,7 @@ func (a *OverviewApp) triggerRefresh(c *ui.Context, silent bool) {
 					a.island.noticeText = a.t("island.refreshDone", map[string]any{"count": snap.Meta.PackageCount})
 					a.island.noticeUntil = time.Now().Add(2200 * time.Millisecond)
 				}
+				a.prewarmIcons(snap)
 				a.triggerTranslateMissing()
 			}
 			if a.onRefreshDone != nil {
@@ -1349,7 +1377,7 @@ func (a *OverviewApp) buildSettingsContent(c *ui.Context, pal Palette, contentW 
 	}
 
 	for _, grp := range groups {
-		ui.Column(c.Key("set-grp-"+grp.id)).Gap(12).Children(func() {
+		ui.Column(c.Key("set-grp-" + grp.id)).Gap(12).Children(func() {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, a.t("sections."+grp.id, nil)).FontSize(17).FontWeight(750).TextColor(pal.Ink)
 				ui.Box(c).Padding(2, 9).Radius(999).Background(pal.Track).Children(func() {
