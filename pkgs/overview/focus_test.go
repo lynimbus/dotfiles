@@ -75,9 +75,7 @@ func TestAllInteractiveControlsFocusable(t *testing.T) {
 	} {
 		t.Run("packages-"+vp.name, func(t *testing.T) {
 			app := mustTestApp(t)
-			tt := ui.NewTesterWith(app.view, vp.w, vp.h, ui.TesterOptions{
-				Preferences: ui.Preferences{ReduceMotion: true},
-			})
+			tt := newReducedMotionTester(app, vp.w, vp.h)
 			count := assertAllInteractiveFocusable(t, "packages-"+vp.name, tt)
 			if vp.name == "wide" && count < 100 {
 				t.Fatalf("expected >= 100 interactive controls in wide Packages view, got %d", count)
@@ -101,9 +99,7 @@ func TestAllInteractiveControlsFocusable(t *testing.T) {
 			app := mustTestApp(t)
 			app.viewMode = viewSettings
 			app.fishCodeOpen = true
-			tt := ui.NewTesterWith(app.view, vp.w, vp.h, ui.TesterOptions{
-				Preferences: ui.Preferences{ReduceMotion: true},
-			})
+			tt := newReducedMotionTester(app, vp.w, vp.h)
 			count := assertAllInteractiveFocusable(t, "settings-"+vp.name, tt)
 			if count < 20 {
 				t.Fatalf("expected >= 20 interactive controls in Settings view, got %d", count)
@@ -114,9 +110,7 @@ func TestAllInteractiveControlsFocusable(t *testing.T) {
 
 func TestKeyboardTabAndFocusGroupNavigation(t *testing.T) {
 	app := mustTestApp(t)
-	tt := ui.NewTesterWith(app.view, 1280, 900, ui.TesterOptions{
-		Preferences: ui.Preferences{ReduceMotion: true},
-	})
+	tt := newReducedMotionTester(app, 1280, 900)
 
 	// 1. View switcher: single Tab stop, horizontal arrows switch focus inside group.
 	tt.Key(0, ui.KeyTab)
@@ -212,9 +206,7 @@ func TestKeyboardTabAndFocusGroupNavigation(t *testing.T) {
 
 	// Narrow layout: horizontal scenario shelf is a single Tab stop with Left/Right navigation.
 	narrowApp := mustTestApp(t)
-	narrowTT := ui.NewTesterWith(narrowApp.view, 760, 900, ui.TesterOptions{
-		Preferences: ui.Preferences{ReduceMotion: true},
-	})
+	narrowTT := newReducedMotionTester(narrowApp, 760, 900)
 	tabUntilFocused(t, narrowTT, narrowApp.t("nav.allSections", nil), 10)
 	narrowTT.Key(0, ui.KeyRight)
 	cur, _ = focusedAccessNode(narrowTT)
@@ -226,9 +218,7 @@ func TestKeyboardTabAndFocusGroupNavigation(t *testing.T) {
 
 func TestKeyboardContextMenuAndFocusRestoration(t *testing.T) {
 	app := mustTestApp(t)
-	tt := ui.NewTesterWith(app.view, 1280, 900, ui.TesterOptions{
-		Preferences: ui.Preferences{ReduceMotion: true},
-	})
+	tt := newReducedMotionTester(app, 1280, 900)
 
 	pkg := app.snap.Sections[0].Items[0]
 	cardInfo := tabUntilFocused(t, tt, pkg.Pname, 30)
@@ -307,9 +297,7 @@ func TestKeyboardContextMenuAndFocusRestoration(t *testing.T) {
 
 func TestDetailSheetFocusEntryTrapAndRestoration(t *testing.T) {
 	app := mustTestApp(t)
-	tt := ui.NewTesterWith(app.view, 1280, 900, ui.TesterOptions{
-		Preferences: ui.Preferences{ReduceMotion: true},
-	})
+	tt := newReducedMotionTester(app, 1280, 900)
 
 	pkg := app.snap.Sections[0].Items[0]
 	tabUntilFocused(t, tt, pkg.Pname, 30)
@@ -377,9 +365,7 @@ func TestCaramelIslandKeyboardExpandAndRestore(t *testing.T) {
 	app := mustTestApp(t)
 	// Narrow query to 1 package so Tab reaches Caramel Island quickly.
 	app.query = app.snap.Sections[0].Items[0].Pname
-	tt := ui.NewTesterWith(app.view, 1280, 900, ui.TesterOptions{
-		Preferences: ui.Preferences{ReduceMotion: true},
-	})
+	tt := newReducedMotionTester(app, 1280, 900)
 
 	islandLabel := app.snap.Meta.Hostname + " status island"
 	tabUntilFocused(t, tt, islandLabel, 30)
@@ -450,9 +436,7 @@ func TestSettingsKeyboardActivation(t *testing.T) {
 	app := mustTestApp(t)
 	app.viewMode = viewSettings
 	app.query = "fish"
-	tt := ui.NewTesterWith(app.view, 1280, 900, ui.TesterOptions{
-		Preferences: ui.Preferences{ReduceMotion: true},
-	})
+	tt := newReducedMotionTester(app, 1280, 900)
 
 	// Fish toggle activates with Space and Enter.
 	_, lineCount := dedentCode(app.snap.Programs.Fish.InteractiveShellInit)
