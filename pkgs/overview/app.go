@@ -177,12 +177,13 @@ func (a *OverviewApp) copyAndFlash(c *ui.Context, text string) {
 	a.island.Flash(c, a.t("island.copied", map[string]any{"text": preview}), 1800*time.Millisecond, c.Preferences().ReduceMotion)
 }
 
-func (a *OverviewApp) openURLAndFlash(c *ui.Context, url string) {
-	if url == "" {
+func (a *OverviewApp) openURLAndFlash(c *ui.Context, rawURL string) {
+	trimmed := strings.TrimSpace(rawURL)
+	if !isSafeHomepageURL(trimmed) {
 		return
 	}
-	c.OpenURL(url)
-	a.island.Flash(c, a.t("island.opened", map[string]any{"text": trimHomepage(url)}), 1800*time.Millisecond, c.Preferences().ReduceMotion)
+	c.OpenURL(trimmed)
+	a.island.Flash(c, a.t("island.opened", map[string]any{"text": trimHomepage(trimmed)}), 1800*time.Millisecond, c.Preferences().ReduceMotion)
 }
 
 func (a *OverviewApp) triggerRefresh(c *ui.Context, silent bool) {
@@ -1758,7 +1759,7 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 
 				// Big tactile action buttons (Pudding tier!)
 				ui.Row(c).Gap(10).Children(func() {
-					if hp := strVal(pkg.Homepage); hp != "" {
+					if hp := strVal(pkg.Homepage); isSafeHomepageURL(hp) {
 						openBtn := ui.Row(c.Key("sheet-open")).Grow(1).Height(44).Radius(16).
 							Background(pal.Caramel).Shadow(0, 10, 20, -10, pal.CarShadow).
 							Center().Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(a.t("detail.openHomepage", nil))
@@ -1868,7 +1869,7 @@ func (a *OverviewApp) buildContextMenu(c *ui.Context, pal Palette, winW float32)
 					a.copyAndFlash(c, pkg.Pname+" "+v)
 				})
 			}
-			if hp := strVal(pkg.Homepage); hp != "" {
+			if hp := strVal(pkg.Homepage); isSafeHomepageURL(hp) {
 				item("open-hp", a.t("menu.openHomepage", nil), func() {
 					a.openURLAndFlash(c, hp)
 				})
