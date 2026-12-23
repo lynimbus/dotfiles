@@ -147,27 +147,7 @@ let
   isInternal =
     pname: builtins.match "(dummy-.*|hm-session-vars.*|home-configuration-.*)" pname != null;
 
-  sectionOrder = [
-    "desktop"
-    "shell"
-    "dev"
-    "ai"
-    "gaming"
-    "media"
-    "network"
-    "core"
-  ];
-
-  sectionLabels = {
-    desktop = "Desktop";
-    shell = "Shell & CLI";
-    dev = "Development";
-    ai = "AI & Agents";
-    gaming = "Gaming";
-    media = "Media & Audio";
-    network = "Network";
-    core = "Core";
-  };
+  inherit (import ./sections.nix) sectionOrder sectionLabels;
 
   # The icon a desktop package ships, if it ships one. Read from the store the
   # derivation points at, so it is the same icon the launcher shows.

@@ -178,16 +178,16 @@
         ];
       };
 
-      checks.${system} = import ./lib/checks.nix {
+      checks.${system} = import ./checks {
         inherit
           self
           inputs
-          nixpkgs
           pkgs
           system
           hostname
           username
           ;
+        lib = nixpkgs.lib;
       };
 
       formatter.${system} = nixpkgs.legacyPackages.${system}.nixfmt-tree;
