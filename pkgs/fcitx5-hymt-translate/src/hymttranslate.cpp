@@ -91,7 +91,7 @@ HyMtTranslateEngine::~HyMtTranslateEngine() {
     {
         std::lock_guard<std::mutex> lock(taskMutex_);
         stopping_ = true;
-        pendingTask_.reset();
+        scheduler_.clearPending();
     }
     taskCv_.notify_all();
     if (workerThread_.joinable()) {
@@ -184,7 +184,7 @@ void HyMtTranslateEngine::updatePanelDisplay(InputContext *ic,
 void HyMtTranslateEngine::refreshBufferPanel(InputContext *ic,
                                                HyMtContextState *state,
                                                bool flushUi) {
-    if (!ic || !state) {
+    if (!ic || !state || !state->pendingCommitSource.empty()) {
         return;
     }
     const std::string source = combinedSource(state, ic);
@@ -242,6 +242,7 @@ void HyMtTranslateEngine::triggerCommitTranslation(InputContext *ic,
     }
 
     if (state) {
+        state->cancelPreview();
         state->pendingCommitSource = source;
     }
     updatePanelDisplay(ic, state ? state->sentenceBuffer : std::string_view(),
@@ -252,57 +253,53 @@ void HyMtTranslateEngine::triggerCommitTranslation(InputContext *ic,
 void HyMtTranslateEngine::workerLoop() {
     hymt::HttpTranslator http;
     while (true) {
-        PendingTask task;
+        std::optional<TaskScheduler::Task> task;
         {
             std::unique_lock<std::mutex> lock(taskMutex_);
             taskCv_.wait(lock, [this]() {
-                return stopping_ || pendingTask_.has_value();
+                return stopping_ || scheduler_.hasPending();
             });
             if (stopping_) {
                 return;
             }
-            task = std::move(*pendingTask_);
-            pendingTask_.reset();
+            task = scheduler_.beginNext();
         }
 
-        if (!task.commitOnDone &&
-            task.generation !=
-                latestGeneration_.load(std::memory_order_acquire)) {
+        if (!task.has_value()) {
             continue;
         }
 
-        const auto shouldCancel = [this, commitOnDone = task.commitOnDone,
-                                   generation = task.generation]() {
+        const auto shouldCancel = [this, generation = task->generation]() {
             if (!alive_->load(std::memory_order_acquire)) {
                 return true;
             }
-            return !commitOnDone &&
-                   generation !=
-                       latestGeneration_.load(std::memory_order_acquire);
+            return !scheduler_.activeIsCommit() &&
+                   generation != scheduler_.latestGeneration();
         };
 
-        auto result = http.translate(task.reqCfg, task.source, shouldCancel);
+        auto result = http.translate(task->reqCfg, task->source, shouldCancel);
+
+        std::optional<TaskScheduler::Task> completed;
+        {
+            std::lock_guard<std::mutex> lock(taskMutex_);
+            completed = scheduler_.finishActive(result.ok && !result.cancelled);
+        }
 
         if (!alive_->load(std::memory_order_acquire)) {
             return;
         }
-        if (result.cancelled) {
-            continue;
-        }
-
-        if (!task.commitOnDone &&
-            task.generation !=
-                latestGeneration_.load(std::memory_order_acquire)) {
+        if (!completed.has_value() ||
+            (result.cancelled && !completed->commitOnDone)) {
             continue;
         }
 
         auto aliveFlag = alive_;
         instance_->eventDispatcher().scheduleWithContext(
-            task.icRef,
-            [this, aliveFlag = std::move(aliveFlag), gen = task.generation,
-             icRef = task.icRef, source = std::move(task.source),
+            completed->icRef,
+            [this, aliveFlag = std::move(aliveFlag), gen = completed->generation,
+             icRef = completed->icRef, source = std::move(completed->source),
              result = std::move(result),
-             commitOnDone = task.commitOnDone]() mutable {
+             commitOnDone = completed->commitOnDone]() mutable {
                 if (!aliveFlag->load(std::memory_order_acquire)) {
                     return;
                 }
@@ -318,21 +315,16 @@ void HyMtTranslateEngine::enqueueTranslation(InputContext *ic,
     if (!ic || source.empty()) {
         return;
     }
-    const uint64_t gen =
-        latestGeneration_.fetch_add(1, std::memory_order_acq_rel) + 1;
 
-    PendingTask task;
-    task.generation = gen;
-    task.icRef = ic->watch();
-    task.source = source;
-    task.reqCfg = currentRequestConfig();
-    task.commitOnDone = commitOnDone;
-
+    bool queued = false;
     {
         std::lock_guard<std::mutex> lock(taskMutex_);
-        pendingTask_ = std::move(task);
+        queued = scheduler_.enqueue(ic->watch(), source, currentRequestConfig(),
+                                    commitOnDone);
     }
-    taskCv_.notify_one();
+    if (queued) {
+        taskCv_.notify_one();
+    }
 }
 
 void HyMtTranslateEngine::handleTranslationDone(
@@ -369,7 +361,7 @@ void HyMtTranslateEngine::handleTranslationDone(
         return;
     }
 
-    if (generation != latestGeneration_.load(std::memory_order_acquire)) {
+    if (generation != scheduler_.latestGeneration()) {
         return;
     }
     if (!config_.autoTranslate.value()) {
@@ -411,7 +403,8 @@ void HyMtTranslateEngine::scheduleDebounce(InputContext *ic,
                     return false;
                 }
                 auto *ctxState = targetIc->propertyFor(&stateFactory_);
-                if (!ctxState || ctxState->activePreviewSource.empty()) {
+                if (!ctxState || ctxState->activePreviewSource.empty() ||
+                    !ctxState->pendingCommitSource.empty()) {
                     return false;
                 }
                 const std::string cur = combinedSource(ctxState, targetIc);

@@ -258,5 +258,122 @@ int main() {
 
     testHttpCancellation();
 
+    // Commit during matching in-flight preview promotes in place (1 request).
+    {
+        TranslationScheduler<int> sched;
+        int translateCalls = 0;
+
+        assert(sched.enqueue(1, "你好", cfg, false));
+        const uint64_t previewGen = sched.latestGeneration();
+        auto active = sched.beginNext();
+        assert(active.has_value());
+        assert(!active->commitOnDone);
+        assert(!sched.activeIsCommit());
+        ++translateCalls;
+
+        // Commit for the same source + endpoint + model promotes active task.
+        assert(!sched.enqueue(2, "你好", cfg, true));
+        assert(!sched.hasPending());
+        assert(sched.activeIsCommit());
+        assert(sched.latestGeneration() == previewGen);
+
+        // Repeated commit while still in flight still avoids queueing a 2nd call.
+        assert(!sched.enqueue(3, "你好", cfg, true));
+        assert(!sched.hasPending());
+
+        auto done = sched.finishActive(true);
+        assert(done.has_value());
+        assert(done->commitOnDone);
+        assert(done->icRef == 3);
+        assert(done->source == "你好");
+        assert(done->generation == previewGen);
+        assert(!sched.activeIsCommit());
+        assert(!sched.hasPending());
+        assert(translateCalls == 1);
+    }
+
+    // Promoted preview that fails still delivers with commitOnDone = true.
+    {
+        TranslationScheduler<int> sched;
+        assert(sched.enqueue(1, "你好", cfg, false));
+        assert(sched.beginNext().has_value());
+        assert(!sched.enqueue(2, "你好", cfg, true));
+        assert(sched.activeIsCommit());
+
+        auto done = sched.finishActive(false);
+        assert(done.has_value());
+        assert(done->commitOnDone);
+        assert(done->icRef == 2);
+        assert(!sched.activeIsCommit());
+    }
+
+    // Different source or changed endpoint/model does not promote and queues a 2nd task.
+    {
+        TranslationScheduler<int> sched;
+        assert(sched.enqueue(1, "你好", cfg, false));
+        auto first = sched.beginNext();
+        assert(first.has_value());
+
+        // Different source queues a new commit task.
+        assert(sched.enqueue(1, "世界", cfg, true));
+        assert(sched.hasPending());
+        assert(!sched.activeIsCommit());
+
+        // A delayed preview must not overwrite the pending commit.
+        const uint64_t commitGen = sched.latestGeneration();
+        assert(!sched.enqueue(1, "其他", cfg, false));
+        assert(sched.latestGeneration() == commitGen);
+
+        // Successful superseded preview is still delivered so it can be cached.
+        auto firstDone = sched.finishActive(true);
+        assert(firstDone.has_value());
+        assert(!firstDone->commitOnDone);
+        assert(firstDone->source == "你好");
+        assert(firstDone->generation != sched.latestGeneration());
+
+        auto second = sched.beginNext();
+        assert(second.has_value());
+        assert(second->commitOnDone);
+        assert(second->source == "世界");
+        assert(sched.activeIsCommit());
+        auto secondDone = sched.finishActive(true);
+        assert(secondDone.has_value());
+        assert(secondDone->commitOnDone);
+        assert(!sched.activeIsCommit());
+    }
+
+    // Endpoint or model change prevents promotion and drops failed superseded preview.
+    {
+        TranslationScheduler<int> sched;
+        assert(sched.enqueue(1, "你好", cfg, false));
+        assert(sched.beginNext().has_value());
+
+        RequestConfig otherModelCfg = cfg;
+        otherModelCfg.model = "other-model";
+        assert(sched.enqueue(1, "你好", otherModelCfg, true));
+        assert(sched.hasPending());
+
+        // Failed superseded preview is skipped.
+        assert(!sched.finishActive(false).has_value());
+
+        auto second = sched.beginNext();
+        assert(second.has_value());
+        assert(second->commitOnDone);
+        assert(second->reqCfg.model == "other-model");
+        assert(sched.finishActive(true).has_value());
+
+        // Endpoint change also prevents promotion.
+        assert(sched.enqueue(1, "你好", cfg, false));
+        assert(sched.beginNext().has_value());
+        RequestConfig otherEndpointCfg = cfg;
+        otherEndpointCfg.endpoint = "http://127.0.0.1:9999/v1/chat/completions";
+        assert(sched.enqueue(1, "你好", otherEndpointCfg, true));
+        assert(sched.hasPending());
+        assert(sched.finishActive(true).has_value());
+        auto third = sched.beginNext();
+        assert(third.has_value());
+        assert(third->reqCfg.endpoint == otherEndpointCfg.endpoint);
+    }
+
     return 0;
 }
