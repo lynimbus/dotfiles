@@ -117,11 +117,11 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1798045020,
-        "narHash": "sha256-3oSGbTHNp2ZePboxTP9813ymYxeYoCvJukoAVRSZpLY=",
+        "lastModified": 1798147730,
+        "narHash": "sha256-kaAXKUAAtqNYkIb3HJeMvbA5V65EkLpBl/z9vE4rkoo=",
         "owner": "noctalia-dev",
         "repo": "luciole",
-        "rev": "ee58daf733e873ee9af2271386de17d9db1873d6",
+        "rev": "a464c8ffe9d1814eccd499f53a93901bef4ddc02",
         "type": "github"
       },
       "original": {
@@ -159,11 +159,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798067435,
-        "narHash": "sha256-8PO7DJg4EYGguJ/2aWdYovAmaQAfuQATa38Zf0wB5Bg=",
+        "lastModified": 1798073697,
+        "narHash": "sha256-4Zwcuw6RTurX7Ju8TMRNUe2cNQMwAz9EbLLouz3ji94=",
         "owner": "yetone",
         "repo": "magpie-releases",
-        "rev": "e8c9efe421344698d4a1449389ecf057d06ffcf6",
+        "rev": "636911212c0bdbb43301203811f3b5722acfe2ed",
         "type": "github"
       },
       "original": {
@@ -406,26 +406,6 @@
         "type": "github"
       }
     },
-    "paseo": {
-      "inputs": {
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1798067587,
-        "narHash": "sha256-F1DUYACqJHZSpM7s9rTIWXq9hbGtslsoPhPjqV+1P2w=",
-        "owner": "getpaseo",
-        "repo": "paseo",
-        "rev": "7ad28d7ce406af9a90b8fd6cdde916819c62978b",
-        "type": "github"
-      },
-      "original": {
-        "owner": "getpaseo",
-        "repo": "paseo",
-        "type": "github"
-      }
-    },
     "pi": {
       "inputs": {
         "nixpkgs": [
@@ -434,11 +414,11 @@
         "nixpkgs-darwin-x64": "nixpkgs-darwin-x64"
       },
       "locked": {
-        "lastModified": 1798066142,
-        "narHash": "sha256-GVh4YEg3tnAB7wZUr3iJvhLuW4SG0zt3lg0UwMqtFzo=",
+        "lastModified": 1798067793,
+        "narHash": "sha256-ZRg/P7dqtYDNRi6AKQPAdqh830/PRzguzuG/J6u61l0=",
         "owner": "earendil-works",
         "repo": "pi",
-        "rev": "2792f475002666ecf0cc16ac97d1f8db976778cb",
+        "rev": "a6f957f279b5ae6285b0e72070719d962ba17c20",
         "type": "github"
       },
       "original": {
@@ -462,7 +442,6 @@
         "noctalia": "noctalia",
         "noctalia-greeter": "noctalia-greeter",
         "obelisk": "obelisk",
-        "paseo": "paseo",
         "pi": "pi",
         "umbriel": "umbriel"
       }

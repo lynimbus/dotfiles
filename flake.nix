@@ -66,11 +66,6 @@
       url = "github:tommy0103/obelisk";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-
-    paseo = {
-      url = "github:getpaseo/paseo";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
   };
 
   outputs =
