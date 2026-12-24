@@ -1,15 +1,40 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "${BASH_SOURCE[0]}" == /* ]]; then
+    script_dir="${BASH_SOURCE[0]%/*}"
+else
+    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=common.sh
 source "$script_dir/common.sh"
 
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
 template="$config_home/noctalia/templates/umbriel-gtk/gtk3-buttons.css"
+extras_template="$config_home/noctalia/templates/umbriel-gtk/gtk3-extras.css"
 umbriel_config="$config_home/umbriel/config.toml"
-input_file="${XDG_CACHE_HOME:-$HOME/.cache}/noctalia/umbriel-gtk/gtk3-buttons-input.css"
+darkly_rc="$config_home/darklyrc"
+cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/noctalia/umbriel-gtk"
+input_file="$cache_dir/gtk3-buttons-input.css"
+extras_output="$cache_dir/gtk3-extras-input.css"
+stamp_file="${input_file}.stamp"
+
+outputs=("$input_file")
+if [ -f "$extras_template" ]; then
+    outputs+=("$extras_output")
+fi
+
+if inputs_are_fresh "$stamp_file" "${outputs[@]}" -- \
+    "$script_dir/gtk3-input.sh" \
+    "$script_dir/common.sh" \
+    "$template" \
+    "$extras_template" \
+    "$umbriel_config" \
+    "$darkly_rc"; then
+    printf '%s\n' "$input_file"
+    exit 0
+fi
 
 # Computes the horizontal inset needed so the outermost button clears the
 # rounded window corner at vertical offset y, matching umbriel's titleBarLayout().
@@ -87,7 +112,7 @@ literal_padding=$(( literal_padding - 3 ))
 
 css_radius=$(format_button_radius_css "$button_radius" "$corner_radius" "$diameter")
 
-mkdir -p "$(dirname "$input_file")"
+mkdir -p "$cache_dir"
 sed \
     -e "s/__UMBRIEL_BUTTON_SIZE__/${diameter}/g" \
     -e "s/__UMBRIEL_BUTTON_RADIUS__/${css_radius}/g" \
@@ -102,12 +127,12 @@ sed \
     -e "s/__UMBRIEL_BUTTON_GAP_RIGHT__/${gap_right}/g" \
     "$template" > "$input_file"
 
-extras_template="$config_home/noctalia/templates/umbriel-gtk/gtk3-extras.css"
 if [ -f "$extras_template" ]; then
     sed \
         -e "s/__DARKLY_OUTLINE_WIDTH__/${darkly_outline}/g" \
         -e "s/__DARKLY_MENU_FOCUS__/${darkly_menu_focus_width}/g" \
-        "$extras_template" > "$(dirname "$input_file")/gtk3-extras-input.css"
+        "$extras_template" > "$extras_output"
 fi
 
+write_inputs_stamp "$stamp_file"
 printf '%s\n' "$input_file"

@@ -170,3 +170,81 @@ ensure_css_imports() {
     # Ask GTK to re-read its user stylesheet so running apps pick up the new colors.
     touch "$gtk_css" 2>/dev/null || true
 }
+
+# Computes a deterministic signature over input paths (recording presence,
+# resolved symlink target, mtime, and byte size) using a single stat and
+# readlink pass, stores it in _umbriel_inputs_signature, and returns 0 iff
+# every expected output exists and is non-empty and the stamp file matches.
+# Usage: inputs_are_fresh <stamp_file> <output>... -- <input>...
+inputs_are_fresh() {
+    local stamp_file="$1"
+    shift
+
+    local -a outputs=() inputs=()
+    while [ "$#" -gt 0 ]; do
+        if [ "$1" = "--" ]; then
+            shift
+            break
+        fi
+        outputs+=("$1")
+        shift
+    done
+    inputs=("$@")
+
+    _umbriel_inputs_signature=""
+
+    local -a existing=() present=()
+    local path
+    for path in "${inputs[@]}"; do
+        if [ -e "$path" ]; then
+            existing+=("$path")
+            present+=(1)
+        else
+            present+=(0)
+        fi
+    done
+
+    local stat_out="" real_out=""
+    local -a stat_lines=() real_lines=()
+    if [ "${#existing[@]}" -gt 0 ]; then
+        stat_out="$(stat -L --printf='%.Y\t%s\n' -- "${existing[@]}" 2>/dev/null)" || return 1
+        real_out="$(readlink -f -- "${existing[@]}" 2>/dev/null)" || return 1
+        mapfile -t stat_lines <<< "$stat_out"
+        mapfile -t real_lines <<< "$real_out"
+        if [ "${#stat_lines[@]}" -ne "${#existing[@]}" ] || [ "${#real_lines[@]}" -ne "${#existing[@]}" ]; then
+            return 1
+        fi
+    fi
+
+    local sig="" i idx=0
+    for (( i = 0; i < ${#inputs[@]}; i++ )); do
+        if [ "${present[$i]}" -eq 1 ]; then
+            sig+="${inputs[$i]}"$'\t'"present"$'\t'"${real_lines[$idx]}"$'\t'"${stat_lines[$idx]}"$'\n'
+            idx=$(( idx + 1 ))
+        else
+            sig+="${inputs[$i]}"$'\t'"missing"$'\n'
+        fi
+    done
+    _umbriel_inputs_signature="$sig"
+
+    [ "${#outputs[@]}" -gt 0 ] || return 1
+    local out
+    for out in "${outputs[@]}"; do
+        [ -s "$out" ] || return 1
+    done
+
+    [ -r "$stamp_file" ] || return 1
+    local cached_sig=""
+    IFS= read -r -d '' cached_sig < "$stamp_file" || true
+    [ "$cached_sig" = "$_umbriel_inputs_signature" ]
+}
+
+# Writes the signature computed by inputs_are_fresh to the stamp file
+# atomically. Call only after all expected outputs have been generated.
+write_inputs_stamp() {
+    local stamp_file="$1"
+    [ -n "${_umbriel_inputs_signature:-}" ] || return 0
+    local tmp="${stamp_file}.tmp.$$"
+    printf '%s' "$_umbriel_inputs_signature" > "$tmp"
+    mv -f "$tmp" "$stamp_file"
+}
