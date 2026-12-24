@@ -30,8 +30,8 @@
   # patchelf 0.15.2's --set-rpath corrupts this ~79MB Go PIE binary (leaving it
   # segfaulting with no output); nixpkgs provides 0.19.x as patchelfUnstable,
   # put first on PATH in preFixup ahead of shrink-rpath and autoPatchelfHook.
-  version ? "1.15.0-beta.5",
-  hash ? "sha256-fcFfgrVe5SiYKGhz5n+osyJHpfTehyq096sMq3nFTZA=",
+  version ? "1.15.0-beta.6",
+  hash ? "sha256-dA9TeP4bTDE4V1WDfr+9Ooeu0scNu9b9QzMSAufQ00A=",
 }:
 
 stdenvNoCC.mkDerivation {
