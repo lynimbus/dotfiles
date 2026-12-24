@@ -316,7 +316,7 @@ pre_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk4-input.sh\" 
 index = 2
 input_path = "$XDG_CACHE_HOME/noctalia/umbriel-gtk/gtk4-extras-input.css"
 output_path = "$XDG_CONFIG_HOME/gtk-4.0/umbriel-extras.css"
-hook_async = false
+hook_async = true
 post_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk4-apply.sh\""
 
 [theme.templates.user.umbriel_gtk3]
@@ -330,14 +330,14 @@ pre_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk3-input.sh\" 
 index = 4
 input_path = "$XDG_CACHE_HOME/noctalia/umbriel-gtk/gtk3-extras-input.css"
 output_path = "$XDG_CONFIG_HOME/gtk-3.0/colors-extras.css"
-hook_async = false
+hook_async = true
 post_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk3-apply.sh\""
 
 [theme.templates.user.umbriel_firefox_buttons]
 index = 5
 input_path = "$XDG_CACHE_HOME/noctalia/umbriel-gtk/firefox-buttons-input.css"
 output_path = "$XDG_CACHE_HOME/noctalia/umbriel-gtk/firefox-buttons.css"
-hook_async = false
+hook_async = true
 pre_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/firefox-input.sh\" > /dev/null"
 post_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/firefox-apply.sh\""
 
@@ -355,7 +355,7 @@ output_path = "$XDG_DATA_HOME/fcitx5/themes/noctalia-mellow/highlight.svg"
 index = 8
 input_path = "~/.config/noctalia/templates/fcitx5-mellow/theme.conf"
 output_path = "$XDG_DATA_HOME/fcitx5/themes/noctalia-mellow/theme.conf"
-hook_async = false
+hook_async = true
 post_hook = "bash \"$HOME/.config/noctalia/templates/fcitx5-mellow/apply.sh\" && busctl --user --auto-start=no call org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1 ReloadAddonConfig s classicui >/dev/null 2>&1 || true"
 
 [widget.active_window]
