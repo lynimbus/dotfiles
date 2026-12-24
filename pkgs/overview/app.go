@@ -149,13 +149,15 @@ type OverviewApp struct {
 	shelfCaramel *CaramelGroup
 
 	// Memoized per-frame caches
-	cachedTheme      *ui.Theme
-	cachedPal        Palette
-	cachedThemeDark  bool
-	pkgIndex         pkgIndexCache
-	filteredSecCache filteredSectionsCache
-	settingsCache    settingsPanelsCache
-	filteredSetCache filteredSettingsCache
+	cachedTheme        *ui.Theme
+	cachedPal          Palette
+	cachedThemeDark    bool
+	cachedTextScale    float32
+	cachedHighContrast bool
+	pkgIndex           pkgIndexCache
+	filteredSecCache   filteredSectionsCache
+	settingsCache      settingsPanelsCache
+	filteredSetCache   filteredSettingsCache
 
 	// Optional hooks for tests.
 	refreshFunc     func(ctx context.Context) (*Snapshot, error)
@@ -651,8 +653,12 @@ func (a *OverviewApp) closeIsland(c *ui.Context) {
 	a.overlayFocus.scheduleRestore(c)
 }
 
+func (a *OverviewApp) typeScale() TypeScale {
+	return typeScaleFor(a.cachedTheme, a.cachedTextScale)
+}
+
 func (a *OverviewApp) view(c *ui.Context) {
-	// Read desktop dark preference before setting the frame's Caramel theme.
+	// Read desktop dark and accessibility preferences before setting the frame's Caramel theme.
 	systemDark := c.Theme().Dark
 	isDark := systemDark
 	switch a.themeMode {
@@ -661,10 +667,17 @@ func (a *OverviewApp) view(c *ui.Context) {
 	case ThemeDark:
 		isDark = true
 	}
-	if a.cachedTheme == nil || a.cachedThemeDark != isDark {
+	prefs := c.Preferences()
+	textScale := normalizeTextScale(prefs.TextScale)
+	if a.cachedTheme == nil ||
+		a.cachedThemeDark != isDark ||
+		a.cachedTextScale != textScale ||
+		a.cachedHighContrast != prefs.HighContrast {
 		a.cachedPal = paletteFor(isDark)
-		a.cachedTheme = buildUITheme(a.cachedPal)
+		a.cachedTheme = buildUITheme(a.cachedPal, prefs)
 		a.cachedThemeDark = isDark
+		a.cachedTextScale = textScale
+		a.cachedHighContrast = prefs.HighContrast
 	}
 	pal := a.cachedPal
 	c.SetTheme(a.cachedTheme)
@@ -699,7 +712,7 @@ func (a *OverviewApp) view(c *ui.Context) {
 	a.island.Step(c)
 
 	winW, _ := c.Size()
-	narrow := winW < 860
+	narrow := winW < 860+(textScale-1)*240
 
 	// Root frame background.
 	c.Root().Background(pal.Bg)
@@ -723,7 +736,8 @@ func (a *OverviewApp) view(c *ui.Context) {
 }
 
 func (a *OverviewApp) buildWideLayout(c *ui.Context, pal Palette, winW float32) {
-	const sideW = float32(254)
+	ts := a.typeScale()
+	sideW := min(ts.Px(254), winW*0.32)
 	mainW := winW - sideW
 
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
@@ -750,18 +764,20 @@ func (a *OverviewApp) buildWideLayout(c *ui.Context, pal Palette, winW float32) 
 }
 
 func (a *OverviewApp) buildNarrowLayout(c *ui.Context, pal Palette, winW float32) {
+	ts := a.typeScale()
 	ui.Column(c).Fill().Children(func() {
 		a.buildTopBar(c, pal, true)
 		// Horizontal view + shelf navigation bar on narrow viewports.
 		ui.Column(c).Padding(8, 16, 8, 16).Gap(8).
 			Background(pal.Rail).BorderWidth(0, 0, 1, 0).BorderColor(pal.Line).
 			Children(func() {
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Width(186).Shrink(0).Children(func() {
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
+					ui.Box(c).MinWidth(min(ts.Px(186), winW-32)).Shrink(0).Children(func() {
 						a.buildViewSwitcher(c, pal)
 					})
-					ui.Spacer(c)
-					a.buildLangSwitcher(c, pal)
+					ui.Box(c).MinWidth(min(ts.Px(156), winW-32)).Shrink(0).Children(func() {
+						a.buildLangSwitcher(c, pal)
+					})
 				})
 				a.buildShelfNavHorizontal(c, pal)
 			})
@@ -770,6 +786,7 @@ func (a *OverviewApp) buildNarrowLayout(c *ui.Context, pal Palette, winW float32
 }
 
 func (a *OverviewApp) buildSidebarHeader(c *ui.Context, pal Palette) {
+	ts := a.typeScale()
 	ui.Row(c).Padding(18, 16, 12, 16).Gap(11).AlignItems(ui.Center).Children(func() {
 		mark := ui.Box(c).Size(40, 40).Shrink(0).Radius(13).
 			Background(pal.Card).Border(1, pal.Line).
@@ -778,13 +795,13 @@ func (a *OverviewApp) buildSidebarHeader(c *ui.Context, pal Palette) {
 			if a.appIconSVG != nil {
 				ui.Image(c, a.appIconSVG).Size(32, 32).Fit(ui.Contain)
 			} else {
-				ui.Text(c, strings.ToUpper(a.snap.Meta.Hostname[:1])).Bold().FontSize(16).TextColor(pal.Caramel)
+				ui.Text(c, strings.ToUpper(a.snap.Meta.Hostname[:1])).Bold().FontSize(ts.BrandTitle()).TextColor(pal.Caramel)
 			}
 		})
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, a.snap.Meta.Hostname).FontSize(16).FontWeight(750).TextColor(pal.Ink).SingleLine()
+			ui.Text(c, a.snap.Meta.Hostname).FontSize(ts.BrandTitle()).FontWeight(750).TextColor(pal.Ink).SingleLine()
 			ui.Textf(c, "%s · %s", a.snap.Meta.System, a.snap.Meta.StateVersion).
-				Font("monospace").FontSize(11).TextColor(pal.Mute).SingleLine()
+				Font("monospace").FontSize(ts.Badge()).TextColor(pal.Mute).SingleLine()
 		})
 	})
 }
@@ -824,18 +841,20 @@ func (a *OverviewApp) buildViewSwitcher(c *ui.Context, pal Palette) {
 	row.Draw(func(p *ui.Painter, r ui.Rect) {
 		a.viewCaramel.Paint(p, r, pal.Caramel, sheen, c.Preferences().ReduceMotion)
 	})
+	ts := a.typeScale()
 	row.Children(func() {
 		for idx, it := range items {
 			mix := a.viewCaramel.TextMix(c, idx)
 			ink := pal.Mute.Mix(pal.CaramelInk, mix)
-			btn := applyFocusable(ui.Row(c.Key(string(it.mode))), pal).Grow(1).Height(34).Radius(999).Center().
+			btn := applyFocusable(ui.Row(c.Key(string(it.mode))), pal).Grow(1).
+				MinHeight(ts.Px(34)).Padding(ts.Px(6), ts.Px(12)).Radius(999).Center().
 				Cursor(ui.CursorPointer).Role(ui.RoleTab).Label(it.label).AccessSelected(idx == activeIdx)
 			if btn.Pressed() && idx != activeIdx {
 				btn.Opacity(0.72)
 			}
 			a.viewCaramel.RecordItem(c, idx, btn)
 			btn.Children(func() {
-				ui.Text(c, it.label).FontSize(13).FontWeight(700).TextColor(ink).SingleLine()
+				ui.Text(c, it.label).FontSize(ts.Nav()).FontWeight(700).TextColor(ink).SingleLine()
 			})
 			if btn.Clicked() {
 				a.viewMode = it.mode
@@ -864,18 +883,20 @@ func (a *OverviewApp) buildLangSwitcher(c *ui.Context, pal Palette) {
 	row.Draw(func(p *ui.Painter, r ui.Rect) {
 		a.langCaramel.Paint(p, r, pal.Soft, sheen, c.Preferences().ReduceMotion)
 	})
+	ts := a.typeScale()
 	row.Children(func() {
 		for idx, lang := range langs {
 			mix := a.langCaramel.TextMix(c, idx)
 			ink := pal.Mute.Mix(pal.SoftInk, mix)
-			btn := applyFocusable(ui.Row(c.Key("lang-"+lang.Code)), pal).Grow(1).Height(30).Padding(0, 10).Radius(999).Center().
+			btn := applyFocusable(ui.Row(c.Key("lang-"+lang.Code)), pal).Grow(1).
+				MinHeight(ts.Px(30)).Padding(ts.Px(5), ts.Px(10)).Radius(999).Center().
 				Cursor(ui.CursorPointer).Role(ui.RoleTab).Label(lang.Name).AccessSelected(idx == activeIdx)
 			if btn.Pressed() && idx != activeIdx {
 				btn.Opacity(0.72)
 			}
 			a.langCaramel.RecordItem(c, idx, btn)
 			btn.Children(func() {
-				ui.Text(c, lang.Name).FontSize(12).FontWeight(650).TextColor(ink).SingleLine()
+				ui.Text(c, lang.Name).FontSize(ts.Control()).FontWeight(650).TextColor(ink).SingleLine()
 			})
 			if btn.Clicked() {
 				a.setLocale(lang.Code)
@@ -886,7 +907,8 @@ func (a *OverviewApp) buildLangSwitcher(c *ui.Context, pal Palette) {
 
 // buildShelfNavVertical renders the vertical caramel scenario list in the sidebar.
 func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
-	ui.Text(c, a.t("nav.scenarios", nil)).FontSize(10.5).FontWeight(700).
+	ts := a.typeScale()
+	ui.Text(c, a.t("nav.scenarios", nil)).FontSize(ts.Micro()).FontWeight(700).
 		LetterSpacing(0.8).TextColor(pal.Dim).Padding(6, 10, 0, 10)
 
 	type shelfItem struct {
@@ -946,7 +968,7 @@ func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
 			ink := pal.Mute.Mix(pal.SoftInk, mix)
 			countInk := pal.Dim.Mix(pal.SoftInk, mix)
 
-			btn := applyFocusable(ui.Row(c.Key("shelf-"+s.id)), pal).Height(34).Padding(0, 10).Radius(12).
+			btn := applyFocusable(ui.Row(c.Key("shelf-"+s.id)), pal).MinHeight(ts.Px(34)).Padding(ts.Px(5), ts.Px(10)).Radius(12).
 				AlignItems(ui.Center).Gap(8).Cursor(ui.CursorPointer).Role(ui.RoleTab).Label(s.label).
 				AccessSelected(idx == activeIdx)
 			if btn.Hovered() && idx != activeIdx {
@@ -961,8 +983,8 @@ func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
 				if idx == activeIdx {
 					w = 700
 				}
-				ui.Text(c, s.label).FontSize(13).FontWeight(w).TextColor(ink).Grow(1).SingleLine()
-				ui.Textf(c, "%d", s.count).Font("monospace").FontSize(11).TextColor(countInk).SingleLine()
+				ui.Text(c, s.label).FontSize(ts.Nav()).FontWeight(w).TextColor(ink).Grow(1).SingleLine()
+				ui.Textf(c, "%d", s.count).Font("monospace").FontSize(ts.Badge()).TextColor(countInk).SingleLine()
 			})
 			if btn.Clicked() {
 				a.sectionID = s.id
@@ -1025,6 +1047,7 @@ func (a *OverviewApp) buildShelfNavHorizontal(c *ui.Context, pal Palette) {
 	row.Draw(func(p *ui.Painter, r ui.Rect) {
 		a.shelfCaramel.Paint(p, r, pal.Soft, sheen, c.Preferences().ReduceMotion)
 	})
+	ts := a.typeScale()
 	row.Children(func() {
 		for idx, s := range shelves {
 			mix := a.shelfCaramel.TextMix(c, idx)
@@ -1033,7 +1056,7 @@ func (a *OverviewApp) buildShelfNavHorizontal(c *ui.Context, pal Palette) {
 			if idx == activeIdx {
 				border = pal.Caramel.Alpha(0.35)
 			}
-			chip := applyFocusable(ui.Row(c.Key("hchip-"+s.id)), pal).Height(30).Padding(0, 11).Radius(999).
+			chip := applyFocusable(ui.Row(c.Key("hchip-"+s.id)), pal).MinHeight(ts.Px(30)).Padding(ts.Px(4), ts.Px(11)).Radius(999).
 				AlignItems(ui.Center).Gap(6).Border(1, border).
 				Cursor(ui.CursorPointer).Role(ui.RoleTab).Label(s.label).AccessSelected(idx == activeIdx)
 			if chip.Pressed() && idx != activeIdx {
@@ -1041,8 +1064,8 @@ func (a *OverviewApp) buildShelfNavHorizontal(c *ui.Context, pal Palette) {
 			}
 			a.shelfCaramel.RecordItem(c, idx, chip)
 			chip.Children(func() {
-				ui.Text(c, s.label).FontSize(12.5).FontWeight(650).TextColor(ink).SingleLine()
-				ui.Textf(c, "%d", s.count).Font("monospace").FontSize(10.5).TextColor(ink.Alpha(0.78)).SingleLine()
+				ui.Text(c, s.label).FontSize(ts.BodySmall()).FontWeight(650).TextColor(ink).SingleLine()
+				ui.Textf(c, "%d", s.count).Font("monospace").FontSize(ts.Micro()).TextColor(ink.Alpha(0.78)).SingleLine()
 			})
 			if chip.Clicked() {
 				a.sectionID = s.id
@@ -1053,45 +1076,48 @@ func (a *OverviewApp) buildShelfNavHorizontal(c *ui.Context, pal Palette) {
 }
 
 func (a *OverviewApp) buildTopBar(c *ui.Context, pal Palette, narrow bool) {
+	ts := a.typeScale()
 	// Top spacer keeps controls completely clear of the floating Caramel Island.
 	padX := float32(28)
 	if narrow {
 		padX = 16
 	}
-	ui.Column(c).Padding(54, padX, 12, padX).Gap(10).
+	topPad := 10 + float32(islandCompactHeight(float64(ts.Scale))) + 10
+	ui.Column(c).Padding(topPad, padX, 12, padX).Gap(10).
 		Background(pal.Bg).BorderWidth(0, 0, 1, 0).BorderColor(pal.Line).
 		Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
 				// Search box (never pudding-animated: inputs stay rock-solid).
 				sf := ui.SearchField(c.Key("search"), &a.query).
 					Placeholder(a.t("search.placeholder", nil)).
 					Label(a.t("search.placeholder", nil)).
-					Grow(1).MinWidth(160).MaxWidth(520).Radius(14)
+					Grow(1).MinWidth(min(ts.Px(160), 280)).MaxWidth(ts.Px(520)).Radius(14)
 				sf.Bind(&a.searchHandle)
 
-				ui.Spacer(c)
-
-				// Refresh utility button (tiny tier: gentle opacity fade, no wobble).
-				refLabel := a.t("toolbar.refresh", nil)
-				if a.refreshing {
-					refLabel = a.t("toolbar.refreshing", nil)
-				}
-				refBtn := a.tinyChipButton(c, pal, refLabel, a.refreshing)
-				if refBtn.Clicked() {
-					a.triggerRefresh(c, false)
-				}
-
-				if narrow {
-					themeBtn := a.tinyChipButton(c, pal, a.themeLabel(), false)
-					if themeBtn.Clicked() {
-						a.cycleTheme()
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
+					// Refresh utility button (tiny tier: gentle opacity fade, no wobble).
+					refLabel := a.t("toolbar.refresh", nil)
+					if a.refreshing {
+						refLabel = a.t("toolbar.refreshing", nil)
 					}
-				}
+					refBtn := a.tinyChipButton(c, pal, refLabel, a.refreshing)
+					if refBtn.Clicked() {
+						a.triggerRefresh(c, false)
+					}
+
+					if narrow {
+						themeBtn := a.tinyChipButton(c, pal, a.themeLabel(), false)
+						if themeBtn.Clicked() {
+							a.cycleTheme()
+						}
+					}
+				})
 			})
 		})
 }
 
 func (a *OverviewApp) tinyChipButton(c *ui.Context, pal Palette, label string, active bool) ui.Element {
+	ts := a.typeScale()
 	bg := pal.Card
 	ink := pal.Mute
 	border := pal.Line
@@ -1100,7 +1126,7 @@ func (a *OverviewApp) tinyChipButton(c *ui.Context, pal Palette, label string, a
 		ink = pal.SoftInk
 		border = pal.Caramel.Alpha(0.45)
 	}
-	btn := focusableButtonRow(c, pal, label).Height(32).Padding(0, 12).Radius(999).Center().
+	btn := focusableButtonRow(c, pal, label).MinHeight(ts.Px(32)).Padding(ts.Px(5), ts.Px(12)).Radius(999).Center().
 		Background(bg).Border(1, border).Shrink(0)
 	if btn.Hovered() && !active {
 		btn.Border(1, pal.LineHover)
@@ -1108,7 +1134,7 @@ func (a *OverviewApp) tinyChipButton(c *ui.Context, pal Palette, label string, a
 	}
 	applyTinyFade(btn)
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(12).FontWeight(650).TextColor(ink).SingleLine()
+		ui.Text(c, label).FontSize(ts.Control()).FontWeight(650).TextColor(ink).SingleLine()
 	})
 	return btn
 }
@@ -1135,23 +1161,27 @@ func (a *OverviewApp) buildMainScroll(c *ui.Context, pal Palette, availW float32
 }
 
 func (a *OverviewApp) buildOverviewContent(c *ui.Context, pal Palette, contentW float32) {
+	ts := a.typeScale()
 	sections, shown := a.filteredSections()
 
 	// Editorial Header
 	ui.Column(c).Gap(4).Children(func() {
-		ui.Text(c, a.t("overview.title", nil)).FontSize(28).FontWeight(800).
+		ui.Text(c, a.t("overview.title", nil)).FontSize(ts.PageTitle()).FontWeight(800).
 			LetterSpacing(-0.4).TextColor(pal.Ink)
 		ui.Text(c, a.t("overview.lead", map[string]any{
 			"count": a.snap.Meta.PackageCount,
 			"local": a.snap.Meta.LocalCount,
 			"host":  a.snap.Meta.Hostname,
-		})).FontSize(14).TextColor(pal.Mute)
+		})).FontSize(ts.Body()).TextColor(pal.Mute)
 	})
 
 	// 4 Pudding Metric Tiles
 	tileCols := 4
-	if contentW < 640 {
+	if contentW < ts.Px(640) {
 		tileCols = 2
+	}
+	if contentW < ts.Px(340) {
+		tileCols = 1
 	}
 	ui.Grid(c).Columns(tileCols).Gap(12).Children(func() {
 		a.metricTile(c, pal, "tile-pkgs", fmt.Sprint(a.snap.Meta.PackageCount), a.t("tile.packages", nil), false, false, func() {
@@ -1176,19 +1206,19 @@ func (a *OverviewApp) buildOverviewContent(c *ui.Context, pal Palette, contentW 
 
 	// Responsive card grid columns so cards never overflow horizontally.
 	cols := 3
-	if contentW < 920 {
+	if contentW < ts.Px(920) {
 		cols = 2
 	}
-	if contentW < 580 {
+	if contentW < ts.Px(580) {
 		cols = 1
 	}
 
 	for _, sec := range sections {
 		ui.Column(c.Key("sec-" + sec.ID)).Gap(12).Children(func() {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, a.t("sections."+sec.ID, nil)).FontSize(17).FontWeight(750).TextColor(pal.Ink)
+				ui.Text(c, a.t("sections."+sec.ID, nil)).FontSize(ts.SectionTitle()).FontWeight(750).TextColor(pal.Ink)
 				ui.Box(c).Padding(2, 9).Radius(999).Background(pal.Track).Children(func() {
-					ui.Textf(c, "%d", len(sec.Items)).Font("monospace").FontSize(11).FontWeight(650).TextColor(pal.Mute)
+					ui.Textf(c, "%d", len(sec.Items)).Font("monospace").FontSize(ts.Badge()).FontWeight(650).TextColor(pal.Mute)
 				})
 			})
 			ui.Grid(c).Columns(cols).Gap(12).Children(func() {
@@ -1204,11 +1234,12 @@ func (a *OverviewApp) buildOverviewContent(c *ui.Context, pal Palette, contentW 
 		ui.Text(c, a.t("foot.packages", map[string]any{
 			"hm":     a.snap.Meta.HomeManagerRev,
 			"system": a.snap.Meta.System,
-		})).Font("monospace").FontSize(11.5).TextColor(pal.Dim)
+		})).Font("monospace").FontSize(ts.Caption()).TextColor(pal.Dim)
 	})
 }
 
 func (a *OverviewApp) metricTile(c *ui.Context, pal Palette, key, value, label string, accent, active bool, onClick func()) {
+	ts := a.typeScale()
 	bg := pal.Card
 	if accent {
 		bg = pal.Pudding
@@ -1228,8 +1259,8 @@ func (a *OverviewApp) metricTile(c *ui.Context, pal Palette, key, value, label s
 	}
 	applyPudding(c, tile, 0.60)
 	tile.Children(func() {
-		ui.Text(c, value).FontSize(24).FontWeight(800).LetterSpacing(-0.4).TextColor(pal.Ink).SingleLine()
-		ui.Text(c, label).FontSize(11.5).FontWeight(650).LetterSpacing(0.4).TextColor(pal.Mute).SingleLine()
+		ui.Text(c, value).FontSize(ts.MetricValue()).FontWeight(800).LetterSpacing(-0.4).TextColor(pal.Ink).SingleLine()
+		ui.Text(c, label).FontSize(ts.Caption()).FontWeight(650).LetterSpacing(0.4).TextColor(pal.Mute)
 	})
 	if tile.Clicked() && onClick != nil {
 		onClick()
@@ -1237,6 +1268,7 @@ func (a *OverviewApp) metricTile(c *ui.Context, pal Palette, key, value, label s
 }
 
 func (a *OverviewApp) buildPackageCard(c *ui.Context, pal Palette, pkg Package) {
+	ts := a.typeScale()
 	borderColor := pal.Line
 	if pkg.Local {
 		borderColor = pal.LocalLine
@@ -1269,36 +1301,36 @@ func (a *OverviewApp) buildPackageCard(c *ui.Context, pal Palette, pkg Package) 
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(5).Children(func() {
 			// Name + Version + Local badge
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Text(c, pkg.Pname).FontSize(14.5).FontWeight(700).TextColor(pal.Ink).SingleLine()
+				ui.Text(c, pkg.Pname).FontSize(ts.CardTitle()).FontWeight(700).TextColor(pal.Ink)
 				if v := strVal(pkg.Version); v != "" {
 					ui.Box(c).Padding(1, 7).Radius(7).Background(pal.Track).Children(func() {
-						ui.Text(c, v).Font("monospace").FontSize(10.5).TextColor(pal.Mute).SingleLine()
+						ui.Text(c, v).Font("monospace").FontSize(ts.Micro()).TextColor(pal.Mute).SingleLine()
 					})
 				}
 				if pkg.Local {
 					ui.Box(c).Padding(1, 7).Radius(7).Background(pal.LocalWash).Children(func() {
-						ui.Text(c, a.t("card.thisRepo", nil)).FontSize(10.5).FontWeight(700).TextColor(pal.Local).SingleLine()
+						ui.Text(c, a.t("card.thisRepo", nil)).FontSize(ts.Micro()).FontWeight(700).TextColor(pal.Local).SingleLine()
 					})
 				}
 			})
 
 			// Description (2 lines max)
-			ui.Text(c, a.cachedPkgDescription(pkg)).FontSize(12.5).LineHeight(1.42).TextColor(pal.Mute).MaxLines(2)
+			ui.Text(c, a.cachedPkgDescription(pkg)).FontSize(ts.BodySmall()).LineHeight(1.42).TextColor(pal.Mute).MaxLines(2)
 
 			// Footer: homepage + license
 			hp := strVal(pkg.Homepage)
 			lic := strings.Join(pkg.License, ", ")
 			if hp != "" || lic != "" {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Wrap().Children(func() {
 					if hp != "" {
-						ui.Text(c, trimHomepage(hp)).Font("monospace").FontSize(10.5).
+						ui.Text(c, trimHomepage(hp)).Font("monospace").FontSize(ts.Micro()).
 							TextColor(pal.SoftInk).SingleLine().Shrink(1)
 					}
 					if hp != "" && lic != "" {
-						ui.Text(c, "·").FontSize(10.5).TextColor(pal.Dim)
+						ui.Text(c, "·").FontSize(ts.Micro()).TextColor(pal.Dim)
 					}
 					if lic != "" {
-						ui.Text(c, lic).Font("monospace").FontSize(10.5).
+						ui.Text(c, lic).Font("monospace").FontSize(ts.Micro()).
 							TextColor(pal.Dim).SingleLine().Shrink(1)
 					}
 				})
@@ -1324,19 +1356,22 @@ func (a *OverviewApp) renderPackageIcon(c *ui.Context, pal Palette, pkg Package,
 			return
 		}
 	}
-	ui.Text(c, monogramFor(pkg.Pname)).Font("monospace").FontSize(size * 0.44).FontWeight(750).TextColor(pal.Caramel)
+	ts := a.typeScale()
+	ui.Text(c, monogramFor(pkg.Pname)).Font("monospace").FontSize(ts.Monogram(size)).FontWeight(750).TextColor(pal.Caramel)
 }
 
 func (a *OverviewApp) buildEmptyState(c *ui.Context, pal Palette, msg string) {
+	ts := a.typeScale()
 	ui.Column(c).Padding(36, 24).Gap(14).Radius(24).
 		Background(pal.Card).Border(1, pal.Line).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, msg).FontSize(15).FontWeight(600).TextColor(pal.Mute)
+		ui.Text(c, msg).FontSize(ts.PanelTitle()).FontWeight(600).TextColor(pal.Mute)
 		if a.query != "" || a.localOnly || a.sectionID != "" {
-			resetBtn := focusableButtonRow(c.Key("reset-filters"), pal, a.t("empty.reset", nil)).Height(38).Padding(0, 18).Radius(14).
+			resetBtn := focusableButtonRow(c.Key("reset-filters"), pal, a.t("empty.reset", nil)).
+				MinHeight(ts.Px(38)).Padding(ts.Px(8), ts.Px(18)).Radius(14).
 				Background(pal.Caramel).Center()
 			applyPudding(c, resetBtn, 0.55)
 			resetBtn.Children(func() {
-				ui.Text(c, a.t("empty.reset", nil)).FontSize(13.5).FontWeight(700).TextColor(pal.CaramelInk)
+				ui.Text(c, a.t("empty.reset", nil)).FontSize(ts.Action()).FontWeight(700).TextColor(pal.CaramelInk)
 			})
 			if resetBtn.Clicked() {
 				a.query = ""
@@ -1679,13 +1714,14 @@ func (a *OverviewApp) filteredSettingsPanels() []settingPanel {
 }
 
 func (a *OverviewApp) buildSettingsContent(c *ui.Context, pal Palette, contentW float32) {
+	ts := a.typeScale()
 	panels := a.filteredSettingsPanels()
-	narrowRows := contentW < 580
+	narrowRows := contentW < ts.Px(580)
 
 	ui.Column(c).Gap(4).Children(func() {
-		ui.Text(c, a.t("settings.title", nil)).FontSize(28).FontWeight(800).
+		ui.Text(c, a.t("settings.title", nil)).FontSize(ts.PageTitle()).FontWeight(800).
 			LetterSpacing(-0.4).TextColor(pal.Ink)
-		ui.Text(c, a.t("settings.lead", nil)).FontSize(14).TextColor(pal.Mute)
+		ui.Text(c, a.t("settings.lead", nil)).FontSize(ts.Body()).TextColor(pal.Mute)
 	})
 
 	if len(panels) == 0 {
@@ -1708,10 +1744,10 @@ func (a *OverviewApp) buildSettingsContent(c *ui.Context, pal Palette, contentW 
 
 	for _, grp := range groups {
 		ui.Column(c.Key("set-grp-" + grp.id)).Gap(12).Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, a.t("sections."+grp.id, nil)).FontSize(17).FontWeight(750).TextColor(pal.Ink)
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Text(c, a.t("sections."+grp.id, nil)).FontSize(ts.SectionTitle()).FontWeight(750).TextColor(pal.Ink)
 				ui.Box(c).Padding(2, 9).Radius(999).Background(pal.Track).Children(func() {
-					ui.Text(c, "modules/"+grp.id).Font("monospace").FontSize(11).FontWeight(650).TextColor(pal.Mute)
+					ui.Text(c, "modules/"+grp.id).Font("monospace").FontSize(ts.Badge()).FontWeight(650).TextColor(pal.Mute)
 				})
 			})
 
@@ -1730,13 +1766,13 @@ func (a *OverviewApp) buildSettingsContent(c *ui.Context, pal Palette, contentW 
 					Shadow(0, 10, 22, -14, pal.Shadow).Clip().
 					Children(func() {
 						// Panel Header
-						ui.Row(c).Padding(13, 18).Gap(10).AlignItems(ui.Center).
+						ui.Row(c).Padding(13, 18).Gap(10).AlignItems(ui.Center).Wrap().
 							BorderWidth(0, 0, 1, 0).BorderColor(pal.Line).Children(func() {
 							ui.Box(c).Size(8, 8).Radius(4).Background(pal.Local).Shrink(0)
-							ui.Text(c, title).FontSize(15).FontWeight(750).TextColor(pal.Ink)
+							ui.Text(c, title).FontSize(ts.PanelTitle()).FontWeight(750).TextColor(pal.Ink)
 							ui.Spacer(c)
 							ui.Box(c).Padding(2, 9).Radius(8).Background(pal.Track).Children(func() {
-								ui.Text(c, tag).Font("monospace").FontSize(11).TextColor(pal.Mute)
+								ui.Text(c, tag).Font("monospace").FontSize(ts.Badge()).TextColor(pal.Mute)
 							})
 						})
 
@@ -1753,14 +1789,14 @@ func (a *OverviewApp) buildSettingsContent(c *ui.Context, pal Palette, contentW 
 							if narrowRows {
 								ui.Column(c.Key(r.Key)).Padding(10, 18).Gap(4).
 									BorderWidth(0, 0, bw, 0).BorderColor(pal.Line).Children(func() {
-									ui.Text(c, rowLabel).Font("monospace").FontSize(12).TextColor(pal.Mute)
+									ui.Text(c, rowLabel).Font("monospace").FontSize(ts.Control()).TextColor(pal.Mute)
 									a.renderSettingValue(c, pal, r)
 								})
 							} else {
 								ui.Row(c.Key(r.Key)).Padding(10, 18).Gap(16).AlignItems(ui.Start).
 									BorderWidth(0, 0, bw, 0).BorderColor(pal.Line).Children(func() {
-									ui.Text(c, rowLabel).Width(210).Shrink(0).
-										Font("monospace").FontSize(12.5).TextColor(pal.Mute)
+									ui.Text(c, rowLabel).Width(ts.Px(210)).Shrink(0).
+										Font("monospace").FontSize(ts.BodySmall()).TextColor(pal.Mute)
 									ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 										a.renderSettingValue(c, pal, r)
 									})
@@ -1773,17 +1809,18 @@ func (a *OverviewApp) buildSettingsContent(c *ui.Context, pal Palette, contentW 
 	}
 
 	ui.Box(c).Padding(16, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.Line).Children(func() {
-		ui.Text(c, a.t("foot.settings", nil)).Font("monospace").FontSize(11.5).TextColor(pal.Dim)
+		ui.Text(c, a.t("foot.settings", nil)).Font("monospace").FontSize(ts.Caption()).TextColor(pal.Dim)
 	})
 }
 
 func (a *OverviewApp) renderSettingValue(c *ui.Context, pal Palette, r settingRow) {
+	ts := a.typeScale()
 	switch x := r.Value.(type) {
 	case codeValue:
 		body, lineCount := r.codeBody, r.codeLines
 		// Collapsible script block: intentionally NOT pudding-animated (Pitfall #9).
 		ui.Column(c).Gap(8).Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
 				marker := "▸ "
 				if a.fishCodeOpen {
 					marker = "▾ "
@@ -1793,7 +1830,7 @@ func (a *OverviewApp) renderSettingValue(c *ui.Context, pal Palette, r settingRo
 				applyTinyFade(toggle)
 				toggle.Children(func() {
 					ui.Text(c, marker+a.t("card.lines", map[string]any{"n": lineCount})).
-						FontSize(12).FontWeight(650).TextColor(pal.SoftInk)
+						FontSize(ts.Control()).FontWeight(650).TextColor(pal.SoftInk)
 				})
 				if toggle.Clicked() {
 					a.fishCodeOpen = !a.fishCodeOpen
@@ -1808,7 +1845,7 @@ func (a *OverviewApp) renderSettingValue(c *ui.Context, pal Palette, r settingRo
 			if a.fishCodeOpen {
 				ui.Box(c).Padding(12, 14).Radius(14).Background(pal.Bg).Border(1, pal.Line).
 					Selectable().Children(func() {
-					ui.Text(c, body).Font("monospace").FontSize(11.5).LineHeight(1.48).TextColor(pal.Ink)
+					ui.Text(c, body).Font("monospace").FontSize(ts.Caption()).LineHeight(1.48).TextColor(pal.Ink)
 				})
 			}
 		})
@@ -1820,7 +1857,7 @@ func (a *OverviewApp) renderSettingValue(c *ui.Context, pal Palette, r settingRo
 			color = pal.Local
 			label = a.t("value.on", nil)
 		}
-		ui.Text(c, label).FontSize(13).FontWeight(700).TextColor(color)
+		ui.Text(c, label).FontSize(ts.Nav()).FontWeight(700).TextColor(color)
 
 	case []string, []any, map[string]string, map[string]any:
 		a.renderInlineTags(c, pal, r.tags)
@@ -1829,7 +1866,7 @@ func (a *OverviewApp) renderSettingValue(c *ui.Context, pal Palette, r settingRo
 		btn := focusableButtonBox(c.Key("val-"+r.Key), pal, r.scalarText).Radius(6)
 		applyTinyFade(btn)
 		btn.Children(func() {
-			ui.Text(c, r.scalarText).Font("monospace").FontSize(12.5).TextColor(pal.Ink)
+			ui.Text(c, r.scalarText).Font("monospace").FontSize(ts.BodySmall()).TextColor(pal.Ink)
 		})
 		if btn.Clicked() {
 			a.copyAndFlash(c, r.scalarRaw)
@@ -1856,6 +1893,7 @@ func formatAnyCompact(v any) string {
 }
 
 func (a *OverviewApp) renderInlineTags(c *ui.Context, pal Palette, items []settingTag) {
+	ts := a.typeScale()
 	ui.Row(c).Gap(6).Wrap().Children(func() {
 		for idx, item := range items {
 			tag := focusableButtonBox(c.Key(fmt.Sprintf("tag-%d", idx)), pal, item.pretty).Padding(3, 9).Radius(9).
@@ -1865,7 +1903,7 @@ func (a *OverviewApp) renderInlineTags(c *ui.Context, pal Palette, items []setti
 			}
 			applyTinyFade(tag)
 			tag.Children(func() {
-				ui.Text(c, item.pretty).Font("monospace").FontSize(11.5).TextColor(pal.Ink)
+				ui.Text(c, item.pretty).Font("monospace").FontSize(ts.Caption()).TextColor(pal.Ink)
 			})
 			if tag.Clicked() {
 				a.copyAndFlash(c, item.raw)
@@ -1877,6 +1915,10 @@ func (a *OverviewApp) renderInlineTags(c *ui.Context, pal Palette, items []setti
 // buildIslandOverlay renders the floating top-center CaramelIsland driven by
 // three analytical damped springs (real W/H/R — never scaled!).
 func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float32) {
+	ts := a.typeScale()
+	_, winH := c.Size()
+	scaleChanged := a.island.SyncScale(c, ts.Scale, winW, winH)
+
 	// Keep idle bean width neatly sized to current filter/host text.
 	var pillText string
 	var pillRight string
@@ -1898,16 +1940,13 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 	}
 
 	if !a.island.expanded && a.island.noticeText == "" {
-		wantW := float64(len([]rune(pillText+pillRight))*8 + 78)
-		if wantW < 184 {
-			wantW = 184
-		}
-		if wantW > 290 {
-			wantW = 290
-		}
-		if a.island.phase == islandStill && (wantW < a.island.final.W-6 || wantW > a.island.final.W+6) {
-			a.island.bean.W = wantW
-			a.island.To(islandShape{W: wantW, H: 34, R: 17}, false, c.Preferences().ReduceMotion, c.Now())
+		scale := float64(ts.Scale)
+		wantW := islandCompactWidth(pillText+pillRight, scale, winW)
+		wantH := islandCompactHeight(scale)
+		wantR := islandCompactRadius(scale)
+		if scaleChanged || (a.island.phase == islandStill && (wantW < a.island.final.W-6 || wantW > a.island.final.W+6 || wantH != a.island.final.H)) {
+			a.island.bean = islandShape{W: wantW, H: wantH, R: wantR}
+			a.island.To(a.island.bean, false, c.Preferences().ReduceMotion || scaleChanged, c.Now())
 		}
 	}
 
@@ -1939,10 +1978,10 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 						dotColor = pal.Local
 					}
 					ui.Box(c).Size(8, 8).Radius(4).Background(dotColor).Shrink(0)
-					ui.Text(c, pillText).FontSize(12.5).FontWeight(700).TextColor(pal.IslandInk).SingleLine()
+					ui.Text(c, pillText).FontSize(ts.BodySmall()).FontWeight(700).TextColor(pal.IslandInk).SingleLine()
 					if pillRight != "" {
 						ui.Spacer(c)
-						ui.Text(c, pillRight).Font("monospace").FontSize(12).FontWeight(700).
+						ui.Text(c, pillRight).Font("monospace").FontSize(ts.Control()).FontWeight(700).
 							TextColor(pal.IslandGold).SingleLine()
 					}
 				})
@@ -1970,15 +2009,15 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Size(10, 10).Radius(5).Background(pal.IslandGold).Shrink(0)
 					ui.Textf(c, "%s · %s", a.snap.Meta.Hostname, a.snap.Meta.StateVersion).
-						FontSize(15).FontWeight(800).TextColor(pal.IslandInk).SingleLine()
+						FontSize(ts.PanelTitle()).FontWeight(800).TextColor(pal.IslandInk).SingleLine()
 					ui.Spacer(c)
 					ui.Textf(c, "nix %s", a.snap.Meta.NixpkgsRev).
-						Font("monospace").FontSize(11).TextColor(pal.IslandGold).SingleLine()
+						Font("monospace").FontSize(ts.Badge()).TextColor(pal.IslandGold).SingleLine()
 				})
 				ui.Text(c, a.t("island.localRatio", map[string]any{
 					"local": a.snap.Meta.LocalCount,
 					"count": a.snap.Meta.PackageCount,
-				})+" · "+snapSub).FontSize(12).TextColor(pal.IslandMute).SingleLine()
+				})+" · "+snapSub).FontSize(ts.Control()).TextColor(pal.IslandMute)
 
 				// Caramel progress bar showing local derivations share
 				ui.Box(c).Height(6).FillWidth().Radius(9).Background(pal.IslandBar).Clip().Children(func() {
@@ -1989,11 +2028,11 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					ref := focusableButtonRow(c.Key("isl-refresh"), pal, a.t("island.refreshNow", nil)).
-						Height(32).Padding(0, 14).Radius(999).
+						MinHeight(ts.Px(32)).Padding(ts.Px(5), ts.Px(14)).Radius(999).
 						Background(pal.Caramel).Center().AutoFocus()
 					applyTinyFade(ref)
 					ref.Children(func() {
-						ui.Text(c, a.t("island.refreshNow", nil)).FontSize(12).FontWeight(750).TextColor(pal.CaramelInk)
+						ui.Text(c, a.t("island.refreshNow", nil)).FontSize(ts.Control()).FontWeight(750).TextColor(pal.CaramelInk)
 					})
 					if ref.Clicked() {
 						a.triggerRefresh(c, false)
@@ -2002,11 +2041,11 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 					ui.Spacer(c)
 
 					cls := focusableButtonRow(c.Key("isl-close"), pal, a.t("island.close", nil)).
-						Height(32).Padding(0, 12).Radius(999).
+						MinHeight(ts.Px(32)).Padding(ts.Px(5), ts.Px(12)).Radius(999).
 						Background(pal.IslandBar).Center()
 					applyTinyFade(cls)
 					cls.Children(func() {
-						ui.Text(c, a.t("island.close", nil)).FontSize(12).FontWeight(650).TextColor(pal.IslandMute)
+						ui.Text(c, a.t("island.close", nil)).FontSize(ts.Control()).FontWeight(650).TextColor(pal.IslandMute)
 					})
 					if cls.Clicked() {
 						a.closeIsland(c)
@@ -2024,6 +2063,7 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 // buildDetailSheet renders the Package Detail Sheet with Caramel Pudding's
 // `cp-pop` 580ms elastic pop-up entrance.
 func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32) {
+	ts := a.typeScale()
 	pkg := *a.selectedPkg
 
 	var op, dy, sx, sy float32 = 1, 0, 1, 1
@@ -2036,7 +2076,7 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 		}
 	}
 
-	sheetW := min(float32(520), winW-32)
+	sheetW := min(ts.Px(520), winW-32)
 
 	ui.Overlay(c, func() {
 		scrim := ui.Column(c.Key("detail-scrim")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
@@ -2060,20 +2100,20 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 						a.renderPackageIcon(c, pal, pkg, 44)
 					})
 					ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-						ui.Text(c, pkg.Pname).FontSize(22).FontWeight(800).TextColor(pal.Ink).SingleLine()
+						ui.Text(c, pkg.Pname).FontSize(ts.SheetTitle()).FontWeight(800).TextColor(pal.Ink)
 						ui.Row(c).Gap(6).Wrap().Children(func() {
 							if v := strVal(pkg.Version); v != "" {
 								ui.Box(c).Padding(2, 9).Radius(999).Background(pal.Track).Children(func() {
-									ui.Text(c, v).Font("monospace").FontSize(11.5).TextColor(pal.Mute)
+									ui.Text(c, v).Font("monospace").FontSize(ts.Caption()).TextColor(pal.Mute)
 								})
 							}
 							if pkg.Local {
 								ui.Box(c).Padding(2, 9).Radius(999).Background(pal.LocalWash).Children(func() {
-									ui.Text(c, a.t("detail.sourceLocal", nil)).FontSize(11.5).FontWeight(700).TextColor(pal.Local)
+									ui.Text(c, a.t("detail.sourceLocal", nil)).FontSize(ts.Caption()).FontWeight(700).TextColor(pal.Local)
 								})
 							} else {
 								ui.Box(c).Padding(2, 9).Radius(999).Background(pal.Soft).Children(func() {
-									ui.Text(c, a.t("detail.sourceNixpkgs", nil)).FontSize(11.5).FontWeight(650).TextColor(pal.SoftInk)
+									ui.Text(c, a.t("detail.sourceNixpkgs", nil)).FontSize(ts.Caption()).FontWeight(650).TextColor(pal.SoftInk)
 								})
 							}
 						})
@@ -2081,17 +2121,18 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 				})
 
 				// Full untruncated description
-				ui.Text(c, a.describe(pkg)).FontSize(14).LineHeight(1.55).TextColor(pal.Ink).Selectable()
+				ui.Text(c, a.describe(pkg)).FontSize(ts.Body()).LineHeight(1.55).TextColor(pal.Ink).Selectable()
 
 				// Metadata table well
+				labelW := min(ts.Px(84), sheetW*0.32)
 				ui.Column(c).Padding(12, 14).Gap(8).Radius(18).Background(pal.Bg).Border(1, pal.Line).Children(func() {
 					metaRow := func(label, val string) {
 						if val == "" {
 							return
 						}
 						ui.Row(c).Gap(12).AlignItems(ui.Start).Children(func() {
-							ui.Text(c, label).Width(84).Shrink(0).FontSize(12).TextColor(pal.Mute)
-							ui.Text(c, val).Font("monospace").FontSize(12).TextColor(pal.Ink).Grow(1).Selectable()
+							ui.Text(c, label).Width(labelW).Shrink(0).FontSize(ts.Control()).TextColor(pal.Mute)
+							ui.Text(c, val).Font("monospace").FontSize(ts.Control()).TextColor(pal.Ink).Grow(1).Selectable()
 						})
 					}
 					metaRow(a.t("detail.section", nil), a.t("sections."+pkg.Section, nil))
@@ -2101,17 +2142,17 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 				})
 
 				// Big tactile action buttons (Pudding tier!)
-				ui.Row(c).Gap(10).Children(func() {
+				ui.Row(c).Gap(10).Wrap().Children(func() {
 					hp := strVal(pkg.Homepage)
 					hasHomepage := isSafeHomepageURL(hp)
 					if hasHomepage {
 						openBtn := focusableButtonRow(c.Key("sheet-open"), pal, a.t("detail.openHomepage", nil)).
-							Grow(1).Height(44).Radius(16).
+							Grow(1).MinHeight(ts.Px(44)).Padding(ts.Px(8), ts.Px(16)).Radius(16).
 							Background(pal.Caramel).Shadow(0, 10, 20, -10, pal.CarShadow).
 							Center().AutoFocus()
 						applyPudding(c, openBtn, 0.65)
 						openBtn.Children(func() {
-							ui.Text(c, a.t("detail.openHomepage", nil)).FontSize(14).FontWeight(750).TextColor(pal.CaramelInk)
+							ui.Text(c, a.t("detail.openHomepage", nil)).FontSize(ts.Body()).FontWeight(750).TextColor(pal.CaramelInk)
 						})
 						if openBtn.Clicked() {
 							a.openURLAndFlash(c, hp)
@@ -2119,25 +2160,25 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 					}
 
 					copyBtn := focusableButtonRow(c.Key("sheet-copy"), pal, a.t("detail.copyName", nil)).
-						Grow(1).Height(44).Radius(16).
+						Grow(1).MinHeight(ts.Px(44)).Padding(ts.Px(8), ts.Px(16)).Radius(16).
 						Background(pal.Track).Center()
 					if !hasHomepage {
 						copyBtn.AutoFocus()
 					}
 					applyPudding(c, copyBtn, 0.55)
 					copyBtn.Children(func() {
-						ui.Text(c, a.t("detail.copyName", nil)).FontSize(14).FontWeight(700).TextColor(pal.Ink)
+						ui.Text(c, a.t("detail.copyName", nil)).FontSize(ts.Body()).FontWeight(700).TextColor(pal.Ink)
 					})
 					if copyBtn.Clicked() {
 						a.copyAndFlash(c, pkg.Pname)
 					}
 
 					closeBtn := focusableButtonRow(c.Key("sheet-close"), pal, a.t("detail.close", nil)).
-						Height(44).Padding(0, 18).Radius(16).
+						MinHeight(ts.Px(44)).Padding(ts.Px(8), ts.Px(18)).Radius(16).
 						Background(pal.Soft).Center()
 					applyPudding(c, closeBtn, 0.55)
 					closeBtn.Children(func() {
-						ui.Text(c, a.t("detail.close", nil)).FontSize(14).FontWeight(700).TextColor(pal.SoftInk)
+						ui.Text(c, a.t("detail.close", nil)).FontSize(ts.Body()).FontWeight(700).TextColor(pal.SoftInk)
 					})
 					if closeBtn.Clicked() {
 						a.closeDetailSheet(c)
@@ -2155,11 +2196,12 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 // buildContextMenu renders Caramel Pudding's `cp-menu` context menu growing
 // from the pointer's origin on right-click.
 func (a *OverviewApp) buildContextMenu(c *ui.Context, pal Palette, winW float32) {
+	ts := a.typeScale()
 	pkg := *a.menuPkg
 	_, winH := c.Size()
 
-	const menuW = float32(196)
-	const menuH = float32(168)
+	menuW := min(ts.Px(196), winW-24)
+	menuH := ts.Px(168)
 	x := a.menuX
 	y := a.menuY
 	if x+menuW > winW-12 {
@@ -2195,7 +2237,7 @@ func (a *OverviewApp) buildContextMenu(c *ui.Context, pal Palette, winW float32)
 
 		firstItem := true
 		item := func(key, label string, onClick func()) {
-			row := applyFocusable(ui.Row(c.Key("mi-"+key)), pal).Height(36).Padding(0, 12).Radius(12).
+			row := applyFocusable(ui.Row(c.Key("mi-"+key)), pal).MinHeight(ts.Px(36)).Padding(ts.Px(6), ts.Px(12)).Radius(12).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Role(ui.RoleMenuItem).Label(label)
 			if firstItem {
 				row.AutoFocus()
@@ -2206,7 +2248,7 @@ func (a *OverviewApp) buildContextMenu(c *ui.Context, pal Palette, winW float32)
 			}
 			applyTinyFade(row)
 			row.Children(func() {
-				ui.Text(c, label).FontSize(13.5).FontWeight(600).TextColor(pal.Ink)
+				ui.Text(c, label).FontSize(ts.Action()).FontWeight(600).TextColor(pal.Ink)
 			})
 			if row.Clicked() {
 				onClick()
