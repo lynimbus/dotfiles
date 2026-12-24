@@ -2,8 +2,8 @@
 -- Editorial Telemetry Plate (FIG. 03 // TELEMETRY).
 -- Directly echoes the FIG. 03 spectrum bar charts in both wallpapers.
 
-local MONO_FONT = "JetBrainsMono NF"
-local SERIF_FONT = "Liberation Serif"
+local theme = require("./theme")
+
 local HISTORY_LEN = 10
 local BAR_MAX_HEIGHT = 22
 
@@ -31,10 +31,15 @@ end
 local function spectrumBars(keyPrefix: string, values: { number }, role: string)
   local bars = {}
   local count = #values
+  local historySpan = math.max(1, count - 1)
+  local alphaRange = theme.tokens.spectrumHistoryMaxAlpha - theme.tokens.spectrumMinAlpha
   for i = 1, count do
     local pct = values[i]
     local bh = math.max(2, math.floor((pct / 100.0) * BAR_MAX_HEIGHT + 0.5))
-    local alpha = if i == count then 0.95 else (0.45 + 0.35 * (i / count))
+    local alpha = if i == count
+      then theme.tokens.spectrumLatestAlpha
+      else theme.tokens.spectrumMinAlpha + alphaRange * ((i - 1) / historySpan)
+    local fill = if alpha >= 1.0 then role else string.format("%s/%.2f", role, alpha)
     table.insert(
       bars,
       ui.row({
@@ -42,12 +47,12 @@ local function spectrumBars(keyPrefix: string, values: { number }, role: string)
         width = 4,
         height = bh,
         radius = 1,
-        fill = string.format("%s/%.2f", role, alpha),
+        fill = fill,
       }, {})
     )
   end
 
-  return meterContainer(bars, role .. "/0.35")
+  return meterContainer(bars, theme.tokens.meterBaseline)
 end
 
 local function diskMeter(diskPct: number, role: string)
@@ -64,19 +69,19 @@ local function diskMeter(diskPct: number, role: string)
         width = 4,
         height = bh,
         radius = 1,
-        fill = if filled then (role .. "/0.88") else "outline_variant/0.38",
+        fill = if filled then role else theme.tokens.meterUnfilled,
       }, {})
     )
   end
 
-  return meterContainer(bars, "outline_variant/0.40")
+  return meterContainer(bars, theme.tokens.meterBaseline)
 end
 
 local function metricColumn(key: string, title: string, pct: number, role: string, meterNode: any)
   return ui.column({ key = key, flexGrow = 1, gap = 2, align = "start" }, {
     ui.label({
       text = title,
-      fontFamily = MONO_FONT,
+      fontFamily = theme.fonts.mono,
       fontSize = 9.5,
       fontWeight = "bold",
       color = role,
@@ -84,61 +89,43 @@ local function metricColumn(key: string, title: string, pct: number, role: strin
     ui.row({ align = "end", gap = 1 }, {
       ui.label({
         text = tostring(pct),
-        fontFamily = SERIF_FONT,
+        fontFamily = theme.fonts.serif,
         fontSize = 22,
         fontWeight = "bold",
-        color = "on_surface",
+        color = theme.tokens.textPrimary,
       }),
       ui.label({
         text = "%",
-        fontFamily = SERIF_FONT,
+        fontFamily = theme.fonts.serif,
         fontSize = 12,
         fontWeight = "medium",
-        color = "on_surface_variant/0.82",
+        color = theme.tokens.textSecondary,
       }),
     }),
     meterNode,
   })
 end
 
-local function headerRow()
-  return ui.row({ justify = "space_between", align = "center" }, {
-    ui.row({ gap = 6, align = "center" }, {
-      ui.label({
-        text = "FIG. 03",
-        fontFamily = MONO_FONT,
-        fontSize = 9.5,
-        fontWeight = "bold",
-        color = "primary",
-      }),
-      ui.label({
-        text = "// TELEMETRY",
-        fontFamily = MONO_FONT,
-        fontSize = 9.5,
-        fontWeight = "medium",
-        color = "on_surface_variant/0.82",
-      }),
-    }),
-    ui.row({ gap = 5, align = "center" }, {
-      ui.row({
-        width = 5,
-        height = 5,
-        radius = 999,
-        fill = "primary",
-      }, {}),
-      ui.label({
-        text = "LIVE",
-        fontFamily = MONO_FONT,
-        fontSize = 9,
-        fontWeight = "medium",
-        color = "on_surface_variant/0.72",
-      }),
+local function liveBadge()
+  return ui.row({ gap = 5, align = "center" }, {
+    ui.row({
+      width = 5,
+      height = 5,
+      radius = 999,
+      fill = theme.tokens.accentPrimary,
+    }, {}),
+    ui.label({
+      text = "LIVE",
+      fontFamily = theme.fonts.mono,
+      fontSize = 9,
+      fontWeight = "medium",
+      color = theme.tokens.textSecondary,
     }),
   })
 end
 
 local function columnDivider()
-  return ui.row({ width = 1, height = 64, fill = "outline_variant/0.28" }, {})
+  return theme.divider(1, 64)
 end
 
 local function render()
@@ -159,30 +146,41 @@ local function render()
   pushSample(cpuHist, cpuPct)
   pushSample(ramHist, ramPct)
 
-  desktopWidget.render(ui.column({
+  desktopWidget.render(theme.cardShell({
     width = 316,
     height = 116,
     paddingH = 14,
     paddingV = 10,
     gap = 6,
-    radius = 6,
-    fill = "surface/0.86",
-    border = "outline_variant/0.58",
-    borderWidth = 1,
     justify = "space_between",
   }, {
-    headerRow(),
-    ui.row({
-      height = 1,
-      fill = "outline_variant/0.38",
-    }, {}),
+    theme.headerRow("FIG. 03", "// TELEMETRY", liveBadge()),
+    theme.divider(),
     -- Three synchronized telemetry columns
     ui.row({ gap = 10, align = "end" }, {
-      metricColumn("cpu", "CPU", cpuPct, "primary", spectrumBars("cpub", cpuHist, "primary")),
+      metricColumn(
+        "cpu",
+        "CPU",
+        cpuPct,
+        theme.tokens.accentPrimary,
+        spectrumBars("cpub", cpuHist, theme.tokens.accentPrimary)
+      ),
       columnDivider(),
-      metricColumn("ram", "RAM", ramPct, "secondary", spectrumBars("ramb", ramHist, "secondary")),
+      metricColumn(
+        "ram",
+        "RAM",
+        ramPct,
+        theme.tokens.accentSecondary,
+        spectrumBars("ramb", ramHist, theme.tokens.accentSecondary)
+      ),
       columnDivider(),
-      metricColumn("disk", "DISK", diskPct, "tertiary", diskMeter(diskPct, "tertiary")),
+      metricColumn(
+        "disk",
+        "DISK",
+        diskPct,
+        theme.tokens.accentTertiary,
+        diskMeter(diskPct, theme.tokens.accentTertiary)
+      ),
     }),
   }))
 end
