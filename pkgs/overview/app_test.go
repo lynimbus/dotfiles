@@ -650,6 +650,221 @@ func TestCacheInvalidation(t *testing.T) {
 			t.Fatalf("expected 0 en settings matches for Chinese title '系统与启动', got %d", got)
 		}
 	})
+
+	t.Run("overview-rows-and-pkg-index", func(t *testing.T) {
+		app := mustTestApp(t)
+
+		// Precomputed pkgIndexEntry carries trimmedHomepage and licenseText.
+		idx := app.ensurePkgIndex()
+		var checkedFooter int
+		for _, sec := range app.snap.Sections {
+			for _, pkg := range sec.Items {
+				entry, ok := idx.entryByKey[pkgKey{section: pkg.Section, pname: pkg.Pname}]
+				if !ok {
+					t.Fatalf("missing pkgIndexEntry for %s/%s", pkg.Section, pkg.Pname)
+				}
+				wantHP := ""
+				if hp := strVal(pkg.Homepage); hp != "" {
+					wantHP = trimHomepage(hp)
+				}
+				if entry.trimmedHomepage != wantHP {
+					t.Fatalf("%s trimmedHomepage = %q, want %q", pkg.Pname, entry.trimmedHomepage, wantHP)
+				}
+				wantLic := ""
+				if len(pkg.License) > 0 {
+					for i, l := range pkg.License {
+						if i > 0 {
+							wantLic += ", "
+						}
+						wantLic += l
+					}
+				}
+				if entry.licenseText != wantLic {
+					t.Fatalf("%s licenseText = %q, want %q", pkg.Pname, entry.licenseText, wantLic)
+				}
+				if wantHP != "" || wantLic != "" {
+					checkedFooter++
+				}
+			}
+		}
+		if checkedFooter == 0 {
+			t.Fatalf("expected at least one package with homepage or license in snapshot")
+		}
+
+		// overviewRowsCache reuses slice for identical inputs and invalidates on cols or filter changes.
+		rows3 := app.overviewRows(3)
+		rows3Again := app.overviewRows(3)
+		if len(rows3) == 0 || &rows3[0] != &rows3Again[0] {
+			t.Fatalf("expected overviewRows(3) to reuse cached slice on unchanged inputs")
+		}
+		rows2 := app.overviewRows(2)
+		if len(rows2) <= len(rows3) {
+			t.Fatalf("expected 2-column layout to have more rows than 3-column layout (%d vs %d)", len(rows2), len(rows3))
+		}
+		rows1 := app.overviewRows(1)
+		if len(rows1) <= len(rows2) {
+			t.Fatalf("expected 1-column layout to have more rows than 2-column layout (%d vs %d)", len(rows1), len(rows2))
+		}
+
+		app.query = "zzzz-no-match"
+		emptyRows := app.overviewRows(3)
+		if len(emptyRows) != 3 || emptyRows[2].kind != overviewRowEmpty {
+			t.Fatalf("expected 3 rows ending in overviewRowEmpty for empty query, got %d", len(emptyRows))
+		}
+	})
+}
+
+func TestOverviewPackageGridVirtualization(t *testing.T) {
+	app := mustTestApp(t)
+	tt := newReducedMotionTester(app, 1280, 900)
+	// Second frame settles ui.List measured row heights so only visible + overscan rows remain mounted.
+	tt.Frame()
+
+	allPkgs := make(map[string]bool, app.snap.Total)
+	for _, sec := range app.snap.Sections {
+		for _, pkg := range sec.Items {
+			allPkgs[pkg.Pname] = true
+		}
+	}
+
+	mountedCards := func() map[string]ui.AccessInfo {
+		found := make(map[string]ui.AccessInfo)
+		for _, a := range tt.AccessAll() {
+			if a.Role == ui.RoleButton && allPkgs[a.Name] {
+				found[a.Name] = a
+			}
+		}
+		return found
+	}
+
+	// 1. At 1280x900, only visible rows + listOverscan=2 should be mounted, far fewer than all 114 packages.
+	initial := mountedCards()
+	if len(initial) == 0 {
+		t.Fatalf("expected visible package cards at top of overview, got 0")
+	}
+	if len(initial) >= app.snap.Total/2 {
+		t.Fatalf("expected virtualized overview to mount far fewer than %d cards, got %d", app.snap.Total, len(initial))
+	}
+
+	lastSec := app.snap.Sections[len(app.snap.Sections)-1]
+	lastPkg := lastSec.Items[len(lastSec.Items)-1]
+	if _, mounted := initial[lastPkg.Pname]; mounted {
+		t.Fatalf("expected last-section package %q not to be mounted at scroll top", lastPkg.Pname)
+	}
+
+	// 2. Scroll to reveal the last section, verify card click opens detail sheet and Escape restores focus.
+	rows := app.overviewRows(3)
+	lastRowIdx := -1
+	for i, r := range rows {
+		if r.kind == overviewRowPackageChunk && r.sectionID == lastSec.ID {
+			lastRowIdx = i
+		}
+	}
+	if lastRowIdx < 0 {
+		t.Fatalf("could not find package row for last section %q", lastSec.ID)
+	}
+	app.overviewList.ScrollTo(lastRowIdx, ui.End)
+	tt.Frame()
+	tt.Frame()
+
+	scrolled := mountedCards()
+	if _, mounted := scrolled[lastPkg.Pname]; !mounted {
+		t.Fatalf("expected last-section package %q to be mounted after scrolling to row %d", lastPkg.Pname, lastRowIdx)
+	}
+	firstPkg := app.snap.Sections[0].Items[0]
+	if _, mounted := scrolled[firstPkg.Pname]; mounted {
+		t.Fatalf("expected first-section package %q to be unmounted after scrolling to bottom", firstPkg.Pname)
+	}
+
+	if err := tt.Click(lastPkg.Pname); err != nil {
+		t.Fatalf("click revealed package card %q: %v", lastPkg.Pname, err)
+	}
+	if app.selectedPkg == nil || app.selectedPkg.Pname != lastPkg.Pname {
+		t.Fatalf("expected detail sheet for %q after click, got %+v", lastPkg.Pname, app.selectedPkg)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if app.selectedPkg != nil {
+		t.Fatalf("expected Escape to close detail sheet")
+	}
+	if !tt.Focused(lastPkg.Pname) {
+		t.Fatalf("expected focus restored to %q after closing detail sheet", lastPkg.Pname)
+	}
+
+	// 3. Clicking a shelf filter resets scroll back to the top.
+	if err := tt.Click(app.t("sections."+app.snap.Sections[0].ID, nil)); err != nil {
+		t.Fatalf("click first section shelf: %v", err)
+	}
+	tt.Frame()
+	afterSection := mountedCards()
+	if _, mounted := afterSection[firstPkg.Pname]; !mounted {
+		t.Fatalf("expected first-section package %q visible after shelf switch and scroll reset", firstPkg.Pname)
+	}
+	// Reset back to All sections.
+	if err := tt.Click(app.t("nav.allSections", nil)); err != nil {
+		t.Fatalf("click all sections: %v", err)
+	}
+	tt.Frame()
+
+	// 4. Viewport resizes across column breakpoints update cols with no horizontal overflow
+	// and preserve exact card widths on partial trailing rows.
+	for _, vp := range []struct {
+		w, h     int
+		wantCols int
+	}{
+		{1280, 900, 3},
+		{800, 900, 2},
+		{520, 900, 1},
+		{1280, 900, 3},
+	} {
+		tt.SetSize(vp.w, vp.h)
+		tt.Frame()
+		tt.Frame()
+		if app.overviewRowCache.cols != vp.wantCols {
+			t.Fatalf("viewport %dx%d: overviewRowCache.cols = %d, want %d", vp.w, vp.h, app.overviewRowCache.cols, vp.wantCols)
+		}
+		for _, a := range tt.AccessAll() {
+			if a.Bounds.W <= 0 || a.Bounds.H <= 0 {
+				continue
+			}
+			if a.Bounds.X+a.Bounds.W > float32(vp.w)+2 {
+				t.Errorf("viewport %dx%d: element %q overflows right edge: x=%.1f w=%.1f",
+					vp.w, vp.h, a.Name, a.Bounds.X, a.Bounds.W)
+			}
+		}
+	}
+
+	// Verify partial trailing row card width matches full row card width in 3-column layout.
+	// Find a section whose item count is not a multiple of 3.
+	for _, sec := range app.snap.Sections {
+		if len(sec.Items) > 3 && len(sec.Items)%3 != 0 {
+			app.sectionID = sec.ID
+			app.resetMainScroll()
+			tt.Frame()
+			tt.Frame()
+			// Scroll to bottom of this section so the partial trailing row is visible.
+			secRows := app.overviewRows(3)
+			app.overviewList.ScrollTo(len(secRows)-2, ui.End)
+			tt.Frame()
+			tt.Frame()
+			cards := mountedCards()
+			fullPkg := sec.Items[len(sec.Items)-len(sec.Items)%3-1]
+			partialPkg := sec.Items[len(sec.Items)-1]
+			fullInfo, okFull := cards[fullPkg.Pname]
+			partialInfo, okPartial := cards[partialPkg.Pname]
+			if okFull && okPartial {
+				diff := fullInfo.Bounds.W - partialInfo.Bounds.W
+				if diff < 0 {
+					diff = -diff
+				}
+				if diff > 1.5 {
+					t.Fatalf("partial row card %q width %.1f differs from full row card %q width %.1f",
+						partialPkg.Pname, partialInfo.Bounds.W, fullPkg.Pname, fullInfo.Bounds.W)
+				}
+			}
+			break
+		}
+	}
 }
 
 func TestResolveRepoRoot(t *testing.T) {

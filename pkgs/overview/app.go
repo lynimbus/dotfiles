@@ -64,8 +64,10 @@ type pkgKey struct {
 }
 
 type pkgIndexEntry struct {
-	desc     string
-	haystack string
+	desc            string
+	haystack        string
+	licenseText     string
+	trimmedHomepage string
 }
 
 type pkgIndexCache struct {
@@ -73,7 +75,39 @@ type pkgIndexCache struct {
 	locale      string
 	autoDescVer uint64
 	sections    [][]pkgIndexEntry
-	descByKey   map[pkgKey]string
+	entryByKey  map[pkgKey]pkgIndexEntry
+}
+
+type overviewRowKind uint8
+
+const (
+	overviewRowHeader overviewRowKind = iota
+	overviewRowTiles
+	overviewRowEmpty
+	overviewRowSectionHeader
+	overviewRowPackageChunk
+	overviewRowFooter
+)
+
+type overviewRow struct {
+	kind         overviewRowKind
+	key          string
+	sectionID    string
+	sectionIdx   int
+	sectionCount int
+	pkgs         []Package
+}
+
+type overviewRowsCache struct {
+	valid       bool
+	snap        *Snapshot
+	locale      string
+	autoDescVer uint64
+	sectionID   string
+	query       string
+	localOnly   bool
+	cols        int
+	rows        []overviewRow
 }
 
 type filteredSectionsCache struct {
@@ -130,6 +164,7 @@ type OverviewApp struct {
 
 	// Interactive widgets & scroll state
 	mainScroll   ui.ScrollState
+	overviewList ui.ListState
 	sideScroll   ui.ScrollState
 	searchHandle ui.Handle
 	overlayFocus *overlayFocusManager
@@ -154,6 +189,7 @@ type OverviewApp struct {
 	cachedThemeDark  bool
 	pkgIndex         pkgIndexCache
 	filteredSecCache filteredSectionsCache
+	overviewRowCache overviewRowsCache
 	settingsCache    settingsPanelsCache
 	filteredSetCache filteredSettingsCache
 
@@ -469,7 +505,7 @@ func (a *OverviewApp) ensurePkgIndex() *pkgIndexCache {
 	}
 
 	secs := make([][]pkgIndexEntry, len(a.snap.Sections))
-	descByKey := make(map[pkgKey]string, a.snap.Total)
+	entryByKey := make(map[pkgKey]pkgIndexEntry, a.snap.Total)
 	for i, sec := range a.snap.Sections {
 		secLabel := a.t("sections."+sec.ID, nil)
 		entries := make([]pkgIndexEntry, len(sec.Items))
@@ -489,11 +525,19 @@ func (a *OverviewApp) ensurePkgIndex() *pkgIndexCache {
 				pkgSecLabel,
 				strings.Join(pkg.License, " "),
 			}, " "))
-			entries[j] = pkgIndexEntry{
-				desc:     desc,
-				haystack: hay,
+			hp := strVal(pkg.Homepage)
+			trimmedHP := ""
+			if hp != "" {
+				trimmedHP = trimHomepage(hp)
 			}
-			descByKey[pkgKey{section: pkg.Section, pname: pkg.Pname}] = desc
+			entry := pkgIndexEntry{
+				desc:            desc,
+				haystack:        hay,
+				licenseText:     strings.Join(pkg.License, ", "),
+				trimmedHomepage: trimmedHP,
+			}
+			entries[j] = entry
+			entryByKey[pkgKey{section: pkg.Section, pname: pkg.Pname}] = entry
 		}
 		secs[i] = entries
 	}
@@ -502,17 +546,26 @@ func (a *OverviewApp) ensurePkgIndex() *pkgIndexCache {
 		locale:      a.locale,
 		autoDescVer: ver,
 		sections:    secs,
-		descByKey:   descByKey,
+		entryByKey:  entryByKey,
 	}
 	return &a.pkgIndex
 }
 
-func (a *OverviewApp) cachedPkgDescription(pkg Package) string {
+func (a *OverviewApp) cachedPkgEntry(pkg Package) pkgIndexEntry {
 	idx := a.ensurePkgIndex()
-	if desc, ok := idx.descByKey[pkgKey{section: pkg.Section, pname: pkg.Pname}]; ok {
-		return desc
+	if entry, ok := idx.entryByKey[pkgKey{section: pkg.Section, pname: pkg.Pname}]; ok {
+		return entry
 	}
-	return a.describe(pkg)
+	hp := strVal(pkg.Homepage)
+	trimmedHP := ""
+	if hp != "" {
+		trimmedHP = trimHomepage(hp)
+	}
+	return pkgIndexEntry{
+		desc:            a.describe(pkg),
+		licenseText:     strings.Join(pkg.License, ", "),
+		trimmedHomepage: trimmedHP,
+	}
 }
 
 // matchesPkg matches the exact multi-word case-insensitive semantics of the
@@ -839,7 +892,7 @@ func (a *OverviewApp) buildViewSwitcher(c *ui.Context, pal Palette) {
 			})
 			if btn.Clicked() {
 				a.viewMode = it.mode
-				a.mainScroll.Y = 0
+				a.resetMainScroll()
 			}
 		}
 	})
@@ -966,7 +1019,7 @@ func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
 			})
 			if btn.Clicked() {
 				a.sectionID = s.id
-				a.mainScroll.Y = 0
+				a.resetMainScroll()
 			}
 		}
 	})
@@ -1046,7 +1099,7 @@ func (a *OverviewApp) buildShelfNavHorizontal(c *ui.Context, pal Palette) {
 			})
 			if chip.Clicked() {
 				a.sectionID = s.id
-				a.mainScroll.Y = 0
+				a.resetMainScroll()
 			}
 		}
 	})
@@ -1113,6 +1166,100 @@ func (a *OverviewApp) tinyChipButton(c *ui.Context, pal Palette, label string, a
 	return btn
 }
 
+func (a *OverviewApp) resetMainScroll() {
+	a.mainScroll.Y = 0
+	a.overviewList.ScrollTo(0, ui.Start)
+}
+
+func overviewGridCols(contentW float32) int {
+	cols := 3
+	if contentW < 920 {
+		cols = 2
+	}
+	if contentW < 580 {
+		cols = 1
+	}
+	return cols
+}
+
+func (a *OverviewApp) overviewRows(cols int) []overviewRow {
+	if cols < 1 {
+		cols = 1
+	}
+	ver := a.tr.AutoDescVersion()
+	if a.overviewRowCache.valid &&
+		a.overviewRowCache.snap == a.snap &&
+		a.overviewRowCache.locale == a.locale &&
+		a.overviewRowCache.autoDescVer == ver &&
+		a.overviewRowCache.sectionID == a.sectionID &&
+		a.overviewRowCache.query == a.query &&
+		a.overviewRowCache.localOnly == a.localOnly &&
+		a.overviewRowCache.cols == cols {
+		return a.overviewRowCache.rows
+	}
+
+	sections, shown := a.filteredSections()
+	if shown == 0 {
+		rows := []overviewRow{
+			{kind: overviewRowHeader, key: "header"},
+			{kind: overviewRowTiles, key: "tiles"},
+			{kind: overviewRowEmpty, key: "empty"},
+		}
+		a.overviewRowCache = overviewRowsCache{
+			valid:       true,
+			snap:        a.snap,
+			locale:      a.locale,
+			autoDescVer: ver,
+			sectionID:   a.sectionID,
+			query:       a.query,
+			localOnly:   a.localOnly,
+			cols:        cols,
+			rows:        rows,
+		}
+		return rows
+	}
+
+	estRows := 3 + len(sections) + (shown+cols-1)/cols
+	rows := make([]overviewRow, 0, estRows)
+	rows = append(rows,
+		overviewRow{kind: overviewRowHeader, key: "header"},
+		overviewRow{kind: overviewRowTiles, key: "tiles"},
+	)
+	for secIdx, sec := range sections {
+		rows = append(rows, overviewRow{
+			kind:         overviewRowSectionHeader,
+			key:          "sec-" + sec.ID,
+			sectionID:    sec.ID,
+			sectionIdx:   secIdx,
+			sectionCount: len(sec.Items),
+		})
+		for start := 0; start < len(sec.Items); start += cols {
+			end := min(start+cols, len(sec.Items))
+			chunk := sec.Items[start:end]
+			rows = append(rows, overviewRow{
+				kind:      overviewRowPackageChunk,
+				key:       "pkgrow-" + sec.ID + "-" + chunk[0].Pname,
+				sectionID: sec.ID,
+				pkgs:      chunk,
+			})
+		}
+	}
+	rows = append(rows, overviewRow{kind: overviewRowFooter, key: "footer"})
+
+	a.overviewRowCache = overviewRowsCache{
+		valid:       true,
+		snap:        a.snap,
+		locale:      a.locale,
+		autoDescVer: ver,
+		sectionID:   a.sectionID,
+		query:       a.query,
+		localOnly:   a.localOnly,
+		cols:        cols,
+		rows:        rows,
+	}
+	return rows
+}
+
 func (a *OverviewApp) buildMainScroll(c *ui.Context, pal Palette, availW float32) {
 	padX := float32(28)
 	if availW < 760 {
@@ -1123,89 +1270,104 @@ func (a *OverviewApp) buildMainScroll(c *ui.Context, pal Palette, availW float32
 		contentW = 1140
 	}
 
-	ui.Scroll(c.Key("main-scroll")).TrackScroll(&a.mainScroll).Grow(1).FillWidth().Children(func() {
-		ui.Column(c).MaxWidth(1140+padX*2).Padding(22, padX, 56, padX).Gap(22).Children(func() {
-			if a.viewMode == viewSettings {
+	if a.viewMode == viewSettings {
+		ui.Scroll(c.Key("main-scroll")).TrackScroll(&a.mainScroll).Grow(1).FillWidth().Children(func() {
+			ui.Column(c).MaxWidth(1140+padX*2).Padding(22, padX, 56, padX).Gap(22).Children(func() {
 				a.buildSettingsContent(c, pal, contentW)
-			} else {
-				a.buildOverviewContent(c, pal, contentW)
-			}
+			})
 		})
-	})
-}
+		return
+	}
 
-func (a *OverviewApp) buildOverviewContent(c *ui.Context, pal Palette, contentW float32) {
-	sections, shown := a.filteredSections()
-
-	// Editorial Header
-	ui.Column(c).Gap(4).Children(func() {
-		ui.Text(c, a.t("overview.title", nil)).FontSize(28).FontWeight(800).
-			LetterSpacing(-0.4).TextColor(pal.Ink)
-		ui.Text(c, a.t("overview.lead", map[string]any{
-			"count": a.snap.Meta.PackageCount,
-			"local": a.snap.Meta.LocalCount,
-			"host":  a.snap.Meta.Hostname,
-		})).FontSize(14).TextColor(pal.Mute)
-	})
-
-	// 4 Pudding Metric Tiles
+	cols := overviewGridCols(contentW)
+	rows := a.overviewRows(cols)
 	tileCols := 4
 	if contentW < 640 {
 		tileCols = 2
 	}
-	ui.Grid(c).Columns(tileCols).Gap(12).Children(func() {
-		a.metricTile(c, pal, "tile-pkgs", fmt.Sprint(a.snap.Meta.PackageCount), a.t("tile.packages", nil), false, false, func() {
-			a.localOnly = false
-			a.sectionID = ""
-		})
-		a.metricTile(c, pal, "tile-local", fmt.Sprint(a.snap.Meta.LocalCount), a.t("tile.local", nil), true, a.localOnly, func() {
-			a.localOnly = !a.localOnly
-		})
-		a.metricTile(c, pal, "tile-nix", a.snap.Meta.NixpkgsRev, a.t("tile.nixpkgs", nil), false, false, func() {
-			a.copyAndFlash(c, a.snap.Meta.NixpkgsRev)
-		})
-		a.metricTile(c, pal, "tile-state", a.snap.Meta.StateVersion, a.t("tile.state", nil), false, false, func() {
-			a.copyAndFlash(c, a.snap.Meta.StateVersion)
-		})
-	})
 
-	if shown == 0 {
-		a.buildEmptyState(c, pal, a.t("empty.packages", nil))
-		return
+	a.overviewList.Key = func(i int) any {
+		if i >= 0 && i < len(rows) {
+			return rows[i].key
+		}
+		return i
 	}
 
-	// Responsive card grid columns so cards never overflow horizontally.
-	cols := 3
-	if contentW < 920 {
-		cols = 2
-	}
-	if contentW < 580 {
-		cols = 1
-	}
+	ui.List(c.Key("overview-list"), &a.overviewList, len(rows), func(i int) {
+		a.buildOverviewRow(c, pal, rows[i], cols, tileCols)
+	}).Grow(1).FillWidth().Padding(22, padX, 56, padX).Gap(12)
+}
 
-	for _, sec := range sections {
-		ui.Column(c.Key("sec-" + sec.ID)).Gap(12).Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, a.t("sections."+sec.ID, nil)).FontSize(17).FontWeight(750).TextColor(pal.Ink)
-				ui.Box(c).Padding(2, 9).Radius(999).Background(pal.Track).Children(func() {
-					ui.Textf(c, "%d", len(sec.Items)).Font("monospace").FontSize(11).FontWeight(650).TextColor(pal.Mute)
+func (a *OverviewApp) buildOverviewRow(c *ui.Context, pal Palette, row overviewRow, cols, tileCols int) {
+	switch row.kind {
+	case overviewRowHeader:
+		// Editorial Header
+		ui.Column(c).MaxWidth(1140).Gap(4).Children(func() {
+			ui.Text(c, a.t("overview.title", nil)).FontSize(28).FontWeight(800).
+				LetterSpacing(-0.4).TextColor(pal.Ink)
+			ui.Text(c, a.t("overview.lead", map[string]any{
+				"count": a.snap.Meta.PackageCount,
+				"local": a.snap.Meta.LocalCount,
+				"host":  a.snap.Meta.Hostname,
+			})).FontSize(14).TextColor(pal.Mute)
+		})
+
+	case overviewRowTiles:
+		// 4 Pudding Metric Tiles (10px vertical padding + 12px list gap = 22px above & below)
+		ui.Box(c).MaxWidth(1140).Padding(10, 0, 10, 0).Children(func() {
+			ui.Grid(c).Columns(tileCols).Gap(12).Children(func() {
+				a.metricTile(c, pal, "tile-pkgs", fmt.Sprint(a.snap.Meta.PackageCount), a.t("tile.packages", nil), false, false, func() {
+					a.localOnly = false
+					a.sectionID = ""
+					a.resetMainScroll()
+				})
+				a.metricTile(c, pal, "tile-local", fmt.Sprint(a.snap.Meta.LocalCount), a.t("tile.local", nil), true, a.localOnly, func() {
+					a.localOnly = !a.localOnly
+					a.resetMainScroll()
+				})
+				a.metricTile(c, pal, "tile-nix", a.snap.Meta.NixpkgsRev, a.t("tile.nixpkgs", nil), false, false, func() {
+					a.copyAndFlash(c, a.snap.Meta.NixpkgsRev)
+				})
+				a.metricTile(c, pal, "tile-state", a.snap.Meta.StateVersion, a.t("tile.state", nil), false, false, func() {
+					a.copyAndFlash(c, a.snap.Meta.StateVersion)
 				})
 			})
-			ui.Grid(c).Columns(cols).Gap(12).Children(func() {
-				for _, pkg := range sec.Items {
-					a.buildPackageCard(c, pal, pkg)
-				}
+		})
+
+	case overviewRowEmpty:
+		ui.Box(c).MaxWidth(1140).Children(func() {
+			a.buildEmptyState(c, pal, a.t("empty.packages", nil))
+		})
+
+	case overviewRowSectionHeader:
+		padTop := float32(0)
+		if row.sectionIdx > 0 {
+			padTop = 10
+		}
+		ui.Row(c).MaxWidth(1140).Padding(padTop, 0, 0, 0).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, a.t("sections."+row.sectionID, nil)).FontSize(17).FontWeight(750).TextColor(pal.Ink)
+			ui.Box(c).Padding(2, 9).Radius(999).Background(pal.Track).Children(func() {
+				ui.Textf(c, "%d", row.sectionCount).Font("monospace").FontSize(11).FontWeight(650).TextColor(pal.Mute)
+			})
+		})
+
+	case overviewRowPackageChunk:
+		ui.Grid(c).MaxWidth(1140).Columns(cols).Gap(12).Children(func() {
+			for _, pkg := range row.pkgs {
+				a.buildPackageCard(c, pal, pkg)
+			}
+		})
+
+	case overviewRowFooter:
+		ui.Box(c).MaxWidth(1140).Padding(10, 0, 0, 0).Children(func() {
+			ui.Box(c).Padding(16, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.Line).Children(func() {
+				ui.Text(c, a.t("foot.packages", map[string]any{
+					"hm":     a.snap.Meta.HomeManagerRev,
+					"system": a.snap.Meta.System,
+				})).Font("monospace").FontSize(11.5).TextColor(pal.Dim)
 			})
 		})
 	}
-
-	// Footer
-	ui.Box(c).Padding(16, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.Line).Children(func() {
-		ui.Text(c, a.t("foot.packages", map[string]any{
-			"hm":     a.snap.Meta.HomeManagerRev,
-			"system": a.snap.Meta.System,
-		})).Font("monospace").FontSize(11.5).TextColor(pal.Dim)
-	})
 }
 
 func (a *OverviewApp) metricTile(c *ui.Context, pal Palette, key, value, label string, accent, active bool, onClick func()) {
@@ -1282,16 +1444,18 @@ func (a *OverviewApp) buildPackageCard(c *ui.Context, pal Palette, pkg Package) 
 				}
 			})
 
+			entry := a.cachedPkgEntry(pkg)
+
 			// Description (2 lines max)
-			ui.Text(c, a.cachedPkgDescription(pkg)).FontSize(12.5).LineHeight(1.42).TextColor(pal.Mute).MaxLines(2)
+			ui.Text(c, entry.desc).FontSize(12.5).LineHeight(1.42).TextColor(pal.Mute).MaxLines(2)
 
 			// Footer: homepage + license
-			hp := strVal(pkg.Homepage)
-			lic := strings.Join(pkg.License, ", ")
+			hp := entry.trimmedHomepage
+			lic := entry.licenseText
 			if hp != "" || lic != "" {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
 					if hp != "" {
-						ui.Text(c, trimHomepage(hp)).Font("monospace").FontSize(10.5).
+						ui.Text(c, hp).Font("monospace").FontSize(10.5).
 							TextColor(pal.SoftInk).SingleLine().Shrink(1)
 					}
 					if hp != "" && lic != "" {
@@ -1342,6 +1506,7 @@ func (a *OverviewApp) buildEmptyState(c *ui.Context, pal Palette, msg string) {
 				a.query = ""
 				a.localOnly = false
 				a.sectionID = ""
+				a.resetMainScroll()
 			}
 		}
 	})
@@ -2231,7 +2396,7 @@ func (a *OverviewApp) buildContextMenu(c *ui.Context, pal Palette, winW float32)
 			item("shelf", a.t("menu.viewShelf", nil), func() {
 				a.viewMode = viewOverview
 				a.sectionID = pkg.Section
-				a.mainScroll.Y = 0
+				a.resetMainScroll()
 			})
 		})
 
