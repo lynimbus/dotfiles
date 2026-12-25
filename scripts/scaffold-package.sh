@@ -9,9 +9,9 @@
 #     makes the value overridable and shows that it belongs to the release tag.
 #   - nix-update-script is dropped: bumping runs through nix-update --flake and
 #     takes its extra flags from passthru.bump, which this script writes as
-#     passthru.bump = [ ]; so a new package is bumpable with nix-update's
-#     defaults. Delete that line for a package that does not follow an upstream
-#     release (a wrapper, or one derived from another package). Empty
+#     passthru.bump = [ "--build" ]; for fetchurl sources and passthru.bump = [ ];
+#     otherwise. Set passthru.bump = null; for a package that does not follow an
+#     upstream release (a wrapper, or one derived from another package). Empty
 #     maintainers is dropped too: this repo does not maintain the field.
 #   - finalAttrs is flattened into direct references, since version is a
 #     parameter by then, and a changelog written as ${finalAttrs.src.tag}
@@ -55,25 +55,31 @@ if [[ -n "$version" ]]; then
 fi
 
 work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
 # The generated file is a draft, so no interactive choices are wanted; without a
 # TTY (an agent or CI running this) nix-init's tag prompt reads EOF and exits,
 # so always go --headless.
 if ! nix-init --headless -u "$url" "${extra[@]}" "$work/package.nix"; then
-  die "nix-init failed; the directory is kept at $work"
+  die "nix-init failed"
 fi
 pkg="$work/package.nix"
+
+bump_val='[ ]'
+if grep -qE '(^|[^[:alnum:]_-])fetchurl[[:space:]]*\{' "$pkg"; then
+  bump_val='[ "--build" ]'
+fi
 
 # ---- (1) turn nix-update-script into the bump declaration ----
 # nix-init's only use of passthru is the update script, and this repo records the
 # same knowledge in passthru.bump instead.
-sed -i -e 's|^\([[:space:]]*\)updateScript = nix-update-script.*$|\1bump = [ ];|' \
+sed -i -e "s|^\\([[:space:]]*\\)updateScript = nix-update-script.*\$|\\1bump = $bump_val;|" \
   -e '/nix-update-script/d' "$pkg"
 
 # ---- (2) version literal becomes a parameter default ----
 # The body keeps a binding to it: a derivation without version ends up named
 # after pname alone, which is not the file name nix-update looks for later.
-ver="$(sed -n 's/^  version = "\([^"]*\)";$/\1/p' "$pkg")"
-sed -i 's|^  version = "[^"]*";$|  inherit version;|' "$pkg"
+ver="$(sed -n 's/^[[:space:]]*version = "\([^"]*\)";$/\1/p' "$pkg" | head -n 1)"
+sed -i 's|^\([[:space:]]*\)version = "[^"]*";$|\1inherit version;|' "$pkg"
 
 # ---- (3) hash literals become parameter defaults, in place ----
 # The generic name for a fetcher is hash, so sha256 folds into it; vendorHash and
@@ -110,7 +116,6 @@ done < <(sed -n 's/^[[:space:]]*\(sha256\|[A-Za-z0-9_-]*[Hh]ash\) = "\(sha256-[^
 if grep -q '= "sha256-' "$pkg"; then
   echo "some sha256 literal did not become a parameter, fix it by hand:" >&2
   grep -n '= "sha256-' "$pkg" >&2
-  echo "the file is kept at $work" >&2
   exit 1
 fi
 
@@ -190,16 +195,21 @@ cat -s "$pkg" > "$work/squeezed.nix" && mv -f "$work/squeezed.nix" "$pkg"
 
 # Whatever the template offered as passthru ends up declaring the bump flags:
 # inside the block it already has, or as an attribute of its own.
-if grep -qE '^  passthru = \{$' "$pkg"; then
-  grep -qE '^    bump = \[ \];$' "$pkg" ||
-    sed -i -e '0,/^  passthru = {$/s//  passthru = {\n    bump = [ ];/' "$pkg"
+if grep -qE '^[[:space:]]*passthru = \{$' "$pkg"; then
+  grep -qE '^[[:space:]]*bump = ' "$pkg" ||
+    sed -i -e "0,/^[[:space:]]*passthru = {\$/s//  passthru = {\n    bump = $bump_val;/" "$pkg"
 else
-  sed -i -e '0,/^  meta = {/s//  passthru.bump = [ ];\n\n  meta = {/' "$pkg"
+  sed -i -e "0,/^[[:space:]]*meta = {/s//  passthru.bump = $bump_val;\n\n  meta = {/" "$pkg"
 fi
 
 mv -f "$pkg" "pkgs/$name.nix"
-rm -rf "$work"
-nixfmt "pkgs/$name.nix"
+if command -v nixfmt >/dev/null; then
+  nixfmt "pkgs/$name.nix"
+else
+  echo "warning: nixfmt not on PATH; run 'just fmt' to format pkgs/$name.nix" >&2
+fi
+
+nix eval --raw ".#$name.drvPath" >/dev/null
 
 echo
 echo "wrote pkgs/$name.nix; overlay.nix picks it up as it is."
@@ -207,6 +217,7 @@ if grep -q 'description = "";' "pkgs/$name.nix"; then
   echo "warning: meta.description is empty, fill it in."
 fi
 echo "next:"
-echo "  1. fill in the build phases; the skeleton only guarantees that it evaluates"
-echo "  2. nix build .#legacyPackages.x86_64-linux.$name"
-echo "  3. delete passthru.bump = [ ]; if the package does not follow a release"
+echo "  1. fill in the build phases (and doInstallCheck if fetchurl); the skeleton only guarantees that it evaluates"
+echo "  2. nix build .#$name"
+echo "  3. just check"
+echo "  4. set passthru.bump = null; if the package does not follow a release"
