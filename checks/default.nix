@@ -38,7 +38,7 @@ in
 
   shellcheck = pkgs.runCommandLocal "check-shellcheck" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
     cd ${self}
-    find scripts pkgs modules -name '*.sh' -print0 | xargs -0 shellcheck
+    { find scripts pkgs modules -name '*.sh' -print0; printf '%s\0' .githooks/pre-commit; } | xargs -0 shellcheck
     touch $out
   '';
 
