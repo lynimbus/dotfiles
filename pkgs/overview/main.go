@@ -49,7 +49,7 @@ func main() {
 			Title:     app.t("app.title", map[string]any{"host": initial.snap.Meta.Hostname}),
 			Width:     1240,
 			Height:    840,
-			MinWidth:  680,
+			MinWidth:  320,
 			MinHeight: 520,
 			StateKey:  "overview-main",
 			Content:   ui.View(app.view),

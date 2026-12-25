@@ -84,8 +84,29 @@ type filteredSectionsCache struct {
 	sectionID   string
 	query       string
 	localOnly   bool
+	sortMode    SortMode
 	sections    []Section
 	shown       int
+}
+
+type scenarioPkgCountsCache struct {
+	valid       bool
+	snap        *Snapshot
+	locale      string
+	autoDescVer uint64
+	query       string
+	localOnly   bool
+	total       int
+	bySection   map[string]int
+}
+
+type scenarioSetCountsCache struct {
+	valid     bool
+	snap      *Snapshot
+	locale    string
+	query     string
+	total     int
+	bySection map[string]int
 }
 
 type settingsPanelsCache struct {
@@ -116,9 +137,11 @@ type OverviewApp struct {
 
 	locale    string
 	themeMode ThemeMode
+	sortMode  SortMode
 	viewMode  activeView
 	sectionID string // "" means all sections
 	query     string
+	lastQuery string
 	localOnly bool
 
 	// Live refresh state
@@ -154,8 +177,10 @@ type OverviewApp struct {
 	cachedThemeDark  bool
 	pkgIndex         pkgIndexCache
 	filteredSecCache filteredSectionsCache
+	pkgCountsCache   scenarioPkgCountsCache
 	settingsCache    settingsPanelsCache
 	filteredSetCache filteredSettingsCache
+	setCountsCache   scenarioSetCountsCache
 
 	// Optional hooks for tests.
 	refreshFunc     func(ctx context.Context) (*Snapshot, error)
@@ -168,7 +193,7 @@ type OverviewApp struct {
 var embeddedAppIcon []byte
 
 func newOverviewApp(snap *Snapshot, tr *I18n, repoRoot string, refreshedAt time.Time, live bool, persist bool) *OverviewApp {
-	prefs := UserPrefs{Theme: ThemeAuto}
+	prefs := defaultPrefs()
 	if persist {
 		prefs = loadPrefs()
 		for _, lang := range tr.Languages() {
@@ -189,6 +214,7 @@ func newOverviewApp(snap *Snapshot, tr *I18n, repoRoot string, refreshedAt time.
 		appIconSVG:   appSVG,
 		locale:       locale,
 		themeMode:    prefs.Theme,
+		sortMode:     normalizeSortMode(prefs.Sort),
 		viewMode:     viewOverview,
 		refreshedAt:  refreshedAt,
 		snapshotLive: live,
@@ -243,7 +269,7 @@ func (a *OverviewApp) saveUserPrefs() {
 	if !a.persistPrefs {
 		return
 	}
-	savePrefs(UserPrefs{Locale: a.locale, Theme: a.themeMode})
+	savePrefs(UserPrefs{Locale: a.locale, Theme: a.themeMode, Sort: a.sortMode})
 }
 
 func (a *OverviewApp) setLocale(code string) {
@@ -275,6 +301,61 @@ func (a *OverviewApp) themeLabel() string {
 		return a.t("toolbar.themeDark", nil)
 	default:
 		return a.t("toolbar.themeAuto", nil)
+	}
+}
+
+func (a *OverviewApp) cycleSortMode() {
+	switch a.sortMode {
+	case SortDefault:
+		a.sortMode = SortNameAsc
+	case SortNameAsc:
+		a.sortMode = SortNameDesc
+	case SortNameDesc:
+		a.sortMode = SortLocalFirst
+	default:
+		a.sortMode = SortDefault
+	}
+	a.mainScroll.Y = 0
+	a.saveUserPrefs()
+}
+
+func (a *OverviewApp) sortLabel() string {
+	switch a.sortMode {
+	case SortNameAsc:
+		return a.t("toolbar.sortNameAsc", nil)
+	case SortNameDesc:
+		return a.t("toolbar.sortNameDesc", nil)
+	case SortLocalFirst:
+		return a.t("toolbar.sortLocalFirst", nil)
+	default:
+		return a.t("toolbar.sortDefault", nil)
+	}
+}
+
+func (a *OverviewApp) setLocalOnly(v bool) {
+	if a.localOnly == v {
+		return
+	}
+	a.localOnly = v
+	a.mainScroll.Y = 0
+}
+
+func (a *OverviewApp) toggleLocalOnly() {
+	a.setLocalOnly(!a.localOnly)
+}
+
+func (a *OverviewApp) resetFilters() {
+	a.query = ""
+	a.lastQuery = ""
+	a.localOnly = false
+	a.sectionID = ""
+	a.mainScroll.Y = 0
+}
+
+func (a *OverviewApp) syncQueryScroll() {
+	if a.query != a.lastQuery {
+		a.lastQuery = a.query
+		a.mainScroll.Y = 0
 	}
 }
 
@@ -541,6 +622,115 @@ func (a *OverviewApp) matchesPkg(pkg Package) bool {
 	return containsAll(hay, strings.Fields(strings.ToLower(q)))
 }
 
+func sortPackages(items []Package, mode SortMode) {
+	switch mode {
+	case SortNameAsc:
+		sort.SliceStable(items, func(i, j int) bool {
+			li, lj := strings.ToLower(items[i].Pname), strings.ToLower(items[j].Pname)
+			if li != lj {
+				return li < lj
+			}
+			return items[i].Pname < items[j].Pname
+		})
+	case SortNameDesc:
+		sort.SliceStable(items, func(i, j int) bool {
+			li, lj := strings.ToLower(items[i].Pname), strings.ToLower(items[j].Pname)
+			if li != lj {
+				return li > lj
+			}
+			return items[i].Pname > items[j].Pname
+		})
+	case SortLocalFirst:
+		sort.SliceStable(items, func(i, j int) bool {
+			return items[i].Local && !items[j].Local
+		})
+	}
+}
+
+func (a *OverviewApp) scenarioPkgCounts() (int, map[string]int) {
+	ver := a.tr.AutoDescVersion()
+	if a.pkgCountsCache.valid &&
+		a.pkgCountsCache.snap == a.snap &&
+		a.pkgCountsCache.locale == a.locale &&
+		a.pkgCountsCache.autoDescVer == ver &&
+		a.pkgCountsCache.query == a.query &&
+		a.pkgCountsCache.localOnly == a.localOnly {
+		return a.pkgCountsCache.total, a.pkgCountsCache.bySection
+	}
+
+	idx := a.ensurePkgIndex()
+	words := strings.Fields(strings.ToLower(strings.TrimSpace(a.query)))
+	bySection := make(map[string]int, len(a.snap.Sections))
+	total := 0
+	for i, sec := range a.snap.Sections {
+		entries := idx.sections[i]
+		n := 0
+		for j, pkg := range sec.Items {
+			if a.localOnly && !pkg.Local {
+				continue
+			}
+			if len(words) > 0 && !containsAll(entries[j].haystack, words) {
+				continue
+			}
+			n++
+		}
+		bySection[sec.ID] = n
+		total += n
+	}
+	a.pkgCountsCache = scenarioPkgCountsCache{
+		valid:       true,
+		snap:        a.snap,
+		locale:      a.locale,
+		autoDescVer: ver,
+		query:       a.query,
+		localOnly:   a.localOnly,
+		total:       total,
+		bySection:   bySection,
+	}
+	return total, bySection
+}
+
+func (a *OverviewApp) scenarioSetCounts() (int, map[string]int) {
+	if a.setCountsCache.valid &&
+		a.setCountsCache.snap == a.snap &&
+		a.setCountsCache.locale == a.locale &&
+		a.setCountsCache.query == a.query {
+		return a.setCountsCache.total, a.setCountsCache.bySection
+	}
+
+	all, _ := a.cachedSettingsPanels()
+	words := strings.Fields(strings.ToLower(strings.TrimSpace(a.query)))
+	bySection := make(map[string]int, len(a.snap.Sections))
+	total := 0
+	for _, pan := range all {
+		if len(pan.nonEmptyRows) == 0 {
+			continue
+		}
+		matched := len(words) == 0 || containsAll(pan.headHay, words)
+		if !matched {
+			for _, r := range pan.nonEmptyRows {
+				if a.settingRowMatches(r, words) {
+					matched = true
+					break
+				}
+			}
+		}
+		if matched {
+			bySection[pan.Scenario]++
+			total++
+		}
+	}
+	a.setCountsCache = scenarioSetCountsCache{
+		valid:     true,
+		snap:      a.snap,
+		locale:    a.locale,
+		query:     a.query,
+		total:     total,
+		bySection: bySection,
+	}
+	return total, bySection
+}
+
 func (a *OverviewApp) filteredSections() ([]Section, int) {
 	ver := a.tr.AutoDescVersion()
 	if a.filteredSecCache.valid &&
@@ -549,7 +739,8 @@ func (a *OverviewApp) filteredSections() ([]Section, int) {
 		a.filteredSecCache.autoDescVer == ver &&
 		a.filteredSecCache.sectionID == a.sectionID &&
 		a.filteredSecCache.query == a.query &&
-		a.filteredSecCache.localOnly == a.localOnly {
+		a.filteredSecCache.localOnly == a.localOnly &&
+		a.filteredSecCache.sortMode == a.sortMode {
 		return a.filteredSecCache.sections, a.filteredSecCache.shown
 	}
 
@@ -576,6 +767,7 @@ func (a *OverviewApp) filteredSections() ([]Section, int) {
 			items = append(items, pkg)
 		}
 		if len(items) > 0 {
+			sortPackages(items, a.sortMode)
 			out = append(out, Section{ID: sec.ID, Label: sec.Label, Items: items})
 			shown += len(items)
 		}
@@ -588,6 +780,7 @@ func (a *OverviewApp) filteredSections() ([]Section, int) {
 		sectionID:   a.sectionID,
 		query:       a.query,
 		localOnly:   a.localOnly,
+		sortMode:    a.sortMode,
 		sections:    out,
 		shown:       shown,
 	}
@@ -696,6 +889,7 @@ func (a *OverviewApp) view(c *ui.Context) {
 		}
 	}
 
+	a.syncQueryScroll()
 	a.island.Step(c)
 
 	winW, _ := c.Size()
@@ -743,7 +937,7 @@ func (a *OverviewApp) buildWideLayout(c *ui.Context, pal Palette, winW float32) 
 		// Main pane: top chrome with breathing room for floating Caramel Island,
 		// toolbar, and scrollable content.
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).FillHeight().Children(func() {
-			a.buildTopBar(c, pal, false)
+			a.buildTopBar(c, pal, false, mainW)
 			a.buildMainScroll(c, pal, mainW)
 		})
 	})
@@ -751,18 +945,27 @@ func (a *OverviewApp) buildWideLayout(c *ui.Context, pal Palette, winW float32) 
 
 func (a *OverviewApp) buildNarrowLayout(c *ui.Context, pal Palette, winW float32) {
 	ui.Column(c).Fill().Children(func() {
-		a.buildTopBar(c, pal, true)
+		a.buildTopBar(c, pal, true, winW)
 		// Horizontal view + shelf navigation bar on narrow viewports.
 		ui.Column(c).Padding(8, 16, 8, 16).Gap(8).
 			Background(pal.Rail).BorderWidth(0, 0, 1, 0).BorderColor(pal.Line).
 			Children(func() {
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Width(186).Shrink(0).Children(func() {
-						a.buildViewSwitcher(c, pal)
+				if winW < 380 {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+						ui.Box(c).Width(186).MaxWidthPercent(100).Shrink(1).Children(func() {
+							a.buildViewSwitcher(c, pal)
+						})
+						a.buildLangSwitcher(c, pal)
 					})
-					ui.Spacer(c)
-					a.buildLangSwitcher(c, pal)
-				})
+				} else {
+					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+						ui.Box(c).Width(186).Shrink(0).Children(func() {
+							a.buildViewSwitcher(c, pal)
+						})
+						ui.Spacer(c)
+						a.buildLangSwitcher(c, pal)
+					})
+				}
 				a.buildShelfNavHorizontal(c, pal)
 			})
 		a.buildMainScroll(c, pal, winW)
@@ -884,23 +1087,20 @@ func (a *OverviewApp) buildLangSwitcher(c *ui.Context, pal Palette) {
 	})
 }
 
-// buildShelfNavVertical renders the vertical caramel scenario list in the sidebar.
-func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
-	ui.Text(c, a.t("nav.scenarios", nil)).FontSize(10.5).FontWeight(700).
-		LetterSpacing(0.8).TextColor(pal.Dim).Padding(6, 10, 0, 10)
+type shelfItem struct {
+	id    string
+	label string
+	count int
+}
 
-	type shelfItem struct {
-		id    string
-		label string
-		count int
-	}
+func (a *OverviewApp) shelfItems() []shelfItem {
 	shelves := make([]shelfItem, 0, len(a.snap.Sections)+1)
 	if a.viewMode == viewSettings {
-		allPanels, counts := a.cachedSettingsPanels()
+		total, counts := a.scenarioSetCounts()
 		shelves = append(shelves, shelfItem{
 			id:    "",
 			label: a.t("nav.allSections", nil),
-			count: len(allPanels),
+			count: total,
 		})
 		for _, sec := range a.snap.Sections {
 			shelves = append(shelves, shelfItem{
@@ -909,20 +1109,30 @@ func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
 				count: counts[sec.ID],
 			})
 		}
-	} else {
-		shelves = append(shelves, shelfItem{
-			id:    "",
-			label: a.t("nav.allSections", nil),
-			count: a.snap.Meta.PackageCount,
-		})
-		for _, sec := range a.snap.Sections {
-			shelves = append(shelves, shelfItem{
-				id:    sec.ID,
-				label: a.t("sections."+sec.ID, nil),
-				count: len(sec.Items),
-			})
-		}
+		return shelves
 	}
+	total, counts := a.scenarioPkgCounts()
+	shelves = append(shelves, shelfItem{
+		id:    "",
+		label: a.t("nav.allSections", nil),
+		count: total,
+	})
+	for _, sec := range a.snap.Sections {
+		shelves = append(shelves, shelfItem{
+			id:    sec.ID,
+			label: a.t("sections."+sec.ID, nil),
+			count: counts[sec.ID],
+		})
+	}
+	return shelves
+}
+
+// buildShelfNavVertical renders the vertical caramel scenario list in the sidebar.
+func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
+	ui.Text(c, a.t("nav.scenarios", nil)).FontSize(10.5).FontWeight(700).
+		LetterSpacing(0.8).TextColor(pal.Dim).Padding(6, 10, 0, 10)
+
+	shelves := a.shelfItems()
 
 	activeIdx := 0
 	for i, s := range shelves {
@@ -954,6 +1164,8 @@ func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
 			}
 			if btn.Pressed() && idx != activeIdx {
 				btn.Opacity(0.72)
+			} else if s.count == 0 && idx != activeIdx {
+				btn.Opacity(0.48)
 			}
 			a.shelfCaramel.RecordItem(c, idx, btn)
 			btn.Children(func() {
@@ -975,40 +1187,7 @@ func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
 // buildShelfNavHorizontal renders a wrapping Caramel pill strip for narrow
 // viewports so every scenario stays visible with zero horizontal overflow.
 func (a *OverviewApp) buildShelfNavHorizontal(c *ui.Context, pal Palette) {
-	type shelfItem struct {
-		id    string
-		label string
-		count int
-	}
-	shelves := make([]shelfItem, 0, len(a.snap.Sections)+1)
-	if a.viewMode == viewSettings {
-		allPanels, counts := a.cachedSettingsPanels()
-		shelves = append(shelves, shelfItem{
-			id:    "",
-			label: a.t("nav.allSections", nil),
-			count: len(allPanels),
-		})
-		for _, sec := range a.snap.Sections {
-			shelves = append(shelves, shelfItem{
-				id:    sec.ID,
-				label: a.t("sections."+sec.ID, nil),
-				count: counts[sec.ID],
-			})
-		}
-	} else {
-		shelves = append(shelves, shelfItem{
-			id:    "",
-			label: a.t("nav.allSections", nil),
-			count: a.snap.Meta.PackageCount,
-		})
-		for _, sec := range a.snap.Sections {
-			shelves = append(shelves, shelfItem{
-				id:    sec.ID,
-				label: a.t("sections."+sec.ID, nil),
-				count: len(sec.Items),
-			})
-		}
-	}
+	shelves := a.shelfItems()
 
 	activeIdx := 0
 	for i, s := range shelves {
@@ -1038,6 +1217,8 @@ func (a *OverviewApp) buildShelfNavHorizontal(c *ui.Context, pal Palette) {
 				Cursor(ui.CursorPointer).Role(ui.RoleTab).Label(s.label).AccessSelected(idx == activeIdx)
 			if chip.Pressed() && idx != activeIdx {
 				chip.Opacity(0.72)
+			} else if s.count == 0 && idx != activeIdx {
+				chip.Opacity(0.48)
 			}
 			a.shelfCaramel.RecordItem(c, idx, chip)
 			chip.Children(func() {
@@ -1052,43 +1233,147 @@ func (a *OverviewApp) buildShelfNavHorizontal(c *ui.Context, pal Palette) {
 	})
 }
 
-func (a *OverviewApp) buildTopBar(c *ui.Context, pal Palette, narrow bool) {
+func (a *OverviewApp) buildTopBar(c *ui.Context, pal Palette, narrow bool, availW float32) {
 	// Top spacer keeps controls completely clear of the floating Caramel Island.
 	padX := float32(28)
 	if narrow {
 		padX = 16
 	}
-	ui.Column(c).Padding(54, padX, 12, padX).Gap(10).
+	compact := availW < 460 || (a.viewMode == viewOverview && availW < 680)
+
+	renderSearch := func(fullWidth bool) {
+		// Search box (never pudding-animated: inputs stay rock-solid).
+		sf := ui.SearchField(c.Key("search"), &a.query).
+			Placeholder(a.t("search.placeholder", nil)).
+			Label(a.t("search.placeholder", nil)).
+			Grow(1).Radius(14)
+		if fullWidth {
+			sf.MinWidth(0).FillWidth()
+		} else {
+			sf.MinWidth(140).MaxWidth(520)
+		}
+		sf.Bind(&a.searchHandle)
+		a.syncQueryScroll()
+	}
+
+	renderActions := func() {
+		if a.viewMode == viewOverview {
+			localBtn := a.tinyChipButton(c.Key("toolbar-local"), pal, a.t("toolbar.localOnly", nil), a.localOnly).
+				Checked(a.localOnly).AccessSelected(a.localOnly)
+			if localBtn.Clicked() {
+				a.toggleLocalOnly()
+			}
+
+			sortBtn := a.tinyChipButton(c.Key("toolbar-sort"), pal, a.sortLabel(), a.sortMode != SortDefault)
+			if sortBtn.Clicked() {
+				a.cycleSortMode()
+			}
+		}
+
+		// Refresh utility button (tiny tier: gentle opacity fade, no wobble).
+		refLabel := a.t("toolbar.refresh", nil)
+		if a.refreshing {
+			refLabel = a.t("toolbar.refreshing", nil)
+		}
+		refBtn := a.tinyChipButton(c.Key("toolbar-refresh"), pal, refLabel, a.refreshing)
+		if refBtn.Clicked() {
+			a.triggerRefresh(c, false)
+		}
+
+		if narrow {
+			themeBtn := a.tinyChipButton(c.Key("toolbar-theme"), pal, a.themeLabel(), false)
+			if themeBtn.Clicked() {
+				a.cycleTheme()
+			}
+		}
+	}
+
+	ui.Column(c).Padding(54, padX, 12, padX).Gap(8).
 		Background(pal.Bg).BorderWidth(0, 0, 1, 0).BorderColor(pal.Line).
 		Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				// Search box (never pudding-animated: inputs stay rock-solid).
-				sf := ui.SearchField(c.Key("search"), &a.query).
-					Placeholder(a.t("search.placeholder", nil)).
-					Label(a.t("search.placeholder", nil)).
-					Grow(1).MinWidth(160).MaxWidth(520).Radius(14)
-				sf.Bind(&a.searchHandle)
-
-				ui.Spacer(c)
-
-				// Refresh utility button (tiny tier: gentle opacity fade, no wobble).
-				refLabel := a.t("toolbar.refresh", nil)
-				if a.refreshing {
-					refLabel = a.t("toolbar.refreshing", nil)
-				}
-				refBtn := a.tinyChipButton(c, pal, refLabel, a.refreshing)
-				if refBtn.Clicked() {
-					a.triggerRefresh(c, false)
-				}
-
-				if narrow {
-					themeBtn := a.tinyChipButton(c, pal, a.themeLabel(), false)
-					if themeBtn.Clicked() {
-						a.cycleTheme()
-					}
-				}
-			})
+			if compact {
+				renderSearch(true)
+				ui.Row(c.Key("toolbar-actions")).Gap(8).Wrap().AlignItems(ui.Center).Children(renderActions)
+			} else {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					renderSearch(false)
+					ui.Spacer(c)
+					renderActions()
+				})
+			}
+			a.buildActiveFilterChips(c, pal)
 		})
+}
+
+func (a *OverviewApp) buildActiveFilterChips(c *ui.Context, pal Palette) {
+	hasLocal := a.viewMode == viewOverview && a.localOnly
+	hasSection := a.sectionID != ""
+	hasQuery := a.query != ""
+	activeCount := 0
+	if hasLocal {
+		activeCount++
+	}
+	if hasSection {
+		activeCount++
+	}
+	if hasQuery {
+		activeCount++
+	}
+	if activeCount == 0 {
+		return
+	}
+
+	ui.Row(c.Key("active-filters")).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+		if hasLocal {
+			lbl := a.t("toolbar.localOnly", nil)
+			chip := a.activeFilterChip(c.Key("filter-chip-local"), pal, lbl+" ×",
+				a.t("toolbar.removeFilter", map[string]any{"filter": lbl}))
+			if chip.Clicked() {
+				a.setLocalOnly(false)
+			}
+		}
+		if hasSection {
+			lbl := a.t("sections."+a.sectionID, nil)
+			chip := a.activeFilterChip(c.Key("filter-chip-section"), pal, lbl+" ×",
+				a.t("toolbar.removeFilter", map[string]any{"filter": lbl}))
+			if chip.Clicked() {
+				a.sectionID = ""
+				a.mainScroll.Y = 0
+			}
+		}
+		if hasQuery {
+			preview := a.query
+			if runes := []rune(preview); len(runes) > 18 {
+				preview = string(runes[:17]) + "…"
+			}
+			chip := a.activeFilterChip(c.Key("filter-chip-query"), pal, fmt.Sprintf("“%s” ×", preview),
+				a.t("toolbar.removeFilter", map[string]any{"filter": a.query}))
+			if chip.Clicked() {
+				a.query = ""
+				a.lastQuery = ""
+				a.mainScroll.Y = 0
+			}
+		}
+		if activeCount >= 2 {
+			clearBtn := a.tinyChipButton(c.Key("filter-clear-all"), pal, a.t("toolbar.clearAll", nil), false)
+			if clearBtn.Clicked() {
+				a.resetFilters()
+			}
+		}
+	})
+}
+
+func (a *OverviewApp) activeFilterChip(c *ui.Context, pal Palette, text, accessLabel string) ui.Element {
+	btn := focusableButtonRow(c, pal, accessLabel).Height(28).Padding(0, 10).Radius(999).Center().
+		Background(pal.Soft).Border(1, pal.Caramel.Alpha(0.45)).MaxWidthPercent(100).MinWidth(0).Shrink(1)
+	if btn.Hovered() {
+		btn.Border(1, pal.Caramel)
+	}
+	applyTinyFade(btn)
+	btn.Children(func() {
+		ui.Text(c, text).FontSize(11.5).FontWeight(650).TextColor(pal.SoftInk).SingleLine()
+	})
+	return btn
 }
 
 func (a *OverviewApp) tinyChipButton(c *ui.Context, pal Palette, label string, active bool) ui.Element {
@@ -1154,23 +1439,29 @@ func (a *OverviewApp) buildOverviewContent(c *ui.Context, pal Palette, contentW 
 		tileCols = 2
 	}
 	ui.Grid(c).Columns(tileCols).Gap(12).Children(func() {
-		a.metricTile(c, pal, "tile-pkgs", fmt.Sprint(a.snap.Meta.PackageCount), a.t("tile.packages", nil), false, false, func() {
+		a.metricTile(c, pal, "tile-pkgs", fmt.Sprint(a.snap.Meta.PackageCount), a.t("tile.packages", nil), "", false, false, func() {
 			a.localOnly = false
 			a.sectionID = ""
+			a.mainScroll.Y = 0
 		})
-		a.metricTile(c, pal, "tile-local", fmt.Sprint(a.snap.Meta.LocalCount), a.t("tile.local", nil), true, a.localOnly, func() {
-			a.localOnly = !a.localOnly
+		localCue := a.t("tile.filterCue", nil)
+		if a.localOnly {
+			localCue = a.t("tile.filterActiveCue", nil)
+		}
+		a.metricTile(c, pal, "tile-local", fmt.Sprint(a.snap.Meta.LocalCount), a.t("tile.local", nil), localCue, true, a.localOnly, func() {
+			a.toggleLocalOnly()
 		})
-		a.metricTile(c, pal, "tile-nix", a.snap.Meta.NixpkgsRev, a.t("tile.nixpkgs", nil), false, false, func() {
+		copyCue := a.t("tile.copyCue", nil)
+		a.metricTile(c, pal, "tile-nix", a.snap.Meta.NixpkgsRev, a.t("tile.nixpkgs", nil), copyCue, false, false, func() {
 			a.copyAndFlash(c, a.snap.Meta.NixpkgsRev)
 		})
-		a.metricTile(c, pal, "tile-state", a.snap.Meta.StateVersion, a.t("tile.state", nil), false, false, func() {
+		a.metricTile(c, pal, "tile-state", a.snap.Meta.StateVersion, a.t("tile.state", nil), copyCue, false, false, func() {
 			a.copyAndFlash(c, a.snap.Meta.StateVersion)
 		})
 	})
 
 	if shown == 0 {
-		a.buildEmptyState(c, pal, a.t("empty.packages", nil))
+		a.buildEmptyState(c, pal, a.overviewEmptyMessage())
 		return
 	}
 
@@ -1208,7 +1499,36 @@ func (a *OverviewApp) buildOverviewContent(c *ui.Context, pal Palette, contentW 
 	})
 }
 
-func (a *OverviewApp) metricTile(c *ui.Context, pal Palette, key, value, label string, accent, active bool, onClick func()) {
+func (a *OverviewApp) overviewEmptyMessage() string {
+	hasQuery := strings.TrimSpace(a.query) != ""
+	switch {
+	case hasQuery && a.localOnly:
+		return a.t("empty.localSearch", nil)
+	case !hasQuery && a.localOnly && a.sectionID != "":
+		return a.t("empty.localInSection", map[string]any{
+			"section": a.t("sections."+a.sectionID, nil),
+		})
+	case !hasQuery && a.localOnly:
+		return a.t("empty.local", nil)
+	case !hasQuery && a.sectionID != "":
+		return a.t("empty.section", map[string]any{
+			"section": a.t("sections."+a.sectionID, nil),
+		})
+	default:
+		return a.t("empty.packages", nil)
+	}
+}
+
+func (a *OverviewApp) settingsEmptyMessage() string {
+	if strings.TrimSpace(a.query) == "" && a.sectionID != "" {
+		return a.t("empty.settingsSection", map[string]any{
+			"section": a.t("sections."+a.sectionID, nil),
+		})
+	}
+	return a.t("empty.settings", nil)
+}
+
+func (a *OverviewApp) metricTile(c *ui.Context, pal Palette, key, value, label, cue string, accent, active bool, onClick func()) {
 	bg := pal.Card
 	if accent {
 		bg = pal.Pudding
@@ -1223,13 +1543,25 @@ func (a *OverviewApp) metricTile(c *ui.Context, pal Palette, key, value, label s
 		Background(bg).Border(borderW, borderColor).
 		Shadow(0, 10, 22, -12, pal.Shadow).
 		Shadow(0, 2, 6, -2, pal.ShadowTight)
+	if active {
+		tile.Checked(true).AccessSelected(true)
+	}
 	if tile.Hovered() && !active {
 		tile.Border(1, pal.LineHover)
 	}
 	applyPudding(c, tile, 0.60)
 	tile.Children(func() {
 		ui.Text(c, value).FontSize(24).FontWeight(800).LetterSpacing(-0.4).TextColor(pal.Ink).SingleLine()
-		ui.Text(c, label).FontSize(11.5).FontWeight(650).LetterSpacing(0.4).TextColor(pal.Mute).SingleLine()
+		ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
+			ui.Text(c, label).FontSize(11.5).FontWeight(650).LetterSpacing(0.4).TextColor(pal.Mute).Grow(1).Shrink(1).SingleLine()
+			if cue != "" {
+				cueInk := pal.Dim
+				if active {
+					cueInk = pal.SoftInk
+				}
+				ui.Text(c, cue).FontSize(10).FontWeight(700).TextColor(cueInk).SingleLine().Shrink(0)
+			}
+		})
 	})
 	if tile.Clicked() && onClick != nil {
 		onClick()
@@ -1339,9 +1671,7 @@ func (a *OverviewApp) buildEmptyState(c *ui.Context, pal Palette, msg string) {
 				ui.Text(c, a.t("empty.reset", nil)).FontSize(13.5).FontWeight(700).TextColor(pal.CaramelInk)
 			})
 			if resetBtn.Clicked() {
-				a.query = ""
-				a.localOnly = false
-				a.sectionID = ""
+				a.resetFilters()
 			}
 		}
 	})
@@ -1689,7 +2019,7 @@ func (a *OverviewApp) buildSettingsContent(c *ui.Context, pal Palette, contentW 
 	})
 
 	if len(panels) == 0 {
-		a.buildEmptyState(c, pal, a.t("empty.settings", nil))
+		a.buildEmptyState(c, pal, a.settingsEmptyMessage())
 		return
 	}
 
@@ -1730,13 +2060,14 @@ func (a *OverviewApp) buildSettingsContent(c *ui.Context, pal Palette, contentW 
 					Shadow(0, 10, 22, -14, pal.Shadow).Clip().
 					Children(func() {
 						// Panel Header
-						ui.Row(c).Padding(13, 18).Gap(10).AlignItems(ui.Center).
+						ui.Row(c).Padding(13, 18).Gap(10).AlignItems(ui.Center).Wrap().
 							BorderWidth(0, 0, 1, 0).BorderColor(pal.Line).Children(func() {
-							ui.Box(c).Size(8, 8).Radius(4).Background(pal.Local).Shrink(0)
-							ui.Text(c, title).FontSize(15).FontWeight(750).TextColor(pal.Ink)
-							ui.Spacer(c)
-							ui.Box(c).Padding(2, 9).Radius(8).Background(pal.Track).Children(func() {
-								ui.Text(c, tag).Font("monospace").FontSize(11).TextColor(pal.Mute)
+							ui.Row(c).Gap(10).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
+								ui.Box(c).Size(8, 8).Radius(4).Background(pal.Local).Shrink(0)
+								ui.Text(c, title).FontSize(15).FontWeight(750).TextColor(pal.Ink).MinWidth(0).Shrink(1)
+							})
+							ui.Box(c).Padding(2, 9).Radius(8).Background(pal.Track).MaxWidthPercent(100).MinWidth(0).Shrink(1).Children(func() {
+								ui.Text(c, softWrapToken(tag)).Font("monospace").FontSize(11).TextColor(pal.Mute).MaxWidthPercent(100).MinWidth(0).Shrink(1)
 							})
 						})
 
@@ -1826,14 +2157,7 @@ func (a *OverviewApp) renderSettingValue(c *ui.Context, pal Palette, r settingRo
 		a.renderInlineTags(c, pal, r.tags)
 
 	default:
-		btn := focusableButtonBox(c.Key("val-"+r.Key), pal, r.scalarText).Radius(6)
-		applyTinyFade(btn)
-		btn.Children(func() {
-			ui.Text(c, r.scalarText).Font("monospace").FontSize(12.5).TextColor(pal.Ink)
-		})
-		if btn.Clicked() {
-			a.copyAndFlash(c, r.scalarRaw)
-		}
+		a.renderSettingChip(c, pal, "val-"+r.Key, r.scalarText, r.scalarRaw, false)
 	}
 }
 
@@ -1855,21 +2179,33 @@ func formatAnyCompact(v any) string {
 	}
 }
 
+func (a *OverviewApp) renderSettingChip(c *ui.Context, pal Palette, key, displayText, rawValue string, pill bool) {
+	chip := focusableButtonBox(c.Key(key), pal, displayText).
+		MaxWidthPercent(100).MinWidth(0).Shrink(1)
+	fontSize := float32(12.5)
+	if pill {
+		fontSize = 11.5
+		chip.Padding(3, 9).Radius(9).Background(pal.Bg).Border(1, pal.Line)
+		if chip.Hovered() {
+			chip.Border(1, pal.LineHover)
+		}
+	} else {
+		chip.Radius(6)
+	}
+	applyTinyFade(chip)
+	chip.Children(func() {
+		ui.Text(c, softWrapToken(displayText)).Font("monospace").FontSize(fontSize).
+			TextColor(pal.Ink).MaxWidthPercent(100).MinWidth(0).Shrink(1)
+	})
+	if chip.Clicked() {
+		a.copyAndFlash(c, rawValue)
+	}
+}
+
 func (a *OverviewApp) renderInlineTags(c *ui.Context, pal Palette, items []settingTag) {
-	ui.Row(c).Gap(6).Wrap().Children(func() {
+	ui.Row(c).Gap(6).Wrap().MinWidth(0).MaxWidthPercent(100).Children(func() {
 		for idx, item := range items {
-			tag := focusableButtonBox(c.Key(fmt.Sprintf("tag-%d", idx)), pal, item.pretty).Padding(3, 9).Radius(9).
-				Background(pal.Bg).Border(1, pal.Line)
-			if tag.Hovered() {
-				tag.Border(1, pal.LineHover)
-			}
-			applyTinyFade(tag)
-			tag.Children(func() {
-				ui.Text(c, item.pretty).Font("monospace").FontSize(11.5).TextColor(pal.Ink)
-			})
-			if tag.Clicked() {
-				a.copyAndFlash(c, item.raw)
-			}
+			a.renderSettingChip(c, pal, fmt.Sprintf("tag-%d", idx), item.pretty, item.raw, true)
 		}
 	})
 }
@@ -1883,6 +2219,21 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 	switch {
 	case a.island.noticeText != "":
 		pillText = a.island.noticeText
+	case a.viewMode == viewSettings:
+		allPanels, _ := a.cachedSettingsPanels()
+		totalPanels := len(allPanels)
+		pillText = a.snap.Meta.Hostname
+		if a.query != "" || a.sectionID != "" {
+			shownPanels := len(a.filteredSettingsPanels())
+			pillRight = a.t("island.filtered", map[string]any{
+				"shown": shownPanels,
+				"count": totalPanels,
+			})
+		} else {
+			pillRight = a.t("island.panels", map[string]any{
+				"count": totalPanels,
+			})
+		}
 	case a.viewMode == viewOverview && (a.query != "" || a.localOnly || a.sectionID != ""):
 		_, shown := a.filteredSections()
 		pillText = a.snap.Meta.Hostname

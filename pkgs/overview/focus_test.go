@@ -177,7 +177,7 @@ func TestKeyboardTabAndFocusGroupNavigation(t *testing.T) {
 		t.Fatalf("expected KeyRight in language switcher to move away from %q", langBefore)
 	}
 
-	// 4. Theme button -> SearchField -> Refresh -> Metric tiles -> Package card.
+	// 4. Theme button -> SearchField -> Local only -> Sort -> Refresh -> Metric tiles -> Package card.
 	tabUntilFocused(t, tt, app.themeLabel(), 3)
 	searchPlaceholder := app.t("search.placeholder", nil)
 	tabUntilFocused(t, tt, searchPlaceholder, 3)
@@ -190,6 +190,8 @@ func TestKeyboardTabAndFocusGroupNavigation(t *testing.T) {
 	app.query = ""
 	tt.Frame()
 
+	tabUntilFocused(t, tt, app.t("toolbar.localOnly", nil), 3)
+	tabUntilFocused(t, tt, app.sortLabel(), 3)
 	tabUntilFocused(t, tt, app.t("toolbar.refresh", nil), 3)
 
 	// Metric tile activation via Space.

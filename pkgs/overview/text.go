@@ -15,6 +15,29 @@ func prettyPath(text string) string {
 	return nixStoreRe.ReplaceAllString(text, "$1")
 }
 
+// softWrapToken inserts zero-width space break opportunities after punctuation
+// characters for visual display only. Callers must keep the clean string for
+// accessible labels and clipboard data.
+func softWrapToken(text string) string {
+	if text == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(text) + 16)
+	runes := []rune(text)
+	for i, r := range runes {
+		b.WriteRune(r)
+		if i == len(runes)-1 {
+			continue
+		}
+		switch r {
+		case '=', '/', '_', ':', '.', ')':
+			b.WriteRune('\u200b')
+		}
+	}
+	return b.String()
+}
+
 func strVal(p *string) string {
 	if p == nil {
 		return ""
