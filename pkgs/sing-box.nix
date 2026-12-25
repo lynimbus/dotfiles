@@ -34,6 +34,44 @@
   hash ? "sha256-dA9TeP4bTDE4V1WDfr+9Ooeu0scNu9b9QzMSAufQ00A=",
 }:
 
+let
+  mkServiceUnit =
+    { stateDirectory, execStart }:
+    ''
+      [Unit]
+      Description=sing-box service
+      Documentation=https://sing-box.sagernet.org
+      After=network.target nss-lookup.target network-online.target
+
+      [Service]
+      User=sing-box
+      StateDirectory=${stateDirectory}
+      CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+      AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+      NoNewPrivileges=yes
+      ProtectHome=yes
+      ProtectSystem=strict
+      PrivateTmp=yes
+      ExecStart=${execStart}
+      ExecReload=@coreutils@/bin/kill -HUP $MAINPID
+      Restart=on-failure
+      RestartSec=10s
+      LimitNOFILE=infinity
+
+      [Install]
+      WantedBy=multi-user.target
+    '';
+
+  singBoxService = mkServiceUnit {
+    stateDirectory = "sing-box";
+    execStart = "@out@/bin/sing-box -D /var/lib/sing-box -C /etc/sing-box run";
+  };
+
+  singBoxTemplateService = mkServiceUnit {
+    stateDirectory = "sing-box-%i";
+    execStart = "@out@/bin/sing-box -D /var/lib/sing-box-%i -c /etc/sing-box/%i.json run";
+  };
+in
 stdenvNoCC.mkDerivation {
   pname = "sing-box";
   inherit version;
@@ -94,55 +132,8 @@ stdenvNoCC.mkDerivation {
         # dropped in 1.15 when switching its own packages to root) because the
         # NixOS module still runs the service as the unprivileged sing-box user,
         # and enable systemd filesystem/privilege sandboxing.
-        install -Dm444 /dev/stdin $out/lib/systemd/system/sing-box.service <<'EOF'
-    [Unit]
-    Description=sing-box service
-    Documentation=https://sing-box.sagernet.org
-    After=network.target nss-lookup.target network-online.target
-
-    [Service]
-    User=sing-box
-    StateDirectory=sing-box
-    CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
-    AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
-    NoNewPrivileges=yes
-    ProtectHome=yes
-    ProtectSystem=strict
-    PrivateTmp=yes
-    ExecStart=@out@/bin/sing-box -D /var/lib/sing-box -C /etc/sing-box run
-    ExecReload=@coreutils@/bin/kill -HUP $MAINPID
-    Restart=on-failure
-    RestartSec=10s
-    LimitNOFILE=infinity
-
-    [Install]
-    WantedBy=multi-user.target
-    EOF
-
-        install -Dm444 /dev/stdin $out/lib/systemd/system/sing-box@.service <<'EOF'
-    [Unit]
-    Description=sing-box service
-    Documentation=https://sing-box.sagernet.org
-    After=network.target nss-lookup.target network-online.target
-
-    [Service]
-    User=sing-box
-    StateDirectory=sing-box-%i
-    CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
-    AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
-    NoNewPrivileges=yes
-    ProtectHome=yes
-    ProtectSystem=strict
-    PrivateTmp=yes
-    ExecStart=@out@/bin/sing-box -D /var/lib/sing-box-%i -c /etc/sing-box/%i.json run
-    ExecReload=@coreutils@/bin/kill -HUP $MAINPID
-    Restart=on-failure
-    RestartSec=10s
-    LimitNOFILE=infinity
-
-    [Install]
-    WantedBy=multi-user.target
-    EOF
+        printf '%s' ${lib.escapeShellArg singBoxService} | install -Dm444 /dev/stdin $out/lib/systemd/system/sing-box.service
+        printf '%s' ${lib.escapeShellArg singBoxTemplateService} | install -Dm444 /dev/stdin $out/lib/systemd/system/sing-box@.service
 
         substituteInPlace $out/lib/systemd/system/sing-box{,@}.service \
           --replace-fail '@out@' "$out" \
