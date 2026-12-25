@@ -45,7 +45,6 @@ in
         mediainfo
         glow
         ripdrag
-        trash-cli
         nushell
       ];
 
@@ -67,10 +66,6 @@ in
 
       initLua = ''
         require("git"):setup { order = 1500 }
-        require("restore"):setup {
-          show_confirm = true,
-          suppress_success_notification = false,
-        }
       '';
 
       settings = {
@@ -143,8 +138,6 @@ in
           (key "l" "plugin smart-enter" "Enter the child directory, or open the file")
           (key "c m" "plugin chmod" "Chmod on selected files")
           (key "M" "plugin mount" "Open mount manager")
-          (key "u" "plugin restore" "Restore last trashed files/folders")
-          (key "U" "plugin restore -- --interactive" "Restore trashed files/folders interactively")
           (key "=" "plugin diff" "Diff selected file with hovered file")
           (key "<C-g>" "plugin drag" "Drag selected files with ripdrag")
 
