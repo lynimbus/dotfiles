@@ -165,12 +165,10 @@ stdenvNoCC.mkDerivation {
             "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
     <busconfig>
         <policy user="root">
-            <allow own="org.freedesktop.resolve1"/>
             <allow send_destination="org.freedesktop.resolve1"/>
             <allow receive_sender="org.freedesktop.resolve1"/>
         </policy>
         <policy user="sing-box">
-            <allow own="org.freedesktop.resolve1"/>
             <allow send_destination="org.freedesktop.resolve1"/>
             <allow receive_sender="org.freedesktop.resolve1"/>
         </policy>
@@ -211,6 +209,19 @@ stdenvNoCC.mkDerivation {
     if ! grep -Fq "sing-box version ${version}" <<< "$version_out"; then
       echo "postInstallCheck: expected 'sing-box version ${version}' in clean-env version output, got:" >&2
       printf '%s\n' "$version_out" >&2
+      exit 1
+    fi
+
+    dbus_policy="$out/share/dbus-1/system.d/sing-box-split-dns.conf"
+    if grep -Fq 'own="org.freedesktop.resolve1"' "$dbus_policy"; then
+      echo "postInstallCheck: D-Bus policy must not grant ownership of org.freedesktop.resolve1:" >&2
+      cat "$dbus_policy" >&2
+      exit 1
+    fi
+    if ! grep -Fq 'send_destination="org.freedesktop.resolve1"' "$dbus_policy" \
+      || ! grep -Fq 'receive_sender="org.freedesktop.resolve1"' "$dbus_policy"; then
+      echo "postInstallCheck: D-Bus policy missing required org.freedesktop.resolve1 client rules:" >&2
+      cat "$dbus_policy" >&2
       exit 1
     fi
   '';
