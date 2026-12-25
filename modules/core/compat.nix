@@ -29,11 +29,11 @@
       libjpeg
       icu
       sqlite
-      libX11
-      libXext
-      libXrandr
-      libXi
-      libXcursor
+      libx11
+      libxext
+      libxrandr
+      libxi
+      libxcursor
       libpulseaudio
       alsa-lib
     ];
