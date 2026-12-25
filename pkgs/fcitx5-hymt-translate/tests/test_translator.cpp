@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#undef NDEBUG
 #include <cassert>
 #include <chrono>
 #include <cstdint>
@@ -443,6 +444,313 @@ void testSchedulerSkipsPromotionOnConfigChangeAndDropsFailedPreview() {
     assert(third->reqCfg.endpoint == otherEndpointCfg.endpoint);
 }
 
+void testTargetLanguagesAndPrompts() {
+    using namespace hymt;
+
+    const auto en = resolveTargetLanguage("English");
+    assert(en.id == "English");
+    assert(en.code == "EN");
+    assert(en.promptName == "English");
+    assert(en.usesSpaces);
+
+    const auto ja = resolveTargetLanguage("JA");
+    assert(ja.id == "Japanese");
+    assert(ja.code == "JA");
+    assert(ja.promptName == "Japanese");
+    assert(!ja.usesSpaces);
+
+    const auto fallback = resolveTargetLanguage("unknown-lang");
+    assert(fallback.id == "English");
+    assert(fallback.code == "EN");
+
+    assert(nextTargetLanguageId("English") == "Japanese");
+    assert(nextTargetLanguageId("Japanese") == "Korean");
+    assert(nextTargetLanguageId("Russian") == "English");
+
+    assert(buildTranslationPrompt("你好", "Japanese") ==
+           "Translate the following text into Japanese. Note that you should "
+           "only output the translated result without any additional "
+           "explanation: 你好");
+
+    RequestConfig jaCfg;
+    jaCfg.targetLanguage = "Japanese";
+    const auto reqJson =
+        nlohmann::json::parse(buildChatRequestJson(jaCfg, "你好"));
+    assert(reqJson["messages"][0]["content"] ==
+           buildTranslationPrompt("你好", "Japanese"));
+
+    assert(makeCacheKey("English", "你好") != makeCacheKey("Japanese", "你好"));
+    TranslationCache cache(4);
+    cache.put(makeCacheKey("English", "你好"), "Hello");
+    cache.put(makeCacheKey("Japanese", "你好"), "こんにちは");
+    assert(cache.get(makeCacheKey("English", "你好")) == "Hello");
+    assert(cache.get(makeCacheKey("Japanese", "你好")) == "こんにちは");
+}
+
+void testSchedulerTargetLanguageIsolation() {
+    using namespace hymt;
+
+    RequestConfig enCfg;
+    enCfg.targetLanguage = "English";
+    RequestConfig jaCfg = enCfg;
+    jaCfg.targetLanguage = "Japanese";
+
+    TranslationScheduler<int> sched;
+    assert(sched.enqueue(1, "你好", enCfg, false));
+    assert(sched.beginNext().has_value());
+
+    // Different target language must not promote an in-flight English preview.
+    assert(sched.enqueue(1, "你好", jaCfg, true));
+    assert(sched.hasPending());
+    assert(!sched.activeIsCommit());
+
+    auto firstDone = sched.finishActive(true);
+    assert(firstDone.has_value());
+    assert(!firstDone->commitOnDone);
+    assert(firstDone->reqCfg.targetLanguage == "English");
+
+    auto second = sched.beginNext();
+    assert(second.has_value());
+    assert(second->commitOnDone);
+    assert(second->reqCfg.targetLanguage == "Japanese");
+    assert(sched.finishActive(true).has_value());
+}
+
+void testDynamicAuxAndBufferHints() {
+    using namespace hymt;
+
+    assert(formatBufferHintLegend("English") ==
+           "Enter: EN | Shift+Enter: ZH | Esc: Clear");
+    assert(formatBufferHintLegend("Japanese") ==
+           "Enter: JA | Shift+Enter: ZH | Esc: Clear");
+
+    const std::string withHints =
+        formatAuxWithPreview("Page 1", "Hello", "English", true);
+    assert(withHints ==
+           "Page 1\nEN: Hello\nEnter: EN | Shift+Enter: ZH | Esc: Clear");
+
+    // Switching language replaces previous language prefix and hint legend.
+    const std::string switched =
+        formatAuxWithPreview(withHints, "こんにちは", "Japanese", true);
+    assert(switched ==
+           "Page 1\nJA: こんにちは\nEnter: JA | Shift+Enter: ZH | Esc: Clear");
+
+    // Clearing preview and hints restores Rime's original auxDown text.
+    assert(formatAuxWithPreview(switched, "", "Japanese", false) == "Page 1");
+    assert(stripAuxPreview(switched) == "Page 1");
+}
+
+void testChineseInputMethodDetection() {
+    using namespace hymt;
+
+    assert(isChineseInputMethod("zh_CN", "pinyin"));
+    assert(isChineseInputMethod("zh-Hans", "rime"));
+    assert(isChineseInputMethod("ZH", "shuangpin"));
+    assert(isChineseInputMethod("", "rime"));
+    assert(!isChineseInputMethod("en", "keyboard-us"));
+    assert(!isChineseInputMethod("ja", "mozc"));
+    assert(!isChineseInputMethod("", "keyboard-us"));
+}
+
+void testPanelStateLifecycle() {
+    using namespace hymt;
+
+    // 1. Focus loss and input reset clear all state and strip plugin panel text.
+    PanelState state;
+    state.sentenceBuffer = "今天天气";
+    state.beginPreview("今天天气", "...");
+    auto rendered = state.renderPanel("jin tian", "Page 1", "English", true);
+    assert(rendered.auxUp == "[ZH] 今天天气\njin tian");
+    assert(rendered.auxDown ==
+           "Page 1\nEN: ...\nEnter: EN | Shift+Enter: ZH | Esc: Clear");
+
+    // Rime repaint during in-flight or offline preview preserves buffer and status.
+    state.setPreviewResult("今天天气", "(offline - Shift+Enter: raw)");
+    auto repainted = state.renderPanel("jin tian", "Page 2", "English", true);
+    assert(repainted.auxUp == "[ZH] 今天天气\njin tian");
+    assert(repainted.auxDown ==
+           "Page 2\nEN: (offline - Shift+Enter: raw)\nEnter: EN | Shift+Enter: ZH | Esc: Clear");
+
+    state.onFocusOut();
+    assert(state.sentenceBuffer.empty());
+    assert(state.activePreviewSource.empty());
+    assert(state.pendingCommitSource.empty());
+    assert(state.statusText.empty());
+    auto clearedFocus = state.renderPanel(repainted.auxUp, repainted.auxDown,
+                                          "English", true);
+    assert(clearedFocus.auxUp == "jin tian");
+    assert(clearedFocus.auxDown == "Page 2");
+
+    state.sentenceBuffer = "你好";
+    state.beginCommit("你好");
+    state.onReset();
+    assert(state.sentenceBuffer.empty());
+    assert(state.pendingCommitSource.empty());
+    assert(state.statusText.empty());
+
+    // 2. Manual Ctrl+T when AutoTranslate is off: keeps "translating..." while
+    //    in flight, then clears on cancel or subsequent repaint after failure.
+    PanelState manual;
+    manual.beginCommit("你好");
+    auto inFlight = manual.renderPanel("", "Page 1", "English", false);
+    assert(inFlight.auxUp.empty());
+    assert(inFlight.auxDown == "Page 1\nEN: translating...");
+
+    assert(manual.cancelCommit());
+    assert(!manual.cancelCommit());
+    auto afterCancel =
+        manual.renderPanel("", inFlight.auxDown, "English", false);
+    assert(afterCancel.auxDown == "Page 1");
+
+    manual.beginCommit("你好");
+    manual.setCommitFailure("(offline)");
+    // On subsequent UI update with AutoTranslate off and no commit in flight,
+    // stale EN: status is stripped.
+    auto afterFailureRepaint =
+        manual.renderPanel("", "Page 1\nEN: (offline)", "English", false);
+    assert(afterFailureRepaint.auxDown == "Page 1");
+
+    // 3. Commit failure with active buffer suppresses duplicate hint legend.
+    PanelState bufferedErr;
+    bufferedErr.sentenceBuffer = "你好";
+    bufferedErr.beginCommit("你好");
+    TranslationResult timeoutRes;
+    timeoutRes.errorKind = TranslationErrorKind::Timeout;
+    bufferedErr.setCommitFailure(formatCommitError(timeoutRes, true));
+    assert(!bufferedErr.shouldShowBufferHints());
+    auto errPanel = bufferedErr.renderPanel("", "", "English", true);
+    assert(errPanel.auxUp == "[ZH] 你好");
+    assert(errPanel.auxDown ==
+           "EN: (timeout; Enter: retry, Shift+Enter: raw, Esc: clear)");
+}
+
+void testErrorClassificationAndFormatting() {
+    using namespace hymt;
+
+    // parseChatResponseJson sets InvalidResponse on all malformed inputs.
+    for (std::string_view bad : {
+             std::string_view("not-json"),
+             std::string_view(R"({"choices":[]})"),
+             std::string_view(R"({"choices":[{"message":{}}]})"),
+             std::string_view(R"({"choices":[{"message":{"content":"   "}}]})"),
+         }) {
+        const auto res = parseChatResponseJson(bad);
+        assert(!res.ok);
+        assert(res.errorKind == TranslationErrorKind::InvalidResponse);
+    }
+
+    HttpTranslator http;
+
+    // 1. Unreachable (closed loopback port).
+    {
+        uint16_t closedPort = 0;
+        {
+            LoopbackListener tmp;
+            closedPort = tmp.port();
+        }
+        RequestConfig cfg;
+        cfg.endpoint = "http://127.0.0.1:" + std::to_string(closedPort) +
+                       "/v1/chat/completions";
+        cfg.connectTimeoutMs = 500;
+        cfg.timeoutMs = 1000;
+        const auto res = http.translate(cfg, "你好");
+        assert(!res.ok);
+        assert(res.errorKind == TranslationErrorKind::Unreachable);
+        assert(formatPreviewError(res, false) == "(offline)");
+        assert(formatPreviewError(res, true) == "(offline - Shift+Enter: raw)");
+        assert(formatCommitError(res, true) ==
+               "(offline; Enter: retry, Shift+Enter: raw, Esc: clear)");
+        assert(formatCommitError(res, true).size() < 60);
+    }
+
+    // 2. Timeout.
+    {
+        LoopbackListener listener;
+        std::atomic<bool> stopServer{false};
+        std::thread serverThread([&]() {
+            ScopedFd clientFd = acceptUntilStopped(listener.fd(), stopServer);
+            if (clientFd.valid()) {
+                drainUntilStopped(clientFd.get(), stopServer);
+            }
+        });
+        RequestConfig cfg;
+        cfg.endpoint = listener.endpointUrl();
+        cfg.connectTimeoutMs = 500;
+        cfg.timeoutMs = 150;
+        const auto res = http.translate(cfg, "你好");
+        stopServer.store(true, std::memory_order_release);
+        serverThread.join();
+        assert(!res.ok);
+        assert(res.errorKind == TranslationErrorKind::Timeout);
+        assert(formatPreviewError(res, false) == "(timeout)");
+        assert(formatCommitError(res, true) ==
+               "(timeout; Enter: retry, Shift+Enter: raw, Esc: clear)");
+        assert(formatCommitError(res, true).size() < 60);
+    }
+
+    // 3. HTTP 503 (ServerLoading), HTTP 404 (HttpError), and HTTP 200 bad JSON.
+    auto runStaticResponse = [&](const std::string &statusLine,
+                                 const std::string &body) {
+        LoopbackListener listener;
+        std::thread serverThread([&]() {
+            ScopedFd clientFd = listener.accept();
+            if (!clientFd.valid()) {
+                return;
+            }
+            char buf[1024];
+            (void)::recv(clientFd.get(), buf, sizeof(buf), 0);
+            const std::string resp =
+                statusLine +
+                "\r\nContent-Type: application/json\r\nContent-Length: " +
+                std::to_string(body.size()) +
+                "\r\nConnection: close\r\n\r\n" + body;
+            (void)::send(clientFd.get(), resp.data(), resp.size(), 0);
+            ::shutdown(clientFd.get(), SHUT_WR);
+        });
+        RequestConfig cfg;
+        cfg.endpoint = listener.endpointUrl();
+        cfg.connectTimeoutMs = 1000;
+        cfg.timeoutMs = 3000;
+        const auto res = http.translate(cfg, "你好");
+        serverThread.join();
+        return res;
+    };
+
+    {
+        const auto res = runStaticResponse("HTTP/1.1 503 Service Unavailable",
+                                           R"({"error":"loading model"})");
+        assert(!res.ok);
+        assert(res.errorKind == TranslationErrorKind::ServerLoading);
+        assert(res.httpStatus == 503);
+        assert(formatPreviewError(res, false) == "(model loading)");
+        assert(formatPreviewError(res, true) ==
+               "(model loading - Shift+Enter: raw)");
+        assert(formatCommitError(res, true) ==
+               "(model loading; Enter: retry, Shift+Enter: raw, Esc: clear)");
+        assert(formatCommitError(res, true).size() < 60);
+    }
+    {
+        const auto res = runStaticResponse("HTTP/1.1 404 Not Found",
+                                           R"({"error":"not found"})");
+        assert(!res.ok);
+        assert(res.errorKind == TranslationErrorKind::HttpError);
+        assert(res.httpStatus == 404);
+        assert(formatPreviewError(res, false) == "(HTTP 404)");
+        assert(formatCommitError(res, true) ==
+               "(HTTP 404; Enter: retry, Shift+Enter: raw, Esc: clear)");
+        assert(formatCommitError(res, true).size() < 60);
+    }
+    {
+        const auto res = runStaticResponse("HTTP/1.1 200 OK", "{bad json");
+        assert(!res.ok);
+        assert(res.errorKind == TranslationErrorKind::InvalidResponse);
+        assert(formatPreviewError(res, false) == "(bad response)");
+        assert(formatCommitError(res, true) ==
+               "(bad response; Enter: retry, Shift+Enter: raw, Esc: clear)");
+        assert(formatCommitError(res, true).size() < 60);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -455,5 +763,11 @@ int main() {
     testSchedulerDeliversFailedPromotedPreviewAsCommit();
     testSchedulerQueuesDifferentSourceWithoutPromoting();
     testSchedulerSkipsPromotionOnConfigChangeAndDropsFailedPreview();
+    testTargetLanguagesAndPrompts();
+    testSchedulerTargetLanguageIsolation();
+    testDynamicAuxAndBufferHints();
+    testChineseInputMethodDetection();
+    testPanelStateLifecycle();
+    testErrorClassificationAndFormatting();
     return 0;
 }
