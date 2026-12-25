@@ -8,8 +8,6 @@
   },
   "nav": {
     "installed": "Installed",
-    "system": "System",
-    "overview": "Overview",
     "scenarios": "Scenarios",
     "allSections": "All scenarios",
     "settings": "Settings"
@@ -28,6 +26,7 @@
     "themeDark": "Dark"
   },
   "island": {
+    "label": "{host} status island",
     "pkgs": "{count} pkgs",
     "filtered": "{shown} / {count}",
     "localRatio": "{local} of {count} built in this repo",
@@ -41,18 +40,14 @@
     "close": "Close"
   },
   "detail": {
-    "version": "Version",
     "section": "Scenario",
     "module": "Module",
-    "source": "Source",
     "sourceLocal": "Built in this repo",
     "sourceNixpkgs": "nixpkgs",
     "license": "License",
     "homepage": "Homepage",
     "openHomepage": "Open homepage",
     "copyName": "Copy name",
-    "copyVersion": "Copy version",
-    "filterSection": "View scenario",
     "close": "Done"
   },
   "menu": {
@@ -83,6 +78,11 @@
   },
   "wm": {
     "scrollable": "scrollable tiling"
+  },
+  "bootloader": {
+    "systemd-boot-boot-counting": "systemd-boot (boot counting)",
+    "systemd-boot": "systemd-boot",
+    "other": "other"
   },
   "card": {
     "thisRepo": "this repo",
@@ -190,22 +190,17 @@
     "ghostty.window-decoration": "window decoration",
     "ghostty.window-padding-x": "horizontal padding",
     "ghostty.window-padding-y": "vertical padding",
-    "git.diff": "diff",
-    "git.fetch": "fetch",
-    "git.init": "init",
-    "git.merge": "merge",
-    "git.pull": "pull",
-    "git.push": "push",
-    "git.rerere": "rerere",
-    "git.user": "user",
     "jujutsu.aliases": "aliases",
     "jujutsu.git": "git",
     "jujutsu.revset-aliases": "revset aliases",
     "jujutsu.revsets": "revsets",
     "jujutsu.ui": "ui",
+    "git.diff.colorMoved": "color moved lines",
     "git.fetch.prune": "prune on fetch",
+    "git.init.defaultBranch": "default branch",
     "git.merge.conflictstyle": "conflict style",
     "git.pull.rebase": "rebase on pull",
+    "git.push.autoSetupRemote": "auto-setup remote",
     "git.rerere.enabled": "rerere",
     "git.user.name": "user name",
     "git.user.email": "user email",

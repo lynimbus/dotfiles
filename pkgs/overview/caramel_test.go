@@ -15,8 +15,9 @@ func TestCaramelIslandPhysics(t *testing.T) {
 	// Expand Caramel Island and verify analytical 3-spring expansion settles cleanly.
 	app.island = newCaramelIsland()
 	tt.Frame()
-	if err := tt.Click(app.snap.Meta.Hostname + " status island"); err != nil {
-		t.Fatalf("click island: %v", err)
+	islandLabel := app.t("island.label", map[string]any{"host": app.snap.Meta.Hostname})
+	if err := tt.Click(islandLabel); err != nil {
+		t.Fatalf("click island (%q): %v", islandLabel, err)
 	}
 	if !app.island.expanded {
 		t.Fatalf("expected island to be expanded")
@@ -254,5 +255,73 @@ func TestCaramelIslandShrinkToPopSettling(t *testing.T) {
 	}
 	if isl.ContentAlpha() != 1 {
 		t.Fatalf("expected settled ContentAlpha=1, got %.3f", isl.ContentAlpha())
+	}
+}
+
+func TestCaramelIslandCJKWidthAndLocalizedLabels(t *testing.T) {
+	if got := displayWidth("abc123"); got != 6 {
+		t.Fatalf("displayWidth(latin) = %d, want 6", got)
+	}
+	if got := displayWidth("个软件包"); got != 8 {
+		t.Fatalf("displayWidth(cjk) = %d, want 8", got)
+	}
+	if got := displayWidth("nixos128 个软件"); got != 15 {
+		t.Fatalf("displayWidth(mixed) = %d, want 15", got)
+	}
+
+	// Equal-rune Chinese strings must produce wider capsules than Latin strings.
+	latinIdle := islandIdleWidth("nixos", "128 pkgs", 1280) // 13 runes, 13 units
+	zhIdle := islandIdleWidth("nixos", "128 个软件包", 1280)    // 13 runes, 17 units
+	if zhIdle <= latinIdle {
+		t.Fatalf("expected Chinese idle pill wider than equal-rune Latin: zh=%.1f latin=%.1f", zhIdle, latinIdle)
+	}
+
+	latinFlash := islandFlashWidth("Updated 128 pkgs", 1280) // 16 runes, 16 units
+	zhFlash := islandFlashWidth("已更新 · 128 个软件包！", 1280)   // 15 runes, 23 units
+	if zhFlash <= latinFlash {
+		t.Fatalf("expected Chinese flash pill wider than Latin: zh=%.1f latin=%.1f", zhFlash, latinFlash)
+	}
+
+	// Standard Chinese pill and flash strings must fit without clipping to the old 184px/340px ceilings.
+	if got := islandIdleWidth("nixos", "128 个软件", 1280); got <= 184 {
+		t.Fatalf("expected zh idle pill > 184px to avoid CJK clipping, got %.1f", got)
+	}
+	if got := islandFlashWidth("已复制 ungoogled-chromium-wayland", 1280); got <= 340 {
+		t.Fatalf("expected long zh flash pill > 340px, got %.1f", got)
+	}
+
+	// Narrow windows must clamp capsule width to <= winW - 32.
+	for _, winW := range []float64{220, 260, 320} {
+		if w := islandIdleWidth("nixos-long-hostname", "128 个软件包", winW); w > winW-32 {
+			t.Errorf("idle width %.1f exceeded winW-32 (%.1f) for winW=%.1f", w, winW-32, winW)
+		}
+		if w := islandFlashWidth("已更新 · 128 个软件包 · 正在同步状态", winW); w > winW-32 {
+			t.Errorf("flash width %.1f exceeded winW-32 (%.1f) for winW=%.1f", w, winW-32, winW)
+		}
+	}
+
+	// Collapsed and expanded Caramel Island accessibility labels must localize in both zh and en.
+	for _, code := range []string{"zh", "en"} {
+		app := mustTestApp(t)
+		app.setLocale(code)
+		tt := newReducedMotionTester(app, 1280, 900)
+		wantLabel := app.t("island.label", map[string]any{"host": app.snap.Meta.Hostname})
+		if err := tt.Click(wantLabel); err != nil {
+			t.Fatalf("locale %s: click collapsed island %q: %v", code, wantLabel, err)
+		}
+		if !app.island.expanded {
+			t.Fatalf("locale %s: expected island expanded after clicking %q", code, wantLabel)
+		}
+		// Verify expanded dialog accessibility node also carries localized label.
+		foundDialog := false
+		for _, node := range tt.AccessAll() {
+			if node.Role == ui.RoleDialog && node.Name == wantLabel {
+				foundDialog = true
+				break
+			}
+		}
+		if !foundDialog {
+			t.Fatalf("locale %s: expected expanded island RoleDialog with label %q", code, wantLabel)
+		}
 	}
 }

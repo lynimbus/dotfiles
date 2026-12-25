@@ -367,7 +367,7 @@ func TestCaramelIslandKeyboardExpandAndRestore(t *testing.T) {
 	app.query = app.snap.Sections[0].Items[0].Pname
 	tt := newReducedMotionTester(app, 1280, 900)
 
-	islandLabel := app.snap.Meta.Hostname + " status island"
+	islandLabel := app.t("island.label", map[string]any{"host": app.snap.Meta.Hostname})
 	tabUntilFocused(t, tt, islandLabel, 30)
 
 	// Expand with Enter: focus moves to Refresh Now.

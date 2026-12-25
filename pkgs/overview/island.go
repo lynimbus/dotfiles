@@ -3,8 +3,10 @@ package main
 import (
 	"math"
 	"time"
+	"unicode"
 
 	"github.com/egoist/mygo/ui"
+	"golang.org/x/text/width"
 )
 
 // islandShape describes real layout dimensions (never scale) for CaramelIsland.
@@ -273,12 +275,61 @@ func (is *CaramelIsland) ContentAlpha() float32 {
 	return float32(is.inA)
 }
 
+// displayWidth returns the East Asian display width of s in narrow glyph
+// units, counting wide/fullwidth runes (such as CJK ideographs) as 2,
+// non-spacing combining marks as 0, and other runes as 1.
+func displayWidth(s string) int {
+	w := 0
+	for _, r := range s {
+		if unicode.Is(unicode.Mn, r) {
+			continue
+		}
+		switch width.LookupRune(r).Kind() {
+		case width.EastAsianWide, width.EastAsianFullwidth:
+			w += 2
+		default:
+			w++
+		}
+	}
+	return w
+}
+
+func clampIslandWidth(w, minW, maxW, winW float64) float64 {
+	if winW > 0 {
+		avail := winW - 32
+		if avail < maxW {
+			maxW = avail
+		}
+		if maxW < minW {
+			minW = maxW
+		}
+	}
+	if maxW < 60 {
+		maxW = 60
+	}
+	if minW < 60 {
+		minW = 60
+	}
+	return math.Max(minW, math.Min(maxW, w))
+}
+
+func islandIdleWidth(pillText, pillRight string, winW float64) float64 {
+	units := displayWidth(pillText) + displayWidth(pillRight)
+	return clampIslandWidth(float64(units)*8+78, 184, 340, winW)
+}
+
+func islandFlashWidth(text string, winW float64) float64 {
+	units := displayWidth(text)
+	return clampIslandWidth(float64(units)*9+76, 190, 420, winW)
+}
+
 func (is *CaramelIsland) Flash(c *ui.Context, text string, dur time.Duration, reduceMotion bool) {
 	now := c.Now()
 	is.noticeText = text
 	is.noticeUntil = now.Add(dur)
 	if !is.expanded {
-		w := math.Max(190, math.Min(340, float64(len([]rune(text))*9+76)))
+		winW, _ := c.Size()
+		w := islandFlashWidth(text, float64(winW))
 		is.To(islandShape{W: w, H: 34, R: 17}, false, reduceMotion, now)
 	}
 	c.After(dur + 40*time.Millisecond)
@@ -290,10 +341,7 @@ func (is *CaramelIsland) Toggle(c *ui.Context, winWidth float32) {
 	if is.expanded {
 		is.To(is.bean, false, rm, now)
 	} else {
-		w := math.Min(396, float64(winWidth-32))
-		if w < 280 {
-			w = 280
-		}
+		w := clampIslandWidth(396, 280, 396, float64(winWidth))
 		is.To(islandShape{W: w, H: 168, R: 32}, true, rm, now)
 	}
 }

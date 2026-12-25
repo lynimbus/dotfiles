@@ -4,7 +4,7 @@
     "hyMt2": true
   },
   "core": {
-    "bootloader": "systemd-boot (boot counting)",
+    "bootloader": "systemd-boot-boot-counting",
     "comma": true,
     "etcOverlay": true,
     "kernel": "linux-cachyos-latest-lto-zen4 7.3.8",

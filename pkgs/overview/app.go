@@ -1482,7 +1482,7 @@ func (a *OverviewApp) buildSettingsPanels() []settingPanel {
 			Key:      "core",
 			Rows: []settingRow{
 				{Key: "core.kernel", Value: core.Kernel},
-				{Key: "core.bootloader", Value: core.Bootloader},
+				{Key: "core.bootloader", Value: a.formatBootloader(core.Bootloader)},
 				{Key: "core.timezone", Value: core.Timezone},
 				{Key: "core.locale", Value: core.Locale},
 				{Key: "core.etcOverlay", Value: core.EtcOverlay},
@@ -1493,6 +1493,18 @@ func (a *OverviewApp) buildSettingsPanels() []settingPanel {
 			},
 		},
 	}
+}
+
+func (a *OverviewApp) formatBootloader(raw string) string {
+	token := raw
+	if token == "systemd-boot (boot counting)" {
+		token = "systemd-boot-boot-counting"
+	}
+	key := "bootloader." + token
+	if translated := a.t(key, nil); translated != key {
+		return translated
+	}
+	return raw
 }
 
 func flattenSettingMap(m map[string]any) []settingRow {
@@ -1897,16 +1909,17 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 		})
 	}
 
-	if !a.island.expanded && a.island.noticeText == "" {
-		wantW := float64(len([]rune(pillText+pillRight))*8 + 78)
-		if wantW < 184 {
-			wantW = 184
-		}
-		if wantW > 290 {
-			wantW = 290
+	if !a.island.expanded {
+		var wantW float64
+		if a.island.noticeText != "" {
+			wantW = islandFlashWidth(pillText, float64(winW))
+		} else {
+			wantW = islandIdleWidth(pillText, pillRight, float64(winW))
 		}
 		if a.island.phase == islandStill && (wantW < a.island.final.W-6 || wantW > a.island.final.W+6) {
-			a.island.bean.W = wantW
+			if a.island.noticeText == "" {
+				a.island.bean.W = wantW
+			}
 			a.island.To(islandShape{W: wantW, H: 34, R: 17}, false, c.Preferences().ReduceMotion, c.Now())
 		}
 	}
@@ -1919,6 +1932,8 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 		left = 10
 	}
 
+	islandLabel := a.t("island.label", map[string]any{"host": a.snap.Meta.Hostname})
+
 	ui.Overlay(c, func() {
 		isl := ui.Box(c.Key("caramel-island")).Absolute().Top(10).Left(left).
 			Size(w, h).Radius(rad).Background(pal.IslandBg).
@@ -1929,7 +1944,7 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 
 		if !a.island.expanded {
 			applyFocusable(isl, pal).Cursor(ui.CursorPointer).
-				Role(ui.RoleButton).Label(a.snap.Meta.Hostname + " status island").
+				Role(ui.RoleButton).Label(islandLabel).
 				Bind(&a.overlayFocus.islandHandle)
 			isl.Children(func() {
 				ui.Row(c).Fill().Padding(0, 15).Gap(8).AlignItems(ui.Center).Opacity(alpha).Children(func() {
@@ -1953,7 +1968,7 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 			return
 		}
 
-		isl.Role(ui.RoleDialog).Label(a.snap.Meta.Hostname + " status island").Modal()
+		isl.Role(ui.RoleDialog).Label(islandLabel).Modal()
 
 		// Expanded System Snapshot Card inside the Caramel Island.
 		localRatio := float32(0)
@@ -1978,7 +1993,7 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 				ui.Text(c, a.t("island.localRatio", map[string]any{
 					"local": a.snap.Meta.LocalCount,
 					"count": a.snap.Meta.PackageCount,
-				})+" · "+snapSub).FontSize(12).TextColor(pal.IslandMute).SingleLine()
+				})+" · "+snapSub).FontSize(12).TextColor(pal.IslandMute)
 
 				// Caramel progress bar showing local derivations share
 				ui.Box(c).Height(6).FillWidth().Radius(9).Background(pal.IslandBar).Clip().Children(func() {
