@@ -58,7 +58,7 @@
     };
 
     alma-nix = {
-      url = "github:lynimbus/alma.nix";
+      url = "git+https://github.com/lynimbus/alma.nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -108,6 +108,7 @@
         local.overlay
         inputs.magpie-releases.overlays.default
         inputs.pi.overlays.default
+        inputs.alma-nix.overlays.default
       ];
 
       pkgs = import nixpkgs {
