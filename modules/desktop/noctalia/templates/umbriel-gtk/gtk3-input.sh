@@ -60,12 +60,6 @@ mkdir -p "$(dirname "$input_file")"
 sed \
     -e "s/__UMBRIEL_BUTTON_SIZE__/${diameter}/g" \
     -e "s/__UMBRIEL_BUTTON_RADIUS__/${css_radius}/g" \
-    -e "s/__DARKLY_CORNER_RADIUS__/${darkly_radius}/g" \
-    -e "s/__DARKLY_BUTTON_HEIGHT__/${darkly_button_px}/g" \
-    -e "s/__DARKLY_OUTLINE_WIDTH__/${darkly_outline}/g" \
-    -e "s/__DARKLY_SUNKEN_SHADOW__/${darkly_sunken_css}/g" \
-    -e "s/__DARKLY_CHECK_RADIUS__/${darkly_check_radius}/g" \
-    -e "s/__DARKLY_MENU_FOCUS__/${darkly_menu_focus_width}/g" \
     -e "s/__UMBRIEL_BUTTON_PADDING__/${literal_padding}/g" \
     -e "s/__UMBRIEL_BUTTON_GAP_LEFT__/${gap_left}/g" \
     -e "s/__UMBRIEL_BUTTON_GAP_RIGHT__/${gap_right}/g" \

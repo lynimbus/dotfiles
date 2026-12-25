@@ -52,35 +52,22 @@ number() {
 load_darkly_settings() {
     local cfg_home="$1"
     local darkly_rc="$cfg_home/darklyrc"
-    local raw_darkly_radius="" raw_darkly_button_height=""
-    local darkly_button_height darkly_full_outline="" darkly_sunken="" darkly_new_checkbox="" darkly_menu_focus=""
+    local raw_darkly_radius="" darkly_full_outline="" darkly_menu_focus=""
 
     if [ -f "$darkly_rc" ]; then
         {
             IFS= read -r raw_darkly_radius
-            IFS= read -r raw_darkly_button_height
             IFS= read -r darkly_full_outline
-            IFS= read -r darkly_sunken
-            IFS= read -r darkly_new_checkbox
             IFS= read -r darkly_menu_focus
         } < <(read_toml_batch "$darkly_rc" \
-            "Common:CornerRadius|Common:ButtonHeight|Style:FullOutline|Common:SunkenEffect|Common:UseNewCheckBox|Style:MenuItemDrawStrongFocus")
+            "Common:CornerRadius|Style:FullOutline|Style:MenuItemDrawStrongFocus")
     fi
 
     # shellcheck disable=SC2034 # variables below are read by sourcing scripts
     darkly_radius=$(number "$raw_darkly_radius" 14)
-    darkly_button_height=$(number "$raw_darkly_button_height" 1)
-    # shellcheck disable=SC2034
-    darkly_button_px=$(awk -v v="$darkly_button_height" 'BEGIN { h = v * 34; if (h < 0) h = 0; printf "%d", int(h + 0.5) }')
 
     # shellcheck disable=SC2034
     case "$darkly_full_outline" in true|True|TRUE|1) darkly_outline=1 ;; *) darkly_outline=0 ;; esac
-
-    # shellcheck disable=SC2034
-    case "$darkly_sunken" in true|True|TRUE|1) darkly_sunken_css="inset 0 1px 2px rgba(0,0,0,0.45)" ;; *) darkly_sunken_css="none" ;; esac
-
-    # shellcheck disable=SC2034
-    case "$darkly_new_checkbox" in true|True|TRUE|1|"") darkly_check_radius=$darkly_radius ;; *) darkly_check_radius=0 ;; esac
 
     # shellcheck disable=SC2034
     case "$darkly_menu_focus" in false|False|FALSE|0) darkly_menu_focus_width=0 ;; *) darkly_menu_focus_width=1 ;; esac
