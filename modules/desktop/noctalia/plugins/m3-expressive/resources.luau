@@ -50,10 +50,12 @@ local function spectrumBars(keyPrefix: string, values: { number }, role: string)
   return meterContainer(bars, role .. "/0.35")
 end
 
-local function diskMeter(diskPct: number, role: string)
+local function diskMeter(diskPct: number?, role: string)
   local bars = {}
   local count = HISTORY_LEN
-  local filledCount = math.max(1, math.floor((diskPct / 100.0) * count + 0.5))
+  local filledCount = if diskPct ~= nil
+    then math.max(0, math.min(count, math.floor((diskPct / 100.0) * count + 0.5)))
+    else 0
   for i = 1, count do
     local filled = (i <= filledCount)
     local bh = if filled then math.floor(5 + (i / count) * (BAR_MAX_HEIGHT - 5) + 0.5) else 3
@@ -72,7 +74,29 @@ local function diskMeter(diskPct: number, role: string)
   return meterContainer(bars, "outline_variant/0.40")
 end
 
-local function metricColumn(key: string, title: string, pct: number, role: string, meterNode: any)
+local function metricColumn(key: string, title: string, pct: number?, role: string, meterNode: any)
+  local valueChildren: { any } = {
+    ui.label({
+      text = if pct ~= nil then tostring(pct) else "--",
+      fontFamily = SERIF_FONT,
+      fontSize = 22,
+      fontWeight = "bold",
+      color = if pct ~= nil then "on_surface" else "on_surface_variant/0.65",
+    }),
+  }
+  if pct ~= nil then
+    table.insert(
+      valueChildren,
+      ui.label({
+        text = "%",
+        fontFamily = SERIF_FONT,
+        fontSize = 12,
+        fontWeight = "medium",
+        color = "on_surface_variant/0.82",
+      })
+    )
+  end
+
   return ui.column({ key = key, flexGrow = 1, gap = 2, align = "start" }, {
     ui.label({
       text = title,
@@ -81,27 +105,12 @@ local function metricColumn(key: string, title: string, pct: number, role: strin
       fontWeight = "bold",
       color = role,
     }),
-    ui.row({ align = "end", gap = 1 }, {
-      ui.label({
-        text = tostring(pct),
-        fontFamily = SERIF_FONT,
-        fontSize = 22,
-        fontWeight = "bold",
-        color = "on_surface",
-      }),
-      ui.label({
-        text = "%",
-        fontFamily = SERIF_FONT,
-        fontSize = 12,
-        fontWeight = "medium",
-        color = "on_surface_variant/0.82",
-      }),
-    }),
+    ui.row({ align = "end", gap = 1 }, valueChildren),
     meterNode,
   })
 end
 
-local function headerRow()
+local function headerRow(statusLabel: string, statusColor: string)
   return ui.row({ justify = "space_between", align = "center" }, {
     ui.row({ gap = 6, align = "center" }, {
       ui.label({
@@ -124,10 +133,10 @@ local function headerRow()
         width = 5,
         height = 5,
         radius = 999,
-        fill = "primary",
+        fill = statusColor,
       }, {}),
       ui.label({
-        text = "LIVE",
+        text = statusLabel,
         fontFamily = MONO_FONT,
         fontSize = 9,
         fontWeight = "medium",
@@ -141,23 +150,41 @@ local function columnDivider()
   return ui.row({ width = 1, height = 64, fill = "outline_variant/0.28" }, {})
 end
 
+local function readPercent(tbl: any): number?
+  if type(tbl) == "table" and type(tbl.usagePercent) == "number" and tbl.usagePercent == tbl.usagePercent then
+    return math.floor(math.max(0, math.min(100, tbl.usagePercent)) + 0.5)
+  end
+  return nil
+end
+
 local function render()
   local stats = noctalia.systemStats()
-  local cpuPct = 0
-  local ramPct = 0
-  if stats then
-    cpuPct = math.floor((stats.cpu.usagePercent or 0) + 0.5)
-    ramPct = math.floor((stats.ram.usagePercent or 0) + 0.5)
-  end
+  local cpuPct: number? = if type(stats) == "table" then readPercent(stats.cpu) else nil
+  local ramPct: number? = if type(stats) == "table" then readPercent(stats.ram) else nil
 
   local disk = noctalia.diskStats("/")
-  local diskPct = 0
-  if disk then
-    diskPct = math.floor((disk.usagePercent or 0) + 0.5)
+  local diskPct: number? = readPercent(disk)
+
+  if cpuPct ~= nil then
+    pushSample(cpuHist, cpuPct)
+  end
+  if ramPct ~= nil then
+    pushSample(ramHist, ramPct)
   end
 
-  pushSample(cpuHist, cpuPct)
-  pushSample(ramHist, ramPct)
+  local availableCount = (if cpuPct ~= nil then 1 else 0)
+    + (if ramPct ~= nil then 1 else 0)
+    + (if diskPct ~= nil then 1 else 0)
+
+  local statusLabel = "OFFLINE"
+  local statusColor = "outline_variant/0.65"
+  if availableCount == 3 then
+    statusLabel = "LIVE"
+    statusColor = "primary"
+  elseif availableCount > 0 then
+    statusLabel = "PARTIAL"
+    statusColor = "tertiary"
+  end
 
   desktopWidget.render(ui.column({
     width = 316,
@@ -171,7 +198,7 @@ local function render()
     borderWidth = 1,
     justify = "space_between",
   }, {
-    headerRow(),
+    headerRow(statusLabel, statusColor),
     ui.row({
       height = 1,
       fill = "outline_variant/0.38",
