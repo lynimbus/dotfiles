@@ -120,6 +120,24 @@ stdenv.mkDerivation {
     runHook postInstall
   '';
 
+  doInstallCheck = true;
+  installCheckPhase = ''
+    runHook preInstallCheck
+
+    test -x "$out/bin/${pname}"
+    test -x "$out/share/${pname}/AppRun"
+    test -x "$out/share/${pname}/usr/bin/run.sh"
+    test -x "$out/share/${pname}/usr/lib/radmin-vpn/tap_bridge"
+    test -x "$out/share/${pname}/usr/lib/radmin-vpn/rvpn_filter_ui"
+    test -d "$out/share/${pname}/wine"
+    bash -n "$out/share/${pname}/AppRun"
+    bash -n "$out/share/${pname}/usr/bin/run.sh"
+    grep -Fq "SELF=\"$out/bin/${pname}\"" "$out/share/${pname}/AppRun"
+    grep -Fq "Exec=${pname}" "$out/share/applications/radmin-vpn.desktop"
+
+    runHook postInstallCheck
+  '';
+
   passthru.bump = [
     "--use-github-releases"
     "--build"
