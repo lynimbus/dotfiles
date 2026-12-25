@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -807,5 +808,270 @@ func TestEvalFlakeSnapshotCachePermissions(t *testing.T) {
 	}
 	if got := fileInfo.Mode().Perm(); got != 0o600 {
 		t.Fatalf("cache file mode after refresh = %04o, want 0600", got)
+	}
+}
+
+func TestIsSafeDesktopID(t *testing.T) {
+	tests := []struct {
+		raw  string
+		want bool
+	}{
+		{raw: "librewolf.desktop", want: true},
+		{raw: "org.pwmt.zathura.desktop", want: true},
+		{raw: "com.mitchellh.ghostty.desktop", want: true},
+		{raw: "  librewolf.desktop  ", want: true},
+		{raw: "librewolf", want: true},
+		{raw: "", want: false},
+		{raw: "   ", want: false},
+		{raw: ".", want: false},
+		{raw: "..", want: false},
+		{raw: "../librewolf.desktop", want: false},
+		{raw: "foo..bar.desktop", want: false},
+		{raw: "share/applications/librewolf.desktop", want: false},
+		{raw: "/usr/share/applications/librewolf.desktop", want: false},
+		{raw: `foo\bar.desktop`, want: false},
+		{raw: "--version", want: false},
+		{raw: "-h", want: false},
+		{raw: "app\nname.desktop", want: false},
+		{raw: "app\x00.desktop", want: false},
+		{raw: "app\x7f.desktop", want: false},
+	}
+
+	for _, tc := range tests {
+		if got := isSafeDesktopID(tc.raw); got != tc.want {
+			t.Errorf("isSafeDesktopID(%q) = %v, want %v", tc.raw, got, tc.want)
+		}
+	}
+}
+
+func TestDesktopEntryLaunchDetailSheetAndContextMenu(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
+
+	launchablePkg := Package{
+		Pname:       "librewolf",
+		Version:     strPtr("162.0-1"),
+		Description: strPtr("Fork of Firefox, focused on privacy, security and freedom"),
+		Homepage:    strPtr("https://librewolf.net/"),
+		License:     []string{"mpl20"},
+		Section:     "desktop",
+		Module:      strPtr("modules/desktop/apps.nix"),
+		DesktopID:   strPtr("librewolf.desktop"),
+	}
+	nonDesktopPkg := Package{
+		Pname:       "ripgrep",
+		Version:     strPtr("14.1.1"),
+		Description: strPtr("Fast line-oriented search tool"),
+		Homepage:    strPtr("https://github.com/BurntSushi/ripgrep"),
+		Section:     "shell",
+	}
+	invalidDesktopPkg := Package{
+		Pname:       "malformed-app",
+		Version:     strPtr("1.0.0"),
+		Description: strPtr("Package with invalid desktop ID"),
+		Homepage:    strPtr("https://example.com"),
+		Section:     "desktop",
+		DesktopID:   strPtr("../evil.desktop"),
+	}
+
+	t.Run("detail-sheet-launch-and-failure", func(t *testing.T) {
+		app := mustTestApp(t)
+		app.setLocale("en")
+		var launched []string
+		var launchErr error
+		app.launchFunc = func(id string) error {
+			launched = append(launched, id)
+			return launchErr
+		}
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		pkg := launchablePkg
+		app.selectedPkg = &pkg
+		app.sheetOpenAt = tt.Now()
+		tt.Frame()
+
+		openAppLabel := app.t("detail.openApp", nil)
+		openHPLabel := app.t("detail.openHomepage", nil)
+		if !tt.HasText(openAppLabel) || !tt.HasText(openHPLabel) {
+			t.Fatalf("expected both %q and %q in detail sheet", openAppLabel, openHPLabel)
+		}
+		cur, ok := focusedAccessNode(tt)
+		if !ok || cur.Name != openAppLabel {
+			t.Fatalf("expected detail sheet AutoFocus on %q, got ok=%v name=%q", openAppLabel, ok, cur.Name)
+		}
+
+		// Successful launch invokes launchFunc and flashes island.launched.
+		if err := tt.Click(openAppLabel); err != nil {
+			t.Fatalf("click %q: %v", openAppLabel, err)
+		}
+		if len(launched) != 1 || launched[0] != "librewolf.desktop" {
+			t.Fatalf("expected launchFunc called with librewolf.desktop, got %v", launched)
+		}
+		wantSuccess := app.t("island.launched", map[string]any{"text": pkg.Pname})
+		if app.island.noticeText != wantSuccess {
+			t.Fatalf("expected island notice %q, got %q", wantSuccess, app.island.noticeText)
+		}
+
+		// Launch failure flashes island.launchFailed.
+		launchErr = errors.New("gtk-launch not found")
+		if err := tt.Click(openAppLabel); err != nil {
+			t.Fatalf("click %q on error: %v", openAppLabel, err)
+		}
+		wantFail := app.t("island.launchFailed", map[string]any{"text": pkg.Pname})
+		if app.island.noticeText != wantFail {
+			t.Fatalf("expected island error notice %q, got %q", wantFail, app.island.noticeText)
+		}
+	})
+
+	t.Run("detail-sheet-hidden-for-non-desktop-and-invalid-id", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			pkg  Package
+		}{
+			{"nil-desktop-id", nonDesktopPkg},
+			{"invalid-desktop-id", invalidDesktopPkg},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				app := mustTestApp(t)
+				app.setLocale("en")
+				called := false
+				app.launchFunc = func(string) error {
+					called = true
+					return nil
+				}
+				tt := newReducedMotionTester(app, 1280, 900)
+
+				pkg := tc.pkg
+				app.selectedPkg = &pkg
+				app.sheetOpenAt = tt.Now()
+				tt.Frame()
+
+				openAppLabel := app.t("detail.openApp", nil)
+				openHPLabel := app.t("detail.openHomepage", nil)
+				if tt.HasText(openAppLabel) {
+					t.Fatalf("unexpected %q button for %s", openAppLabel, tc.name)
+				}
+				cur, ok := focusedAccessNode(tt)
+				if !ok || cur.Name != openHPLabel {
+					t.Fatalf("expected AutoFocus on %q, got ok=%v name=%q", openHPLabel, ok, cur.Name)
+				}
+				if called {
+					t.Fatalf("launchFunc should not be called for %s", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("context-menu-launch-visibility-and-invocation", func(t *testing.T) {
+		app := mustTestApp(t)
+		app.setLocale("en")
+		var launched []string
+		app.launchFunc = func(id string) error {
+			launched = append(launched, id)
+			return nil
+		}
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		// Launchable package shows leading Open app item.
+		pkg := launchablePkg
+		app.menuPkg = &pkg
+		app.menuOpenAt = tt.Now()
+		app.menuX, app.menuY = 400, 300
+		tt.Frame()
+
+		menuOpenApp := app.t("menu.openApp", nil)
+		cur, ok := focusedAccessNode(tt)
+		if !ok || cur.Name != menuOpenApp {
+			t.Fatalf("expected initial context menu focus on %q, got ok=%v name=%q", menuOpenApp, ok, cur.Name)
+		}
+		if err := tt.Click(menuOpenApp); err != nil {
+			t.Fatalf("click context menu %q: %v", menuOpenApp, err)
+		}
+		if app.menuPkg != nil {
+			t.Fatalf("expected context menu closed after launch click")
+		}
+		if len(launched) != 1 || launched[0] != "librewolf.desktop" {
+			t.Fatalf("expected launchFunc called with librewolf.desktop, got %v", launched)
+		}
+
+		// Non-desktop and invalid-ID packages omit Open app in context menu.
+		for _, p := range []Package{nonDesktopPkg, invalidDesktopPkg} {
+			curPkg := p
+			app.menuPkg = &curPkg
+			app.menuOpenAt = tt.Now()
+			app.menuX, app.menuY = 400, 300
+			tt.Frame()
+			if tt.HasText(menuOpenApp) {
+				t.Fatalf("unexpected %q context menu item for %q", menuOpenApp, curPkg.Pname)
+			}
+			cur, ok = focusedAccessNode(tt)
+			copyLabel := app.t("menu.copyName", nil)
+			if !ok || cur.Name != copyLabel {
+				t.Fatalf("expected initial focus on %q for %q, got ok=%v name=%q", copyLabel, curPkg.Pname, ok, cur.Name)
+			}
+		}
+	})
+
+	t.Run("detail-sheet-zero-horizontal-overflow-narrow-widths", func(t *testing.T) {
+		for _, locale := range []string{"en", "zh"} {
+			for _, w := range []int{760, 480} {
+				name := fmt.Sprintf("%s-%d", locale, w)
+				t.Run(name, func(t *testing.T) {
+					app := mustTestApp(t)
+					app.setLocale(locale)
+					tt := newReducedMotionTester(app, w, 900)
+
+					pkg := launchablePkg
+					app.selectedPkg = &pkg
+					app.sheetOpenAt = tt.Now()
+					tt.Frame()
+
+					for _, a := range tt.AccessAll() {
+						if a.Bounds.W <= 0 || a.Bounds.H <= 0 {
+							continue
+						}
+						if a.Bounds.X+a.Bounds.W > float32(w)+2 {
+							t.Errorf("%s: element %q overflows right edge: x=%.1f w=%.1f (win=%d)",
+								name, a.Name, a.Bounds.X, a.Bounds.W, w)
+						}
+					}
+				})
+			}
+		}
+	})
+}
+
+func TestLaunchDesktopAppExec(t *testing.T) {
+	base := t.TempDir()
+	fakeBin := filepath.Join(base, "bin")
+	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+		t.Fatalf("mkdir fake bin: %v", err)
+	}
+	marker := filepath.Join(base, "launched-id.txt")
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s' \"$1\" > %q\n", marker)
+	if err := os.WriteFile(filepath.Join(fakeBin, "gtk-launch"), []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake gtk-launch: %v", err)
+	}
+
+	t.Setenv("PATH", fakeBin)
+	if err := launchDesktopApp("librewolf.desktop"); err != nil {
+		t.Fatalf("launchDesktopApp: %v", err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		raw, err := os.ReadFile(marker)
+		if err == nil && string(raw) == "librewolf.desktop" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("fake gtk-launch did not record desktop ID (err=%v content=%q)", err, string(raw))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Missing gtk-launch binary returns an error.
+	t.Setenv("PATH", t.TempDir())
+	if err := launchDesktopApp("librewolf.desktop"); err == nil {
+		t.Fatalf("expected error when gtk-launch is missing from PATH")
 	}
 }

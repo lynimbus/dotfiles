@@ -46,6 +46,27 @@ func isSafeHomepageURL(raw string) bool {
 	return u.Host != "" && u.Hostname() != ""
 }
 
+// isSafeDesktopID returns true only for a bare desktop entry filename without
+// path separators, parent-directory traversal, leading flags, or control chars.
+func isSafeDesktopID(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "." || trimmed == ".." {
+		return false
+	}
+	if strings.HasPrefix(trimmed, "-") {
+		return false
+	}
+	if strings.ContainsAny(trimmed, `/\`) || strings.Contains(trimmed, "..") {
+		return false
+	}
+	for _, r := range trimmed {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 func monogramFor(pname string) string {
 	var b strings.Builder
 	for _, r := range pname {

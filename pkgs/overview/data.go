@@ -70,6 +70,7 @@ type Package struct {
 	Section     string   `json:"section"`
 	Module      *string  `json:"module"`
 	Icon        *string  `json:"icon"`
+	DesktopID   *string  `json:"desktopId,omitempty"`
 }
 
 type Programs struct {
