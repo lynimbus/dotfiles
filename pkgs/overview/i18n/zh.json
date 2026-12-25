@@ -53,6 +53,10 @@
     "copyName": "复制包名",
     "copyVersion": "复制版本",
     "filterSection": "查看此场景",
+    "nixSnippets": "Nix 片段",
+    "copyNixShell": "复制 nix-shell",
+    "copyNixAttr": "复制 Nix 属性",
+    "copyModulePath": "复制模块路径",
     "close": "好的"
   },
   "menu": {
