@@ -5,7 +5,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -63,16 +62,11 @@ type pkgKey struct {
 	pname   string
 }
 
-type pkgIndexEntry struct {
-	desc     string
-	haystack string
-}
-
 type pkgIndexCache struct {
 	snap        *Snapshot
 	locale      string
 	autoDescVer uint64
-	sections    [][]pkgIndexEntry
+	sections    [][]string
 	descByKey   map[pkgKey]string
 }
 
@@ -123,7 +117,6 @@ type OverviewApp struct {
 
 	// Live refresh state
 	refreshing   bool
-	refreshErr   string
 	refreshedAt  time.Time
 	snapshotLive bool
 	translating  bool
@@ -301,7 +294,6 @@ func (a *OverviewApp) triggerRefresh(c *ui.Context, silent bool) {
 		return
 	}
 	a.refreshing = true
-	a.refreshErr = ""
 	if !silent && c != nil {
 		a.island.Flash(c, a.t("toolbar.refreshing", nil), 30*time.Second, c.Preferences().ReduceMotion)
 	}
@@ -322,7 +314,6 @@ func (a *OverviewApp) triggerRefresh(c *ui.Context, silent bool) {
 		apply := func() {
 			a.refreshing = false
 			if err != nil {
-				a.refreshErr = err.Error()
 				if !silent {
 					a.island.noticeText = a.t("island.refreshFailed", nil)
 					a.island.noticeUntil = time.Now().Add(3 * time.Second)
@@ -331,7 +322,6 @@ func (a *OverviewApp) triggerRefresh(c *ui.Context, silent bool) {
 				a.snap = snap
 				a.refreshedAt = time.Now()
 				a.snapshotLive = true
-				a.refreshErr = ""
 				if !silent {
 					a.island.noticeText = a.t("island.refreshDone", map[string]any{"count": snap.Meta.PackageCount})
 					a.island.noticeUntil = time.Now().Add(2200 * time.Millisecond)
@@ -468,18 +458,18 @@ func (a *OverviewApp) ensurePkgIndex() *pkgIndexCache {
 		return &a.pkgIndex
 	}
 
-	secs := make([][]pkgIndexEntry, len(a.snap.Sections))
+	secs := make([][]string, len(a.snap.Sections))
 	descByKey := make(map[pkgKey]string, a.snap.Total)
 	for i, sec := range a.snap.Sections {
 		secLabel := a.t("sections."+sec.ID, nil)
-		entries := make([]pkgIndexEntry, len(sec.Items))
+		haystacks := make([]string, len(sec.Items))
 		for j, pkg := range sec.Items {
 			desc := a.describe(pkg)
 			pkgSecLabel := secLabel
 			if pkg.Section != sec.ID {
 				pkgSecLabel = a.t("sections."+pkg.Section, nil)
 			}
-			hay := strings.ToLower(strings.Join([]string{
+			haystacks[j] = strings.ToLower(strings.Join([]string{
 				pkg.Pname,
 				strVal(pkg.Description),
 				desc,
@@ -489,13 +479,9 @@ func (a *OverviewApp) ensurePkgIndex() *pkgIndexCache {
 				pkgSecLabel,
 				strings.Join(pkg.License, " "),
 			}, " "))
-			entries[j] = pkgIndexEntry{
-				desc:     desc,
-				haystack: hay,
-			}
 			descByKey[pkgKey{section: pkg.Section, pname: pkg.Pname}] = desc
 		}
-		secs[i] = entries
+		secs[i] = haystacks
 	}
 	a.pkgIndex = pkgIndexCache{
 		snap:        a.snap,
@@ -513,32 +499,6 @@ func (a *OverviewApp) cachedPkgDescription(pkg Package) string {
 		return desc
 	}
 	return a.describe(pkg)
-}
-
-// matchesPkg matches the exact multi-word case-insensitive semantics of the
-// original overview page, including localized descriptions.
-func (a *OverviewApp) matchesPkg(pkg Package) bool {
-	if a.localOnly && !pkg.Local {
-		return false
-	}
-	if a.sectionID != "" && pkg.Section != a.sectionID {
-		return false
-	}
-	q := strings.TrimSpace(a.query)
-	if q == "" {
-		return true
-	}
-	hay := strings.ToLower(strings.Join([]string{
-		pkg.Pname,
-		strVal(pkg.Description),
-		a.describe(pkg),
-		strVal(pkg.Version),
-		strVal(pkg.Module),
-		pkg.Section,
-		a.t("sections."+pkg.Section, nil),
-		strings.Join(pkg.License, " "),
-	}, " "))
-	return containsAll(hay, strings.Fields(strings.ToLower(q)))
 }
 
 func (a *OverviewApp) filteredSections() ([]Section, int) {
@@ -561,7 +521,7 @@ func (a *OverviewApp) filteredSections() ([]Section, int) {
 		if a.sectionID != "" && sec.ID != a.sectionID {
 			continue
 		}
-		entries := idx.sections[i]
+		haystacks := idx.sections[i]
 		items := make([]Package, 0, len(sec.Items))
 		for j, pkg := range sec.Items {
 			if a.localOnly && !pkg.Local {
@@ -570,7 +530,7 @@ func (a *OverviewApp) filteredSections() ([]Section, int) {
 			if a.sectionID != "" && pkg.Section != a.sectionID {
 				continue
 			}
-			if len(words) > 0 && !containsAll(entries[j].haystack, words) {
+			if len(words) > 0 && !containsAll(haystacks[j], words) {
 				continue
 			}
 			items = append(items, pkg)
@@ -2239,16 +2199,4 @@ func (a *OverviewApp) buildContextMenu(c *ui.Context, pal Palette, winW float32)
 			a.closeContextMenu(c)
 		}
 	})
-}
-
-// sortedSectionsForTest ensures deterministic inspection in tests.
-func (a *OverviewApp) allPackageNames() []string {
-	var names []string
-	for _, s := range a.snap.Sections {
-		for _, p := range s.Items {
-			names = append(names, p.Pname)
-		}
-	}
-	sort.Strings(names)
-	return names
 }
