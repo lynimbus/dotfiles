@@ -29,9 +29,9 @@ namespace fcitx {
 
 FCITX_CONFIGURATION(
     HyMtTranslateConfig,
-    Option<std::string> endpoint{
-        this, "Endpoint", "llama-server chat completions URL",
-        "http://127.0.0.1:11435/v1/chat/completions"};
+    Option<std::string> endpoint{this, "Endpoint",
+                                 "llama-server chat completions URL",
+                                 "http://127.0.0.1:11435/v1/chat/completions"};
     Option<std::string> model{this, "Model", "Model name or alias",
                               "hy-mt2-1.8b"};
     Option<bool> autoTranslate{
@@ -46,12 +46,12 @@ FCITX_CONFIGURATION(
         "TranslateKey",
         "Translate current buffer/candidate and commit English",
         {Key("Control+T")}};
-    Option<int, IntConstrain> debounceMs{
-        this, "DebounceMs", "Live preview debounce delay (ms)", 220,
-        IntConstrain(0, 2000)};
-    Option<int, IntConstrain> timeoutMs{
-        this, "TimeoutMs", "HTTP request timeout (ms)", 5000,
-        IntConstrain(500, 30000)};
+    Option<int, IntConstrain> debounceMs{this, "DebounceMs",
+                                         "Live preview debounce delay (ms)",
+                                         220, IntConstrain(0, 2000)};
+    Option<int, IntConstrain> timeoutMs{this, "TimeoutMs",
+                                        "HTTP request timeout (ms)", 5000,
+                                        IntConstrain(500, 30000)};
     Option<bool> appendSpace{
         this, "AppendSpace",
         "Append a trailing space after committed English text", false};);
@@ -129,7 +129,8 @@ private:
     FactoryFor<HyMtContextState> stateFactory_;
     hymt::TranslationCache cache_;
 
-    std::vector<std::unique_ptr<HandlerTableEntry<EventHandler>>> eventWatchers_;
+    std::vector<std::unique_ptr<HandlerTableEntry<EventHandler>>>
+        eventWatchers_;
     ScopedConnection commitFilterConn_;
 
     std::shared_ptr<std::atomic<bool>> alive_;

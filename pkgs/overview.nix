@@ -83,6 +83,7 @@ buildMyGoApp {
     export XDG_CACHE_HOME="$TMPDIR/cache"
     export XDG_CONFIG_HOME="$TMPDIR/config"
     mkdir -p "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME"
+    go vet ./...
   '';
 
   desktopItems = [

@@ -111,6 +111,15 @@ let
     )
   ) tomlFiles;
 
+  # 6. Every *.json file must parse as valid JSON.
+  jsonFiles = builtins.filter (filePath: lib.hasSuffix ".json" (toString filePath)) allRepoFiles;
+  jsonValid = builtins.all (
+    filePath:
+    builtins.addErrorContext "while validating JSON file ${helpers.stripSelf filePath}" (
+      builtins.deepSeq (builtins.fromJSON (builtins.readFile filePath)) true
+    )
+  ) jsonFiles;
+
   hygieneFailures =
     forbiddenFileFailures
     ++ agentsMdFailures
@@ -120,6 +129,7 @@ let
 in
 assert moduleWiring.liveFilesForced;
 assert tomlValid;
+assert jsonValid;
 helpers.mkFailureCheck "check-repo-hygiene" [
   {
     header = "Module hygiene check failed:";

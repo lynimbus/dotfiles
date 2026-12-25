@@ -38,17 +38,14 @@ bool matchesKeyList(const KeyEvent &event, const KeyList &keys) {
 HyMtTranslateEngine::HyMtTranslateEngine(Instance *instance)
     : instance_(instance),
       stateFactory_([](InputContext &) { return new HyMtContextState(); }),
-      cache_(256),
-      alive_(std::make_shared<std::atomic<bool>>(true)) {
+      cache_(256), alive_(std::make_shared<std::atomic<bool>>(true)) {
     instance_->inputContextManager().registerProperty("hymtTranslateState",
                                                       &stateFactory_);
     reloadConfig();
 
     eventWatchers_.push_back(instance_->watchEvent(
         EventType::InputContextKeyEvent, EventWatcherPhase::PreInputMethod,
-        [this](Event &event) {
-            onKeyEvent(static_cast<KeyEvent &>(event));
-        }));
+        [this](Event &event) { onKeyEvent(static_cast<KeyEvent &>(event)); }));
 
     eventWatchers_.push_back(instance_->watchEvent(
         EventType::InputContextUpdateUI, EventWatcherPhase::PreInputMethod,
@@ -142,8 +139,10 @@ bool HyMtTranslateEngine::isImComposing(InputContext *ic) {
         return false;
     }
     const auto &panel = ic->inputPanel();
-    const bool hasCands = panel.candidateList() && !panel.candidateList()->empty();
-    return hasCands || !panel.preedit().empty() || !panel.clientPreedit().empty();
+    const bool hasCands =
+        panel.candidateList() && !panel.candidateList()->empty();
+    return hasCands || !panel.preedit().empty() ||
+           !panel.clientPreedit().empty();
 }
 
 std::string HyMtTranslateEngine::combinedSource(const HyMtContextState *state,
@@ -156,9 +155,9 @@ std::string HyMtTranslateEngine::combinedSource(const HyMtContextState *state,
 }
 
 void HyMtTranslateEngine::updatePanelDisplay(InputContext *ic,
-                                               std::string_view buffer,
-                                               std::string_view preview,
-                                               bool flushUi) {
+                                             std::string_view buffer,
+                                             std::string_view preview,
+                                             bool flushUi) {
     if (!ic) {
         return;
     }
@@ -182,8 +181,8 @@ void HyMtTranslateEngine::updatePanelDisplay(InputContext *ic,
 }
 
 void HyMtTranslateEngine::refreshBufferPanel(InputContext *ic,
-                                               HyMtContextState *state,
-                                               bool flushUi) {
+                                             HyMtContextState *state,
+                                             bool flushUi) {
     if (!ic || !state || !state->pendingCommitSource.empty()) {
         return;
     }
@@ -296,9 +295,9 @@ void HyMtTranslateEngine::workerLoop() {
         auto aliveFlag = alive_;
         instance_->eventDispatcher().scheduleWithContext(
             completed->icRef,
-            [this, aliveFlag = std::move(aliveFlag), gen = completed->generation,
-             icRef = completed->icRef, source = std::move(completed->source),
-             result = std::move(result),
+            [this, aliveFlag = std::move(aliveFlag),
+             gen = completed->generation, icRef = completed->icRef,
+             source = std::move(completed->source), result = std::move(result),
              commitOnDone = completed->commitOnDone]() mutable {
                 if (!aliveFlag->load(std::memory_order_acquire)) {
                     return;
@@ -355,8 +354,8 @@ void HyMtTranslateEngine::handleTranslationDone(
         if (result.ok) {
             commitTextBypass(ic, result.text, true);
         } else {
-            updatePanelDisplay(ic, state->sentenceBuffer, "(translation failed)",
-                               true);
+            updatePanelDisplay(ic, state->sentenceBuffer,
+                               "(translation failed)", true);
         }
         return;
     }
@@ -392,8 +391,8 @@ void HyMtTranslateEngine::scheduleDebounce(InputContext *ic,
     if (!state->debounceTimer) {
         state->debounceTimer = instance_->eventLoop().addTimeEvent(
             CLOCK_MONOTONIC, targetTime, 0,
-            [this, aliveFlag = std::move(aliveFlag), icRef](
-                EventSourceTime *, uint64_t) {
+            [this, aliveFlag = std::move(aliveFlag), icRef](EventSourceTime *,
+                                                            uint64_t) {
                 if (!aliveFlag->load(std::memory_order_acquire)) {
                     return false;
                 }
