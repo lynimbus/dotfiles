@@ -36,9 +36,24 @@
     "refreshNow": "刷新 flake",
     "refreshDone": "已更新 · {count} 个软件包",
     "refreshFailed": "刷新失败",
+    "refreshErrorTitle": "Flake 刷新失败",
+    "retryRefresh": "重试",
+    "copyError": "复制错误",
+    "dismiss": "关闭提示",
+    "keepNoticesOpen": "保持通知常驻",
+    "translating": "正在翻译 {done}/{total}",
+    "translateFailed": "翻译服务不可用",
+    "retryTranslate": "重试翻译",
     "copied": "已复制 {text}",
     "opened": "已打开 {text}",
     "close": "收起"
+  },
+  "error": {
+    "refreshTitle": "无法刷新实时 flake 数据",
+    "staleSnapshot": "当前显示缓存或内置快照，你可以继续浏览或点击重试。",
+    "retry": "重试",
+    "copy": "复制错误",
+    "dismiss": "忽略"
   },
   "detail": {
     "version": "版本",

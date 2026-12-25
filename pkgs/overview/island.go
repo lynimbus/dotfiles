@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -81,6 +82,12 @@ func islandAxisSettled(cur, vel, start, target, minTol float64) bool {
 	return math.Abs(cur-target) <= tol && math.Abs(vel) <= tol*islandSettleVelMult
 }
 
+type islandNotice struct {
+	text       string
+	dur        time.Duration
+	persistent bool
+}
+
 // CaramelIsland implements the floating top status capsule using three
 // analytical damped springs (width, height, corner radius).
 type CaramelIsland struct {
@@ -98,9 +105,17 @@ type CaramelIsland struct {
 	outA     float64
 	lastTick time.Time
 
-	// Transient pill message (e.g., copy confirmation or refresh status).
-	noticeText  string
-	noticeUntil time.Time
+	// Transient or persistent pill message (e.g., copy confirmation or refresh status).
+	noticeText       string
+	noticeUntil      time.Time
+	noticePersistent bool
+	noticePaused     bool
+	noticeRemaining  time.Duration
+	lastNotice       string
+
+	// Thread-safe queue for async notices routed into the next Step(c) frame.
+	noticeMu      sync.Mutex
+	pendingNotice *islandNotice
 }
 
 func newCaramelIsland() *CaramelIsland {
@@ -166,17 +181,39 @@ func (is *CaramelIsland) progress() float64 {
 // while the springs are in motion.
 func (is *CaramelIsland) Step(c *ui.Context) {
 	now := c.Now()
-	if is.noticeText != "" && !is.noticeUntil.IsZero() && now.After(is.noticeUntil) {
-		is.noticeText = ""
-		if !is.expanded {
-			is.To(is.bean, false, c.Preferences().ReduceMotion, now)
+	rm := c.Preferences().ReduceMotion
+
+	// Drain any async notice queued outside a frame context so pill width
+	// recalculation (is.To) and wakeup timer (c.After) always execute.
+	is.noticeMu.Lock()
+	pending := is.pendingNotice
+	is.pendingNotice = nil
+	is.noticeMu.Unlock()
+	if pending != nil {
+		if pending.persistent {
+			is.FlashPersistent(c, pending.text, rm)
+		} else {
+			is.Flash(c, pending.text, pending.dur, rm)
+		}
+	}
+
+	if is.noticeText != "" && !is.noticePersistent && !is.noticePaused && !is.noticeUntil.IsZero() {
+		if now.After(is.noticeUntil) {
+			is.noticeText = ""
+			is.noticeUntil = time.Time{}
+			is.noticeRemaining = 0
+			if !is.expanded {
+				is.To(is.bean, false, rm, now)
+			}
+		} else {
+			c.After(is.noticeUntil.Sub(now) + 40*time.Millisecond)
 		}
 	}
 	if is.phase == islandStill {
 		is.lastTick = now
 		return
 	}
-	if c.Preferences().ReduceMotion {
+	if rm {
 		is.cur = is.final
 		is.vel = islandShape{}
 		is.inA = 1
@@ -273,29 +310,148 @@ func (is *CaramelIsland) ContentAlpha() float32 {
 	return float32(is.inA)
 }
 
+func (is *CaramelIsland) pillWidthForText(text string) float64 {
+	return math.Max(190, math.Min(340, float64(len([]rune(text))*9+76)))
+}
+
 func (is *CaramelIsland) Flash(c *ui.Context, text string, dur time.Duration, reduceMotion bool) {
 	now := c.Now()
 	is.noticeText = text
+	is.lastNotice = text
+	is.noticePersistent = false
+	is.noticePaused = false
+	is.noticeRemaining = dur
 	is.noticeUntil = now.Add(dur)
 	if !is.expanded {
-		w := math.Max(190, math.Min(340, float64(len([]rune(text))*9+76)))
-		is.To(islandShape{W: w, H: 34, R: 17}, false, reduceMotion, now)
+		is.To(islandShape{W: is.pillWidthForText(text), H: 34, R: 17}, false, reduceMotion, now)
 	}
 	c.After(dur + 40*time.Millisecond)
 }
 
+func (is *CaramelIsland) FlashPersistent(c *ui.Context, text string, reduceMotion bool) {
+	now := c.Now()
+	is.noticeText = text
+	is.lastNotice = text
+	is.noticePersistent = true
+	is.noticePaused = false
+	is.noticeRemaining = 0
+	is.noticeUntil = time.Time{}
+	if !is.expanded {
+		is.To(islandShape{W: is.pillWidthForText(text), H: 34, R: 17}, false, reduceMotion, now)
+	}
+}
+
+// QueueFlash schedules a notice from an async goroutine to be applied via
+// Flash or FlashPersistent on the next Step(c) frame.
+func (is *CaramelIsland) QueueFlash(text string, dur time.Duration, persistent bool) {
+	is.noticeMu.Lock()
+	is.pendingNotice = &islandNotice{
+		text:       text,
+		dur:        dur,
+		persistent: persistent,
+	}
+	is.noticeMu.Unlock()
+}
+
+// SetNoticePaused pauses or resumes active timed notices (e.g. on hover or
+// keyboard focus) so users can read notices without them disappearing.
+func (is *CaramelIsland) SetNoticePaused(c *ui.Context, paused bool) {
+	if is.noticeText == "" || is.noticePersistent {
+		is.noticePaused = false
+		return
+	}
+	now := c.Now()
+	if paused {
+		if is.noticePaused {
+			return
+		}
+		if !is.noticeUntil.IsZero() {
+			rem := is.noticeUntil.Sub(now)
+			if rem < 0 {
+				rem = 0
+			}
+			is.noticeRemaining = rem
+			is.noticeUntil = time.Time{}
+		}
+		is.noticePaused = true
+		return
+	}
+	if !is.noticePaused {
+		return
+	}
+	is.noticePaused = false
+	if is.noticeRemaining <= 0 {
+		is.noticeText = ""
+		is.noticeUntil = time.Time{}
+		if !is.expanded {
+			is.To(is.bean, false, c.Preferences().ReduceMotion, now)
+		}
+		return
+	}
+	is.noticeUntil = now.Add(is.noticeRemaining)
+	c.After(is.noticeRemaining + 40*time.Millisecond)
+}
+
+// DismissNotice clears any active or queued notice and restores the idle pill.
+func (is *CaramelIsland) DismissNotice(c *ui.Context) {
+	is.noticeMu.Lock()
+	is.pendingNotice = nil
+	is.noticeMu.Unlock()
+
+	hadNotice := is.noticeText != ""
+	is.noticeText = ""
+	is.noticeUntil = time.Time{}
+	is.noticeRemaining = 0
+	is.noticePersistent = false
+	is.noticePaused = false
+	if hadNotice && !is.expanded && c != nil {
+		is.To(is.bean, false, c.Preferences().ReduceMotion, c.Now())
+	}
+}
+
+func clampExpandedIslandShape(winWidth, winHeight float32, desiredH float64) islandShape {
+	w := math.Min(396, float64(winWidth-32))
+	if w < 280 {
+		w = 280
+	}
+	if winWidth > 40 && w > float64(winWidth-20) {
+		w = float64(winWidth - 20)
+	}
+	h := desiredH
+	if h < 168 {
+		h = 168
+	}
+	if winHeight > 200 {
+		if maxH := float64(winHeight - 32); h > maxH {
+			h = maxH
+		}
+	}
+	return islandShape{W: w, H: h, R: 32}
+}
+
 func (is *CaramelIsland) Toggle(c *ui.Context, winWidth float32) {
+	is.ToggleWithSize(c, winWidth, 0, 168)
+}
+
+func (is *CaramelIsland) ToggleWithSize(c *ui.Context, winWidth, winHeight float32, desiredH float64) {
 	now := c.Now()
 	rm := c.Preferences().ReduceMotion
 	if is.expanded {
 		is.To(is.bean, false, rm, now)
 	} else {
-		w := math.Min(396, float64(winWidth-32))
-		if w < 280 {
-			w = 280
-		}
-		is.To(islandShape{W: w, H: 168, R: 32}, true, rm, now)
+		is.To(clampExpandedIslandShape(winWidth, winHeight, desiredH), true, rm, now)
 	}
+}
+
+func (is *CaramelIsland) ResizeExpanded(c *ui.Context, winWidth, winHeight float32, desiredH float64) {
+	if !is.expanded {
+		return
+	}
+	goal := clampExpandedIslandShape(winWidth, winHeight, desiredH)
+	if math.Abs(goal.W-is.final.W) < 2 && math.Abs(goal.H-is.final.H) < 2 {
+		return
+	}
+	is.To(goal, true, c.Preferences().ReduceMotion, c.Now())
 }
 
 func (is *CaramelIsland) Collapse(c *ui.Context) {
