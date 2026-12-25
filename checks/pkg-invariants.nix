@@ -18,9 +18,11 @@ let
     name:
     let
       drv = pkgDerivations.${name};
-      bump = drv.passthru.bump or null;
+      hasBump = drv ? passthru && drv.passthru ? bump;
+      bump = if hasBump then drv.passthru.bump else null;
       bumpValidList = bump == null || (builtins.isList bump && builtins.all builtins.isString bump);
       bumpList = if bump != null && bumpValidList then bump else [ ];
+      doInstallCheck = drv.doInstallCheck or false;
       unknownBumpFlags = builtins.filter (
         flag:
         lib.hasPrefix "--bump-" flag
@@ -39,7 +41,10 @@ let
       (drv.version or null) != null && (drv.pname or "") == ""
     ) "${name}: versioned derivation must set pname"
     ++ lib.optional (((drv.meta or { }).description or "") == "") "${name}: missing meta.description"
-    ++ lib.optional (!bumpValidList) "${name}: passthru.bump must be a list of strings or null"
+    ++ lib.optional (!hasBump) "${name}: must set passthru.bump explicitly (list or null)"
+    ++ lib.optional (
+      hasBump && !bumpValidList
+    ) "${name}: passthru.bump must be a list of strings or null"
     ++ lib.optional (
       drv ? passthru && drv.passthru ? updateScript
     ) "${name}: use passthru.bump instead of passthru.updateScript"
@@ -55,6 +60,12 @@ let
     ++ lib.optional (
       bump != null && srcPos != null && !(lib.hasSuffix expectedFile srcPos.file)
     ) "${name}: src position (${srcPos.file}) must point into pkgs/${name}.nix for nix-update"
+    ++ lib.optional (
+      bump != null && bumpValidList && doInstallCheck && !(builtins.elem "--build" bumpList)
+    ) "${name}: package with doInstallCheck = true and passthru.bump must include \"--build\""
+    ++ lib.optional (
+      bump != null && bumpValidList && isFetchUrl && !doInstallCheck
+    ) "${name}: fetchurl package with passthru.bump must enable doInstallCheck = true"
     ++ lib.optional (
       bump != null && bumpValidList && isFetchUrl && !(builtins.elem "--build" bumpList)
     ) "${name}: fetchurl package with passthru.bump must include \"--build\""
