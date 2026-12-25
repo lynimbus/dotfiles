@@ -32,17 +32,7 @@ local function dayCell(day: number, isToday: boolean, inMonth: boolean)
   })
 end
 
-local function buildWeekColumns(today: any, mondayOffset: number)
-  local noonToday = os.time({
-    year = today.year,
-    month = today.month,
-    day = today.day,
-    hour = 12,
-    min = 0,
-    sec = 0,
-  })
-  local mondayTime = noonToday - mondayOffset * SECONDS_PER_DAY
-
+local function buildWeekColumns(today: any, mondayTime: number)
   local dayCols = {}
   for i = 0, 6 do
     local d = os.date("*t", mondayTime + i * SECONDS_PER_DAY)
@@ -105,13 +95,20 @@ local function render()
 
   -- Lua os.date wday: 1 = Sun, 2 = Mon, ..., 7 = Sat -> convert to 0 = Mon .. 6 = Sun
   local mondayOffset = (today.wday + 5) % 7
-  local dayCols = buildWeekColumns(today, mondayOffset)
+  local noonToday = os.time({
+    year = today.year,
+    month = today.month,
+    day = today.day,
+    hour = 12,
+    min = 0,
+    sec = 0,
+  })
+  local mondayTime = noonToday - mondayOffset * SECONDS_PER_DAY
+  local dayCols = buildWeekColumns(today, mondayTime)
 
   local monthLabel = string.upper(os.date("%B %Y", now))
-  local weekNum = math.floor((today.yday + 6 - mondayOffset) / 7)
-  if weekNum < 1 then
-    weekNum = 1
-  end
+  local thursday = os.date("*t", mondayTime + 3 * SECONDS_PER_DAY)
+  local weekNum = math.floor((thursday.yday - 1) / 7) + 1
   local weekLabel = string.format("WK %02d", weekNum)
 
   desktopWidget.render(ui.column({
