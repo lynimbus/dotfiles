@@ -16,10 +16,15 @@ build:
     nh os build .
 
 update:
-    #!/usr/bin/env bash
-    . scripts/lib.sh
-    github_token
-    nix flake update
+    scripts/update-flake.sh
+
+# Update flake inputs, bump rolling packages, refresh the overview snapshot,
+# and run all flake checks in sequence.
+update-all:
+    scripts/update-flake.sh
+    scripts/bump-packages.sh
+    scripts/snapshot-overview.sh
+    nix flake check
 
 # Move the packages in pkgs/ that track an upstream release to that release's
 # latest version. Each package declares its own nix-update flags in passthru.bump.
@@ -40,12 +45,7 @@ check:
 # Write to a temp file first so nix eval (which builds overview to inspect its
 # outPath) never reads a half-truncated snapshot.json.
 snapshot:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    tmp="$(mktemp)"
-    trap 'rm -f "$tmp"' EXIT
-    nix eval --json -f pkgs/overview/data.nix | jq . > "$tmp"
-    mv -f "$tmp" pkgs/overview/snapshot.json
+    scripts/snapshot-overview.sh
 
 # Generate a package with nix-init and land it in pkgs/ in this repo's shape;
 # overlay.nix picks the file up automatically. version may be omitted.
