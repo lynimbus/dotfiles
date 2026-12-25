@@ -79,6 +79,8 @@
 #     empty diff succeed makes nix-update fall through to replace_version and
 #     re-fetch every src and dependency hash for an unchanged package. See the
 #     git shim below.
+set -euo pipefail
+
 # shellcheck source=scripts/lib.sh
 source "$(dirname "$0")/lib.sh"
 cd "$repo_dir" || exit 1
@@ -118,7 +120,7 @@ trap 'rm -rf "$shim_dir"' EXIT
 
 real_nix="$(command -v nix)" || die "nix is not on PATH"
 {
-	printf '#!/usr/bin/env bash\nreal_nix=%q\n' "$real_nix"
+	printf '#!/usr/bin/env bash\nset -euo pipefail\nreal_nix=%q\n' "$real_nix"
 	cat <<'EOF'
 if [ "${1:-}" = "flake" ] && [ "${2:-}" = "metadata" ]; then
 	is_json=0
@@ -129,14 +131,14 @@ if [ "${1:-}" = "flake" ] && [ "${2:-}" = "metadata" ]; then
 		fi
 	done
 	if [ "$is_json" = 1 ]; then
-		out="$("$real_nix" "$@")"
-		rc=$?
+		rc=0
+		out="$("$real_nix" "$@")" || rc=$?
 		if ((rc != 0)); then
 			exit "$rc"
 		fi
-		path="$(jq -r '.path // empty' <<<"$out" 2>/dev/null)"
+		path="$(jq -r '.path // empty' <<<"$out" 2>/dev/null || true)"
 		if [ -n "$path" ] && [ ! -e "$path" ]; then
-			"$real_nix" flake prefetch --json . >/dev/null 2>&1 || true
+			"$real_nix" flake prefetch --json . >/dev/null
 		fi
 		printf '%s\n' "$out"
 		exit 0
@@ -150,7 +152,9 @@ chmod +x "$shim_dir/nix" || die "cannot make the nix shim executable"
 nix_update_noop_marker='[bump] nix-update probed an unchanged checkout for its old version'
 real_git="$(command -v git)" || die "git is not on PATH"
 has_git=0
-[ -e "$repo_dir/.git" ] && has_git=1
+if [ -e "$repo_dir/.git" ]; then
+	has_git=1
+fi
 {
 	printf '#!/usr/bin/env bash\nmarker=%q\nreal_git=%q\nhas_git=%q\n' "$nix_update_noop_marker" "$real_git" "$has_git"
 	cat <<'EOF'
@@ -187,7 +191,7 @@ nix_update_cmd=(nix-update)
 nix_update_bin="$(readlink -f "$(command -v nix-update)")"
 nix_update_wrapped="$(dirname "$nix_update_bin")/.nix-update-wrapped"
 if [ -x "$nix_update_wrapped" ] && grep -q 'exec -a ' "$nix_update_bin"; then
-	wrapper_path="$(grep -oE '/nix/store/[^'\'':"]+/bin' "$nix_update_bin" | awk '!seen[$0]++' | paste -sd: -)"
+	wrapper_path="$(grep -oE '/nix/store/[^'\'':"]+/bin' "$nix_update_bin" | awk '!seen[$0]++' | paste -sd: - || true)"
 	nix_update_cmd=("$nix_update_wrapped")
 	nix_update_env=(env "PYTHONNOUSERSITE=true" "PYTHONUNBUFFERED=1" "PATH=$shim_dir${wrapper_path:+:$wrapper_path}:$PATH")
 else
@@ -217,7 +221,7 @@ maven_latest_stable() {
 			grep -E '^[0-9]+(\.[0-9]+)*$' |
 			sort -V |
 			tail -n 1
-	)"
+	)" || return 1
 	[ -n "$version" ] || return 1
 	printf '%s\n' "$version"
 }
@@ -229,7 +233,7 @@ maven_latest_stable() {
 manifest_version() {
 	local url="$1" json version
 	json="$(curl -fsSL --retry 2 --retry-delay 2 "$url")" || return 1
-	version="$(jq -r '.version // empty' <<<"$json")"
+	version="$(jq -r '.version // empty' <<<"$json")" || return 1
 	[ -n "$version" ] || return 1
 	if ! valid_version "$version"; then
 		echo "[bump] manifest returned an invalid version format" >&2
@@ -257,9 +261,18 @@ manifest_version() {
 app_manifest_release() {
 	local url="$1" yml version segment build_id
 	yml="$(curl -fsSL --retry 2 --retry-delay 2 "$url")" || return 1
-	version="$(sed -n 's/^version:[[:space:]]*\([^[:space:]]*\)$/\1/p' <<<"$yml" | head -n 1)"
+	version="$(sed -n '/^version:[[:space:]]*[^[:space:]]*$/{s/^version:[[:space:]]*//;p;q;}' <<<"$yml")"
 	[ -n "$version" ] || return 1
-	segment="$(tr -s ' \t/' '\n' <<<"$yml" | grep -m 1 -E '^[0-9]+(\.[0-9]+)+-[0-9]+$')" || return 1
+	segment="$(awk '{
+		n = split($0, parts, /[ \t\/]+/)
+		for (i = 1; i <= n; i++) {
+			if (parts[i] ~ /^[0-9]+(\.[0-9]+)+-[0-9]+$/) {
+				print parts[i]
+				exit
+			}
+		}
+	}' <<<"$yml")"
+	[ -n "$segment" ] || return 1
 	case "$segment" in
 	"$version"-*) build_id="${segment#"$version"-}" ;;
 	*) return 1 ;;
@@ -285,8 +298,12 @@ version_newer() {
 		case "$y" in *[!0-9]*) y="${y%%[!0-9]*}" ;; esac
 		x="${x:-0}"
 		y="${y:-0}"
-		((10#$x > 10#$y)) && return 0
-		((10#$x < 10#$y)) && return 1
+		if ((10#$x > 10#$y)); then
+			return 0
+		fi
+		if ((10#$x < 10#$y)); then
+			return 1
+		fi
 	done
 	return 1
 }
@@ -302,12 +319,18 @@ pkgs=("$@")
 if ((${#pkgs[@]} == 0)); then
 	pkgs=("${rolling[@]}")
 else
+	declare -A rolling_set=()
+	for p in "${rolling[@]}"; do
+		rolling_set[$p]=1
+	done
 	declare -A seen_pkg=()
 	dedup_pkgs=()
 	for p in "${pkgs[@]}"; do
-		printf '%s\n' "${rolling[@]}" | grep -qx -- "$p" ||
+		[ -n "${rolling_set[$p]:-}" ] ||
 			die "$p does not track a release (no passthru.bump); known: ${rolling[*]}"
-		[ -n "${seen_pkg[$p]:-}" ] && continue
+		if [ -n "${seen_pkg[$p]:-}" ]; then
+			continue
+		fi
 		seen_pkg[$p]=1
 		dedup_pkgs+=("$p")
 	done
@@ -324,8 +347,8 @@ run_nix_update() {
 	log="$(mktemp)" || return 1
 	while :; do
 		attempt=$((attempt + 1))
-		"$@" 2>&1 | tee "$log"
-		rc=${PIPESTATUS[0]}
+		rc=0
+		"$@" 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
 		if ((rc == 0)); then
 			rm -f "$log"
 			return 0
@@ -351,6 +374,7 @@ nix_update() {
 	local p="$1" log rc
 	shift
 	log="$(mktemp)" || return 1
+	rc=0
 	"${nix_update_env[@]}" "${nix_update_cmd[@]}" --flake "legacyPackages.$system.$p" "$@" 2>&1 |
 		awk -v marker="$nix_update_noop_marker" -v logfile="$log" '
 			BEGIN { suppressed = 0 }
@@ -366,8 +390,7 @@ nix_update() {
 					}
 				}
 			}
-		'
-	rc=${PIPESTATUS[0]}
+		' || rc=${PIPESTATUS[0]}
 	if ((rc == 0)); then
 		rm -f "$log"
 		return 0
