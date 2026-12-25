@@ -92,7 +92,9 @@ in
   extraLdflags ? [ ],
   useGtk4 ? false,
   runtimeLibs ? runtimeLibsFor useGtk4,
+  extraRuntimeLibs ? [ ],
   extraNativeBuildInputs ? [ ],
+  preCheck ? "",
   tarball ? null,
   tarballResources ? [ ],
   displaySmokeCheck ? false,
@@ -100,6 +102,8 @@ in
   ...
 }@args:
 let
+  allRuntimeLibs = runtimeLibs ++ map lib.getLib extraRuntimeLibs;
+
   quotedPackageName =
     if lib.hasInfix " " packageName then
       "-X 'github.com/egoist/mygo.packageName=${packageName}'"
@@ -112,7 +116,9 @@ let
     "extraLdflags"
     "useGtk4"
     "runtimeLibs"
+    "extraRuntimeLibs"
     "extraNativeBuildInputs"
+    "preCheck"
     "tarball"
     "tarballResources"
     "displaySmokeCheck"
@@ -155,8 +161,8 @@ buildGoModule (
     ++ lib.optional (tarball != null) imagemagick
     ++ extraNativeBuildInputs;
 
-    buildInputs = runtimeLibs;
-    runtimeDependencies = runtimeLibs;
+    buildInputs = allRuntimeLibs;
+    runtimeDependencies = allRuntimeLibs;
 
     # Wrap the executable in $out/lib/<pname>/<pname> so sibling assets stay
     # next to the real binary while $out/bin/<pname> carries GTK/GIO env vars.
@@ -216,6 +222,15 @@ buildGoModule (
 
       runHook postInstallCheck
     '';
+  }
+  // lib.optionalAttrs (args.doCheck or true) {
+    preCheck = ''
+      export LD_LIBRARY_PATH="${lib.makeLibraryPath allRuntimeLibs}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    ''
+    + preCheck;
+  }
+  // lib.optionalAttrs (!(args.doCheck or true) && preCheck != "") {
+    inherit preCheck;
   }
   // passthroughArgs
 )
