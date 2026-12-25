@@ -86,6 +86,57 @@ load_darkly_settings() {
     case "$darkly_menu_focus" in false|False|FALSE|0) darkly_menu_focus_width=0 ;; *) darkly_menu_focus_width=1 ;; esac
 }
 
+# Reads Umbriel titlebar geometry from umbriel/config.toml and populates caller variables.
+load_umbriel_titlebar_geometry() {
+    local cfg_home="$1"
+    local default_corner_radius="${2:-10}"
+    local clamp_before_radius="${3:-0}"
+    local umbriel_config="$cfg_home/umbriel/config.toml"
+    local raw_height="" raw_size="" raw_gap="" raw_padding="" raw_corner_radius="" raw_button_radius=""
+    local size button_radius
+
+    if [ -f "$umbriel_config" ]; then
+        {
+            IFS= read -r raw_height
+            IFS= read -r raw_size
+            IFS= read -r raw_gap
+            IFS= read -r raw_padding
+            IFS= read -r raw_corner_radius
+            IFS= read -r raw_button_radius
+        } < <(read_toml_batch "$umbriel_config" \
+            "appearance.title_bar:height|appearance.title_bar:button_size|appearance.title_bar:button_gap|appearance.title_bar:button_padding|appearance:corner_radius|appearance.title_bar:button_corner_radius")
+    fi
+
+    # shellcheck disable=SC2034 # variables below are read by sourcing scripts
+    height=$(number "$raw_height" 28)
+    size=$(number "$raw_size" -1)
+    gap=$(number "$raw_gap" 8)
+    # shellcheck disable=SC2034
+    padding=$(number "$raw_padding" -1)
+    corner_radius=$(number "$raw_corner_radius" "$default_corner_radius")
+    button_radius=$(number "$raw_button_radius" -1)
+
+    [ "$height" -lt 1 ] && height=28
+    # shellcheck disable=SC2034
+    [ "$gap" -lt 0 ] && gap=8
+    diameter=$(compute_button_diameter "$height" "$size")
+
+    if [ "$clamp_before_radius" -eq 1 ]; then
+        if [ "$diameter" -lt 15 ]; then
+            diameter=15
+        fi
+        # shellcheck disable=SC2034
+        css_radius=$(format_button_radius_css "$button_radius" "$corner_radius" "$diameter")
+    else
+        # shellcheck disable=SC2034
+        css_radius=$(format_button_radius_css "$button_radius" "$corner_radius" "$diameter")
+        if [ "$diameter" -lt 15 ]; then
+            # shellcheck disable=SC2034
+            diameter=15
+        fi
+    fi
+}
+
 # Mirrors titleBarButtonDiameter() in umbriel's src/scene/ssd_frame_geometry.cpp.
 compute_button_diameter() {
     local height="$1" size="$2" diameter

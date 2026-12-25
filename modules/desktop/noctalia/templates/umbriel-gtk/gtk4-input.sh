@@ -8,42 +8,10 @@ source "$script_dir/common.sh"
 
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
 template="$config_home/noctalia/templates/umbriel-gtk/gtk4-buttons.css"
-umbriel_config="$config_home/umbriel/config.toml"
 input_file="${XDG_CACHE_HOME:-$HOME/.cache}/noctalia/umbriel-gtk/gtk4-input.css"
 
-raw_height="" raw_size="" raw_gap="" raw_button_radius="" raw_corner_radius=""
-if [ -f "$umbriel_config" ]; then
-    {
-        IFS= read -r raw_height
-        IFS= read -r raw_size
-        IFS= read -r raw_gap
-        IFS= read -r raw_button_radius
-        IFS= read -r raw_corner_radius
-    } < <(read_toml_batch "$umbriel_config" \
-        "appearance.title_bar:height|appearance.title_bar:button_size|appearance.title_bar:button_gap|appearance.title_bar:button_corner_radius|appearance:corner_radius")
-fi
-
-height=$(number "$raw_height" 28)
-size=$(number "$raw_size" -1)
-gap=$(number "$raw_gap" 8)
-button_radius=$(number "$raw_button_radius" -1)
-corner_radius=$(number "$raw_corner_radius" 10)
-
+load_umbriel_titlebar_geometry "$config_home" 10 0
 load_darkly_settings "$config_home"
-
-[ "$height" -lt 1 ] && height=28
-diameter=$(compute_button_diameter "$height" "$size")
-
-# Compute CSS radius before clamping diameter >= 15 so libadwaita caps the
-# radius against the unclamped button diameter.
-css_radius=$(format_button_radius_css "$button_radius" "$corner_radius" "$diameter")
-
-[ "$gap" -lt 0 ] && gap=8
-
-# Enforce a 15px minimum diameter (14 bumps to 15; 15 and above are kept).
-if [ "$diameter" -lt 15 ]; then
-    diameter=15
-fi
 gap=$(( gap + 1 ))
 
 mkdir -p "$(dirname "$input_file")"
