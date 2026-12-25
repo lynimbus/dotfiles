@@ -809,3 +809,136 @@ func TestEvalFlakeSnapshotCachePermissions(t *testing.T) {
 		t.Fatalf("cache file mode after refresh = %04o, want 0600", got)
 	}
 }
+
+func TestBuildShelfItems(t *testing.T) {
+	t.Run("overview-mode", func(t *testing.T) {
+		app := mustTestApp(t)
+		app.viewMode = viewOverview
+		app.sectionID = ""
+
+		shelves, activeIdx := app.buildShelfItems()
+		if len(shelves) != len(app.snap.Sections)+1 {
+			t.Fatalf("expected %d shelves, got %d", len(app.snap.Sections)+1, len(shelves))
+		}
+		if activeIdx != 0 {
+			t.Fatalf("expected activeIdx 0 for all sections, got %d", activeIdx)
+		}
+		if shelves[0].id != "" || shelves[0].label != app.t("nav.allSections", nil) || shelves[0].count != app.snap.Meta.PackageCount {
+			t.Fatalf("unexpected all-sections item: %+v", shelves[0])
+		}
+		for i, sec := range app.snap.Sections {
+			got := shelves[i+1]
+			if got.id != sec.ID || got.label != app.t("sections."+sec.ID, nil) || got.count != len(sec.Items) {
+				t.Fatalf("shelf[%d] = %+v, want id=%q count=%d", i+1, got, sec.ID, len(sec.Items))
+			}
+		}
+
+		targetIdx := len(app.snap.Sections) - 1
+		app.sectionID = app.snap.Sections[targetIdx].ID
+		_, activeIdx = app.buildShelfItems()
+		if activeIdx != targetIdx+1 {
+			t.Fatalf("expected activeIdx %d for section %q, got %d", targetIdx+1, app.sectionID, activeIdx)
+		}
+	})
+
+	t.Run("settings-mode", func(t *testing.T) {
+		app := mustTestApp(t)
+		app.viewMode = viewSettings
+		app.sectionID = "gaming"
+
+		allPanels, counts := app.cachedSettingsPanels()
+		shelves, activeIdx := app.buildShelfItems()
+		if len(shelves) != len(app.snap.Sections)+1 {
+			t.Fatalf("expected %d shelves, got %d", len(app.snap.Sections)+1, len(shelves))
+		}
+		if shelves[0].id != "" || shelves[0].count != len(allPanels) {
+			t.Fatalf("unexpected settings all-sections item: %+v (want count=%d)", shelves[0], len(allPanels))
+		}
+		wantActive := 0
+		for i, sec := range app.snap.Sections {
+			got := shelves[i+1]
+			if got.id != sec.ID || got.count != counts[sec.ID] {
+				t.Fatalf("settings shelf[%d] = %+v, want id=%q count=%d", i+1, got, sec.ID, counts[sec.ID])
+			}
+			if sec.ID == "gaming" {
+				wantActive = i + 1
+			}
+		}
+		if activeIdx != wantActive {
+			t.Fatalf("expected activeIdx %d for gaming, got %d", wantActive, activeIdx)
+		}
+	})
+
+	t.Run("unknown-section-falls-back-to-zero", func(t *testing.T) {
+		app := mustTestApp(t)
+		app.sectionID = "does-not-exist"
+
+		_, activeIdx := app.buildShelfItems()
+		if activeIdx != 0 {
+			t.Fatalf("expected activeIdx 0 for unknown sectionID, got %d", activeIdx)
+		}
+	})
+
+	t.Run("empty-sections", func(t *testing.T) {
+		for _, mode := range []activeView{viewOverview, viewSettings} {
+			app := mustTestApp(t)
+			app.viewMode = mode
+			app.sectionID = "missing"
+			app.snap = &Snapshot{Meta: Meta{Hostname: "test", PackageCount: 0}}
+
+			shelves, activeIdx := app.buildShelfItems()
+			if len(shelves) != 1 {
+				t.Fatalf("mode %v: expected 1 leading shelf item, got %d", mode, len(shelves))
+			}
+			if shelves[0].id != "" || shelves[0].label != app.t("nav.allSections", nil) {
+				t.Fatalf("mode %v: unexpected leading shelf item %+v", mode, shelves[0])
+			}
+			if activeIdx != 0 {
+				t.Fatalf("mode %v: expected activeIdx 0, got %d", mode, activeIdx)
+			}
+		}
+	})
+}
+
+func TestShelfSelectionWideAndNarrow(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		w, h int
+	}{
+		{"wide-1440", 1440, 960},
+		{"narrow-760", 760, 900},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := mustTestApp(t)
+			tt := newReducedMotionTester(app, tc.w, tc.h)
+
+			target := app.snap.Sections[0]
+			targetLabel := app.t("sections."+target.ID, nil)
+
+			app.mainScroll.Y = 120
+			tt.Frame()
+			if err := tt.Click(targetLabel); err != nil {
+				t.Fatalf("%s: click shelf %q: %v", tc.name, targetLabel, err)
+			}
+			if app.sectionID != target.ID {
+				t.Fatalf("%s: expected sectionID %q, got %q", tc.name, target.ID, app.sectionID)
+			}
+			if app.mainScroll.Y != 0 {
+				t.Fatalf("%s: expected mainScroll.Y reset to 0, got %v", tc.name, app.mainScroll.Y)
+			}
+
+			app.mainScroll.Y = 85
+			tt.Frame()
+			allLabel := app.t("nav.allSections", nil)
+			if err := tt.Click(allLabel); err != nil {
+				t.Fatalf("%s: click all sections %q: %v", tc.name, allLabel, err)
+			}
+			if app.sectionID != "" {
+				t.Fatalf("%s: expected sectionID cleared, got %q", tc.name, app.sectionID)
+			}
+			if app.mainScroll.Y != 0 {
+				t.Fatalf("%s: expected mainScroll.Y reset to 0 after clicking all sections, got %v", tc.name, app.mainScroll.Y)
+			}
+		})
+	}
+}
