@@ -5,9 +5,11 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"os/exec"
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -162,6 +164,7 @@ type OverviewApp struct {
 	onRefreshDone   func()
 	translateFunc   func(ctx context.Context, text string) (string, error)
 	onTranslateDone func()
+	launchFunc      func(desktopID string) error
 }
 
 //go:embed icon.svg
@@ -294,6 +297,38 @@ func (a *OverviewApp) openURLAndFlash(c *ui.Context, rawURL string) {
 	}
 	c.OpenURL(trimmed)
 	a.island.Flash(c, a.t("island.opened", map[string]any{"text": trimHomepage(trimmed)}), 1800*time.Millisecond, c.Preferences().ReduceMotion)
+}
+
+func launchDesktopApp(desktopID string) error {
+	cmd := exec.Command("gtk-launch", desktopID)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() {
+		_ = cmd.Wait()
+	}()
+	return nil
+}
+
+func (a *OverviewApp) launchAppAndFlash(c *ui.Context, rawDesktopID, appName string) {
+	id := strings.TrimSpace(rawDesktopID)
+	if !isSafeDesktopID(id) {
+		return
+	}
+	label := strings.TrimSpace(appName)
+	if label == "" {
+		label = id
+	}
+	fn := a.launchFunc
+	if fn == nil {
+		fn = launchDesktopApp
+	}
+	if err := fn(id); err != nil {
+		a.island.Flash(c, a.t("island.launchFailed", map[string]any{"text": label}), 2400*time.Millisecond, c.Preferences().ReduceMotion)
+		return
+	}
+	a.island.Flash(c, a.t("island.launched", map[string]any{"text": label}), 1800*time.Millisecond, c.Preferences().ReduceMotion)
 }
 
 func (a *OverviewApp) triggerRefresh(c *ui.Context, silent bool) {
@@ -2101,43 +2136,79 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 				})
 
 				// Big tactile action buttons (Pudding tier!)
-				ui.Row(c).Gap(10).Children(func() {
+				ui.Row(c).Gap(8).Wrap().Children(func() {
+					desktopID := strVal(pkg.DesktopID)
+					hasDesktopID := isSafeDesktopID(desktopID)
 					hp := strVal(pkg.Homepage)
 					hasHomepage := isSafeHomepageURL(hp)
-					if hasHomepage {
-						openBtn := focusableButtonRow(c.Key("sheet-open"), pal, a.t("detail.openHomepage", nil)).
-							Grow(1).Height(44).Radius(16).
+					compactRow := hasDesktopID && hasHomepage
+					btnPadX := float32(14)
+					closePadX := float32(18)
+					btnFontSize := float32(14)
+					if compactRow {
+						btnPadX = 11
+						closePadX = 14
+						btnFontSize = 13.5
+					}
+
+					if hasDesktopID {
+						launchBtn := focusableButtonRow(c.Key("sheet-launch"), pal, a.t("detail.openApp", nil)).
+							Grow(1).Shrink(0).Height(44).Padding(0, btnPadX).Radius(16).
 							Background(pal.Caramel).Shadow(0, 10, 20, -10, pal.CarShadow).
 							Center().AutoFocus()
-						applyPudding(c, openBtn, 0.65)
-						openBtn.Children(func() {
-							ui.Text(c, a.t("detail.openHomepage", nil)).FontSize(14).FontWeight(750).TextColor(pal.CaramelInk)
+						applyPudding(c, launchBtn, 0.65)
+						launchBtn.Children(func() {
+							ui.Text(c, a.t("detail.openApp", nil)).FontSize(btnFontSize).FontWeight(750).TextColor(pal.CaramelInk).SingleLine()
 						})
+						if launchBtn.Clicked() {
+							a.launchAppAndFlash(c, desktopID, pkg.Pname)
+						}
+					}
+
+					if hasHomepage {
+						openBtn := focusableButtonRow(c.Key("sheet-open"), pal, a.t("detail.openHomepage", nil)).
+							Shrink(0).Height(44).Padding(0, btnPadX).Radius(16).Center()
+						if hasDesktopID {
+							openBtn.Background(pal.Track)
+							applyPudding(c, openBtn, 0.55)
+							openBtn.Children(func() {
+								ui.Text(c, a.t("detail.openHomepage", nil)).FontSize(btnFontSize).FontWeight(700).TextColor(pal.Ink).SingleLine()
+							})
+						} else {
+							openBtn.Grow(1).Background(pal.Caramel).Shadow(0, 10, 20, -10, pal.CarShadow).AutoFocus()
+							applyPudding(c, openBtn, 0.65)
+							openBtn.Children(func() {
+								ui.Text(c, a.t("detail.openHomepage", nil)).FontSize(btnFontSize).FontWeight(750).TextColor(pal.CaramelInk).SingleLine()
+							})
+						}
 						if openBtn.Clicked() {
 							a.openURLAndFlash(c, hp)
 						}
 					}
 
 					copyBtn := focusableButtonRow(c.Key("sheet-copy"), pal, a.t("detail.copyName", nil)).
-						Grow(1).Height(44).Radius(16).
+						Shrink(0).Height(44).Padding(0, btnPadX).Radius(16).
 						Background(pal.Track).Center()
-					if !hasHomepage {
+					if !hasDesktopID {
+						copyBtn.Grow(1)
+					}
+					if !hasDesktopID && !hasHomepage {
 						copyBtn.AutoFocus()
 					}
 					applyPudding(c, copyBtn, 0.55)
 					copyBtn.Children(func() {
-						ui.Text(c, a.t("detail.copyName", nil)).FontSize(14).FontWeight(700).TextColor(pal.Ink)
+						ui.Text(c, a.t("detail.copyName", nil)).FontSize(btnFontSize).FontWeight(700).TextColor(pal.Ink).SingleLine()
 					})
 					if copyBtn.Clicked() {
 						a.copyAndFlash(c, pkg.Pname)
 					}
 
 					closeBtn := focusableButtonRow(c.Key("sheet-close"), pal, a.t("detail.close", nil)).
-						Height(44).Padding(0, 18).Radius(16).
+						Shrink(0).Height(44).Padding(0, closePadX).Radius(16).
 						Background(pal.Soft).Center()
 					applyPudding(c, closeBtn, 0.55)
 					closeBtn.Children(func() {
-						ui.Text(c, a.t("detail.close", nil)).FontSize(14).FontWeight(700).TextColor(pal.SoftInk)
+						ui.Text(c, a.t("detail.close", nil)).FontSize(btnFontSize).FontWeight(700).TextColor(pal.SoftInk).SingleLine()
 					})
 					if closeBtn.Clicked() {
 						a.closeDetailSheet(c)
@@ -2158,8 +2229,14 @@ func (a *OverviewApp) buildContextMenu(c *ui.Context, pal Palette, winW float32)
 	pkg := *a.menuPkg
 	_, winH := c.Size()
 
+	desktopID := strVal(pkg.DesktopID)
+	hasDesktopID := isSafeDesktopID(desktopID)
+
 	const menuW = float32(196)
-	const menuH = float32(168)
+	menuH := float32(168)
+	if hasDesktopID {
+		menuH = 206
+	}
 	x := a.menuX
 	y := a.menuY
 	if x+menuW > winW-12 {
@@ -2215,6 +2292,11 @@ func (a *OverviewApp) buildContextMenu(c *ui.Context, pal Palette, winW float32)
 		}
 
 		menu.Children(func() {
+			if hasDesktopID {
+				item("launch", a.t("menu.openApp", nil), func() {
+					a.launchAppAndFlash(c, desktopID, pkg.Pname)
+				})
+			}
 			item("copy-name", a.t("menu.copyName", nil), func() {
 				a.copyAndFlash(c, pkg.Pname)
 			})

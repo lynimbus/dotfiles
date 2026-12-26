@@ -106,6 +106,9 @@ buildMyGoApp {
     mkdir -p $out/lib/overview
     mv $out/bin/overview $out/lib/overview/overview
     install -Dm644 ${src}/icon.svg $out/share/icons/hicolor/scalable/apps/overview.svg
+    gappsWrapperArgs+=(
+      --suffix PATH : "${lib.makeBinPath [ (lib.getBin gtk3) ]}"
+    )
   '';
 
   doInstallCheck = true;

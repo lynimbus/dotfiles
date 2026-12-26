@@ -38,6 +38,8 @@
     "refreshFailed": "Refresh failed",
     "copied": "Copied {text}",
     "opened": "Opened {text}",
+    "launched": "Launched {text}",
+    "launchFailed": "Failed to launch {text}",
     "close": "Close"
   },
   "detail": {
@@ -49,6 +51,7 @@
     "sourceNixpkgs": "nixpkgs",
     "license": "License",
     "homepage": "Homepage",
+    "openApp": "Open app",
     "openHomepage": "Open homepage",
     "copyName": "Copy name",
     "copyVersion": "Copy version",
@@ -56,6 +59,7 @@
     "close": "Done"
   },
   "menu": {
+    "openApp": "Open app",
     "copyName": "Copy package name",
     "copyVersion": "Copy version",
     "openHomepage": "Open homepage",
