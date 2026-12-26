@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -129,18 +130,19 @@ type OverviewApp struct {
 	translating  bool
 
 	// Interactive widgets & scroll state
-	mainScroll   ui.ScrollState
-	sideScroll   ui.ScrollState
-	searchHandle ui.Handle
-	overlayFocus *overlayFocusManager
-	fishCodeOpen bool
-	selectedPkg  *Package
-	sheetOpenAt  time.Time
-	menuPkg      *Package
-	menuOpenAt   time.Time
-	menuX, menuY float32
-	lastWinTitle string
-	persistPrefs bool
+	mainScroll            ui.ScrollState
+	sideScroll            ui.ScrollState
+	searchHandle          ui.Handle
+	overlayFocus          *overlayFocusManager
+	fishCodeOpen          bool
+	selectedPkg           *Package
+	sheetOpenAt           time.Time
+	sheetProgramsExpanded bool
+	menuPkg               *Package
+	menuOpenAt            time.Time
+	menuX, menuY          float32
+	lastWinTitle          string
+	persistPrefs          bool
 
 	// Caramel Pudding motion controllers
 	island       *CaramelIsland
@@ -294,6 +296,46 @@ func (a *OverviewApp) openURLAndFlash(c *ui.Context, rawURL string) {
 	}
 	c.OpenURL(trimmed)
 	a.island.Flash(c, a.t("island.opened", map[string]any{"text": trimHomepage(trimmed)}), 1800*time.Millisecond, c.Preferences().ReduceMotion)
+}
+
+func (a *OverviewApp) packageSourceTarget(pkg Package) (displayPos, externalURL, localPath string, hasAction bool) {
+	pos := strings.TrimSpace(strVal(pkg.Position))
+	if pos == "" {
+		return "", "", "", false
+	}
+	if pkg.Local {
+		if absPath, ok := localSourcePath(a.repoRoot, pos); ok {
+			return pos, "", absPath, true
+		}
+		if _, _, ok := parsePackagePosition(pos); ok {
+			return pos, "", "", true
+		}
+		return pos, "", "", false
+	}
+	if a.snap != nil {
+		if u := upstreamSourceURL(pos, a.snap.Meta.NixpkgsFullRev, a.snap.Meta.NixpkgsRev); u != "" {
+			return pos, u, "", true
+		}
+	}
+	return pos, "", "", false
+}
+
+func (a *OverviewApp) openPackageSource(c *ui.Context, pkg Package) {
+	pos, externalURL, localPath, hasAction := a.packageSourceTarget(pkg)
+	if !hasAction {
+		return
+	}
+	if externalURL != "" {
+		a.openURLAndFlash(c, externalURL)
+		return
+	}
+	if localPath != "" {
+		fileURI := (&url.URL{Scheme: "file", Path: localPath}).String()
+		c.OpenURL(fileURI)
+		a.island.Flash(c, a.t("island.opened", map[string]any{"text": pos}), 1800*time.Millisecond, c.Preferences().ReduceMotion)
+		return
+	}
+	a.copyAndFlash(c, pos)
 }
 
 func (a *OverviewApp) triggerRefresh(c *ui.Context, silent bool) {
@@ -459,6 +501,21 @@ func containsAll(hay string, words []string) bool {
 	return true
 }
 
+func pkgSearchHaystack(pkg Package, desc, secLabel string) string {
+	return strings.ToLower(strings.Join([]string{
+		pkg.Pname,
+		strVal(pkg.MainProgram),
+		strings.Join(pkg.Programs, " "),
+		strVal(pkg.Description),
+		desc,
+		strVal(pkg.Version),
+		strVal(pkg.Module),
+		pkg.Section,
+		secLabel,
+		strings.Join(pkg.License, " "),
+	}, " "))
+}
+
 func (a *OverviewApp) ensurePkgIndex() *pkgIndexCache {
 	ver := a.tr.AutoDescVersion()
 	if a.pkgIndex.snap == a.snap &&
@@ -479,16 +536,7 @@ func (a *OverviewApp) ensurePkgIndex() *pkgIndexCache {
 			if pkg.Section != sec.ID {
 				pkgSecLabel = a.t("sections."+pkg.Section, nil)
 			}
-			hay := strings.ToLower(strings.Join([]string{
-				pkg.Pname,
-				strVal(pkg.Description),
-				desc,
-				strVal(pkg.Version),
-				strVal(pkg.Module),
-				pkg.Section,
-				pkgSecLabel,
-				strings.Join(pkg.License, " "),
-			}, " "))
+			hay := pkgSearchHaystack(pkg, desc, pkgSecLabel)
 			entries[j] = pkgIndexEntry{
 				desc:     desc,
 				haystack: hay,
@@ -516,7 +564,7 @@ func (a *OverviewApp) cachedPkgDescription(pkg Package) string {
 }
 
 // matchesPkg matches the exact multi-word case-insensitive semantics of the
-// original overview page, including localized descriptions.
+// original overview page, including localized descriptions and provided executables.
 func (a *OverviewApp) matchesPkg(pkg Package) bool {
 	if a.localOnly && !pkg.Local {
 		return false
@@ -528,16 +576,7 @@ func (a *OverviewApp) matchesPkg(pkg Package) bool {
 	if q == "" {
 		return true
 	}
-	hay := strings.ToLower(strings.Join([]string{
-		pkg.Pname,
-		strVal(pkg.Description),
-		a.describe(pkg),
-		strVal(pkg.Version),
-		strVal(pkg.Module),
-		pkg.Section,
-		a.t("sections."+pkg.Section, nil),
-		strings.Join(pkg.License, " "),
-	}, " "))
+	hay := pkgSearchHaystack(pkg, a.describe(pkg), a.t("sections."+pkg.Section, nil))
 	return containsAll(hay, strings.Fields(strings.ToLower(q)))
 }
 
@@ -598,6 +637,7 @@ func (a *OverviewApp) openDetailSheet(c *ui.Context, pkg Package, trigger *ui.Ha
 	pCopy := pkg
 	a.selectedPkg = &pCopy
 	a.sheetOpenAt = c.Now()
+	a.sheetProgramsExpanded = false
 	a.menuPkg = nil
 	a.overlayFocus.capture(trigger)
 }
@@ -607,6 +647,7 @@ func (a *OverviewApp) closeDetailSheet(c *ui.Context) {
 		return
 	}
 	a.selectedPkg = nil
+	a.sheetProgramsExpanded = false
 	a.overlayFocus.scheduleRestore(c)
 }
 
@@ -2036,7 +2077,10 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 		}
 	}
 
-	sheetW := min(float32(520), winW-32)
+	sheetW := min(float32(600), winW-32)
+	programs, mainProg := orderedPackagePrograms(pkg)
+	srcDisplay, _, _, hasSource := a.packageSourceTarget(pkg)
+	const maxCollapsedPrograms = 8
 
 	ui.Overlay(c, func() {
 		scrim := ui.Column(c.Key("detail-scrim")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
@@ -2085,59 +2129,174 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 
 				// Metadata table well
 				ui.Column(c).Padding(12, 14).Gap(8).Radius(18).Background(pal.Bg).Border(1, pal.Line).Children(func() {
+					const labelW = float32(116)
 					metaRow := func(label, val string) {
 						if val == "" {
 							return
 						}
 						ui.Row(c).Gap(12).AlignItems(ui.Start).Children(func() {
-							ui.Text(c, label).Width(84).Shrink(0).FontSize(12).TextColor(pal.Mute)
-							ui.Text(c, val).Font("monospace").FontSize(12).TextColor(pal.Ink).Grow(1).Selectable()
+							ui.Text(c, label).Width(labelW).Shrink(0).FontSize(12).TextColor(pal.Mute)
+							ui.Text(c, val).Font("monospace").FontSize(12).TextColor(pal.Ink).Grow(1).MinWidth(0).Selectable()
 						})
 					}
 					metaRow(a.t("detail.section", nil), a.t("sections."+pkg.Section, nil))
 					metaRow(a.t("detail.module", nil), strVal(pkg.Module))
+
+					if len(programs) > 0 {
+						ui.Row(c).Gap(12).AlignItems(ui.Start).Children(func() {
+							ui.Text(c, a.t("detail.programs", nil)).Width(labelW).Shrink(0).Padding(3, 0, 0, 0).FontSize(12).TextColor(pal.Mute)
+							ui.Row(c).Grow(1).MinWidth(0).Gap(6).Wrap().Children(func() {
+								visible := programs
+								collapsed := len(programs) > maxCollapsedPrograms && !a.sheetProgramsExpanded
+								if collapsed {
+									visible = programs[:maxCollapsedPrograms]
+								}
+								for _, prog := range visible {
+									pName := prog
+									isMain := mainProg != "" && pName == mainProg
+									bg := pal.Track
+									fg := pal.Ink
+									weight := 500
+									if isMain {
+										bg = pal.Soft
+										fg = pal.SoftInk
+										weight = 750
+									}
+									chip := focusableButtonBox(c.Key("sheet-prog-"+pName), pal, pName).
+										Padding(3, 9).Radius(999).Background(bg)
+									if chip.Hovered() || chip.Focused() {
+										if isMain {
+											chip.Border(1, pal.Caramel)
+										} else {
+											chip.Border(1, pal.LineHover)
+										}
+									}
+									applyTinyFade(chip)
+									chip.Children(func() {
+										ui.Text(c, pName).Font("monospace").FontSize(11.5).FontWeight(weight).TextColor(fg).SingleLine()
+									})
+									if chip.Clicked() {
+										a.copyAndFlash(c, pName)
+									}
+								}
+								if len(programs) > maxCollapsedPrograms {
+									if collapsed {
+										moreLabel := a.t("detail.showMorePrograms", map[string]any{"count": len(programs) - maxCollapsedPrograms})
+										moreBtn := focusableButtonBox(c.Key("sheet-prog-more"), pal, moreLabel).
+											Padding(3, 9).Radius(999).Background(pal.Card).Border(1, pal.Line)
+										if moreBtn.Hovered() || moreBtn.Focused() {
+											moreBtn.Background(pal.CardHover)
+										}
+										applyTinyFade(moreBtn)
+										moreBtn.Children(func() {
+											ui.Text(c, moreLabel).FontSize(11.5).FontWeight(600).TextColor(pal.Mute).SingleLine()
+										})
+										if moreBtn.Clicked() {
+											a.sheetProgramsExpanded = true
+										}
+									} else {
+										lessLabel := a.t("detail.showLessPrograms", nil)
+										lessBtn := focusableButtonBox(c.Key("sheet-prog-less"), pal, lessLabel).
+											Padding(3, 9).Radius(999).Background(pal.Card).Border(1, pal.Line)
+										if lessBtn.Hovered() || lessBtn.Focused() {
+											lessBtn.Background(pal.CardHover)
+										}
+										applyTinyFade(lessBtn)
+										lessBtn.Children(func() {
+											ui.Text(c, lessLabel).FontSize(11.5).FontWeight(600).TextColor(pal.Mute).SingleLine()
+										})
+										if lessBtn.Clicked() {
+											a.sheetProgramsExpanded = false
+										}
+									}
+								}
+							})
+						})
+					}
+
+					if srcDisplay != "" {
+						if hasSource {
+							ui.Row(c).Gap(12).AlignItems(ui.Start).Children(func() {
+								ui.Text(c, a.t("detail.source", nil)).Width(labelW).Shrink(0).Padding(1, 0, 0, 0).FontSize(12).TextColor(pal.Mute)
+								srcLink := applyFocusable(ui.Row(c.Key("sheet-source-link")), pal).
+									Grow(1).MinWidth(0).Radius(6).Padding(1, 0).
+									Cursor(ui.CursorPointer).Role(ui.RoleLink).Label(srcDisplay)
+								if srcLink.Hovered() || srcLink.Focused() {
+									srcLink.Background(pal.Soft)
+								}
+								applyTinyFade(srcLink)
+								srcLink.Children(func() {
+									ui.Text(c, srcDisplay+" ↗").Font("monospace").FontSize(12).FontWeight(600).TextColor(pal.SoftInk)
+								})
+								if srcLink.Clicked() {
+									a.openPackageSource(c, pkg)
+								}
+							})
+						} else {
+							metaRow(a.t("detail.source", nil), srcDisplay)
+						}
+					}
+
 					metaRow(a.t("detail.license", nil), strings.Join(pkg.License, ", "))
 					metaRow(a.t("detail.homepage", nil), strVal(pkg.Homepage))
 				})
 
 				// Big tactile action buttons (Pudding tier!)
-				ui.Row(c).Gap(10).Children(func() {
+				ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 					hp := strVal(pkg.Homepage)
 					hasHomepage := isSafeHomepageURL(hp)
 					if hasHomepage {
 						openBtn := focusableButtonRow(c.Key("sheet-open"), pal, a.t("detail.openHomepage", nil)).
-							Grow(1).Height(44).Radius(16).
+							Height(44).Padding(0, 18).Radius(16).
 							Background(pal.Caramel).Shadow(0, 10, 20, -10, pal.CarShadow).
 							Center().AutoFocus()
 						applyPudding(c, openBtn, 0.65)
 						openBtn.Children(func() {
-							ui.Text(c, a.t("detail.openHomepage", nil)).FontSize(14).FontWeight(750).TextColor(pal.CaramelInk)
+							ui.Text(c, a.t("detail.openHomepage", nil)).FontSize(13.5).FontWeight(750).TextColor(pal.CaramelInk).SingleLine()
 						})
 						if openBtn.Clicked() {
 							a.openURLAndFlash(c, hp)
 						}
 					}
 
+					if hasSource {
+						srcBtn := focusableButtonRow(c.Key("sheet-source"), pal, a.t("detail.openSource", nil)).
+							Height(44).Padding(0, 16).Radius(16).
+							Background(pal.Track).Center()
+						if !hasHomepage {
+							srcBtn.AutoFocus()
+						}
+						applyPudding(c, srcBtn, 0.55)
+						srcBtn.Children(func() {
+							ui.Text(c, a.t("detail.openSource", nil)).FontSize(13.5).FontWeight(700).TextColor(pal.Ink).SingleLine()
+						})
+						if srcBtn.Clicked() {
+							a.openPackageSource(c, pkg)
+						}
+					}
+
 					copyBtn := focusableButtonRow(c.Key("sheet-copy"), pal, a.t("detail.copyName", nil)).
-						Grow(1).Height(44).Radius(16).
+						Height(44).Padding(0, 16).Radius(16).
 						Background(pal.Track).Center()
-					if !hasHomepage {
+					if !hasHomepage && !hasSource {
 						copyBtn.AutoFocus()
 					}
 					applyPudding(c, copyBtn, 0.55)
 					copyBtn.Children(func() {
-						ui.Text(c, a.t("detail.copyName", nil)).FontSize(14).FontWeight(700).TextColor(pal.Ink)
+						ui.Text(c, a.t("detail.copyName", nil)).FontSize(13.5).FontWeight(700).TextColor(pal.Ink).SingleLine()
 					})
 					if copyBtn.Clicked() {
 						a.copyAndFlash(c, pkg.Pname)
 					}
+
+					ui.Spacer(c)
 
 					closeBtn := focusableButtonRow(c.Key("sheet-close"), pal, a.t("detail.close", nil)).
 						Height(44).Padding(0, 18).Radius(16).
 						Background(pal.Soft).Center()
 					applyPudding(c, closeBtn, 0.55)
 					closeBtn.Children(func() {
-						ui.Text(c, a.t("detail.close", nil)).FontSize(14).FontWeight(700).TextColor(pal.SoftInk)
+						ui.Text(c, a.t("detail.close", nil)).FontSize(13.5).FontWeight(700).TextColor(pal.SoftInk).SingleLine()
 					})
 					if closeBtn.Clicked() {
 						a.closeDetailSheet(c)
@@ -2157,9 +2316,23 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 func (a *OverviewApp) buildContextMenu(c *ui.Context, pal Palette, winW float32) {
 	pkg := *a.menuPkg
 	_, winH := c.Size()
+	_, _, _, hasSource := a.packageSourceTarget(pkg)
+	hasVersion := strVal(pkg.Version) != ""
+	hasHomepage := isSafeHomepageURL(strVal(pkg.Homepage))
+
+	menuItems := 2
+	if hasVersion {
+		menuItems++
+	}
+	if hasHomepage {
+		menuItems++
+	}
+	if hasSource {
+		menuItems++
+	}
 
 	const menuW = float32(196)
-	const menuH = float32(168)
+	menuH := float32(menuItems*38 + 14)
 	x := a.menuX
 	y := a.menuY
 	if x+menuW > winW-12 {
@@ -2218,14 +2391,21 @@ func (a *OverviewApp) buildContextMenu(c *ui.Context, pal Palette, winW float32)
 			item("copy-name", a.t("menu.copyName", nil), func() {
 				a.copyAndFlash(c, pkg.Pname)
 			})
-			if v := strVal(pkg.Version); v != "" {
+			if hasVersion {
+				v := strVal(pkg.Version)
 				item("copy-ver", a.t("menu.copyVersion", nil), func() {
 					a.copyAndFlash(c, pkg.Pname+" "+v)
 				})
 			}
-			if hp := strVal(pkg.Homepage); isSafeHomepageURL(hp) {
+			if hasHomepage {
+				hp := strVal(pkg.Homepage)
 				item("open-hp", a.t("menu.openHomepage", nil), func() {
 					a.openURLAndFlash(c, hp)
+				})
+			}
+			if hasSource {
+				item("open-src", a.t("menu.openSource", nil), func() {
+					a.openPackageSource(c, pkg)
 				})
 			}
 			item("shelf", a.t("menu.viewShelf", nil), func() {

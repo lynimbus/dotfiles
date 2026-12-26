@@ -2,6 +2,8 @@ package main
 
 import (
 	"net/url"
+	"path"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -103,4 +105,135 @@ func sortedMapKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// orderedPackagePrograms returns the deduplicated list of executable names for
+// pkg with mainProgram placed first when present.
+func orderedPackagePrograms(pkg Package) ([]string, string) {
+	mainProg := strings.TrimSpace(strVal(pkg.MainProgram))
+	seen := make(map[string]struct{}, len(pkg.Programs)+1)
+	out := make([]string, 0, len(pkg.Programs)+1)
+	if mainProg != "" {
+		seen[mainProg] = struct{}{}
+		out = append(out, mainProg)
+	}
+	for _, raw := range pkg.Programs {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		out = append(out, name)
+	}
+	return out, mainProg
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// parsePackagePosition parses a normalized "path/to/file.nix:123" (or path-only)
+// position string, rejecting absolute paths, control characters, and traversal.
+func parsePackagePosition(raw string) (relPath, line string, ok bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", "", false
+	}
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] < 0x20 || trimmed[i] == 0x7f {
+			return "", "", false
+		}
+	}
+
+	rel := trimmed
+	if idx := strings.LastIndexByte(trimmed, ':'); idx > 0 {
+		candidateLine := trimmed[idx+1:]
+		if isAllDigits(candidateLine) {
+			rel = trimmed[:idx]
+			line = candidateLine
+		}
+	}
+	if rel == "" || strings.HasPrefix(rel, "/") || strings.Contains(rel, "\\") {
+		return "", "", false
+	}
+
+	clean := path.Clean(rel)
+	if clean == "." || clean == "" || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
+		return "", "", false
+	}
+	return clean, line, true
+}
+
+func isSafeGitRev(rev string) bool {
+	trimmed := strings.TrimSpace(rev)
+	if trimmed == "" || strings.EqualFold(trimmed, "unknown") {
+		return false
+	}
+	for i := 0; i < len(trimmed); i++ {
+		ch := trimmed[i]
+		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+// upstreamSourceURL builds a pinned Nixpkgs GitHub blob URL for an upstream
+// package position and validates it with isSafeHomepageURL.
+func upstreamSourceURL(position, fullRev, shortRev string) string {
+	relPath, line, ok := parsePackagePosition(position)
+	if !ok {
+		return ""
+	}
+	rev := strings.TrimSpace(fullRev)
+	if !isSafeGitRev(rev) {
+		rev = strings.TrimSpace(shortRev)
+	}
+	if !isSafeGitRev(rev) {
+		return ""
+	}
+
+	parts := strings.Split(relPath, "/")
+	for i, seg := range parts {
+		parts[i] = url.PathEscape(seg)
+	}
+	rawURL := "https://github.com/NixOS/nixpkgs/blob/" + rev + "/" + strings.Join(parts, "/")
+	if line != "" {
+		rawURL += "#L" + line
+	}
+	if !isSafeHomepageURL(rawURL) {
+		return ""
+	}
+	return rawURL
+}
+
+// localSourcePath resolves a local package position against repoRoot while
+// ensuring the resulting path stays within repoRoot.
+func localSourcePath(repoRoot, position string) (string, bool) {
+	root := strings.TrimSpace(repoRoot)
+	if root == "" {
+		return "", false
+	}
+	relPath, _, ok := parsePackagePosition(position)
+	if !ok {
+		return "", false
+	}
+	cleanRoot := filepath.Clean(root)
+	absPath := filepath.Join(cleanRoot, filepath.FromSlash(relPath))
+	relCheck, err := filepath.Rel(cleanRoot, absPath)
+	if err != nil || relCheck == "." || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return absPath, true
 }

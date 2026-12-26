@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -808,4 +809,375 @@ func TestEvalFlakeSnapshotCachePermissions(t *testing.T) {
 	if got := fileInfo.Mode().Perm(); got != 0o600 {
 		t.Fatalf("cache file mode after refresh = %04o, want 0600", got)
 	}
+}
+
+func TestSearchByProvidedPrograms(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
+	const fullRev = "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6"
+
+	items := []Package{
+		{
+			Pname:       "ripgrep",
+			Version:     strPtr("16.0.0"),
+			Description: strPtr("Utility that combines the usability of The Silver Searcher with the raw speed of grep"),
+			Section:     "shell",
+			MainProgram: strPtr("rg"),
+			Programs:    []string{"rg"},
+			Position:    strPtr("pkgs/by-name/ri/ripgrep/package.nix:45"),
+		},
+		{
+			Pname:       "helix-wrapped-25.07.1",
+			Description: strPtr("A post-modern modal text editor"),
+			Section:     "dev",
+			MainProgram: strPtr("hx"),
+			Programs:    []string{"hx"},
+			Position:    strPtr("pkgs/by-name/he/helix/package.nix:60"),
+		},
+		{
+			Pname:       "jujutsu",
+			Version:     strPtr("0.48.0"),
+			Description: strPtr("Git-compatible DVCS that is both simple and powerful"),
+			Section:     "dev",
+			MainProgram: strPtr("jj"),
+			Programs:    []string{"jj"},
+			Position:    strPtr("pkgs/by-name/ju/jujutsu/package.nix:55"),
+		},
+		{
+			Pname:       "bind",
+			Version:     strPtr("9.20.31"),
+			Description: strPtr("Domain name server"),
+			Section:     "network",
+			MainProgram: strPtr("dig"),
+			Programs:    []string{"delv", "dig", "host", "mdig", "named", "nslookup", "nsupdate", "rndc"},
+			Position:    strPtr("pkgs/servers/dns/bind/default.nix:142"),
+		},
+		{
+			Pname:       "android-tools",
+			Version:     strPtr("37.0.0p1"),
+			Description: strPtr("Android SDK platform tools"),
+			Section:     "dev",
+			MainProgram: strPtr("adb"),
+			Programs:    []string{"adb", "fastboot", "mke2fs.android"},
+			Position:    strPtr("pkgs/by-name/an/android-tools/package.nix:88"),
+		},
+		{
+			Pname:       "wl-clipboard",
+			Version:     strPtr("2.3.0"),
+			Description: strPtr("Command-line copy/paste utilities for Wayland"),
+			Section:     "desktop",
+			MainProgram: strPtr("wl-copy"),
+			Programs:    []string{"wl-copy", "wl-paste"},
+			Position:    strPtr("pkgs/by-name/wl/wl-clipboard/package.nix:31"),
+		},
+	}
+
+	app := mustTestApp(t)
+	app.setLocale("en")
+	app.snap = &Snapshot{
+		Meta: Meta{
+			Hostname:       "nixos",
+			System:         "x86_64-linux",
+			NixpkgsRev:     fullRev[:7],
+			NixpkgsFullRev: fullRev,
+			PackageCount:   len(items),
+		},
+		Total: len(items),
+		Sections: []Section{
+			{ID: "shell", Label: "Shell & CLI", Items: []Package{items[0]}},
+			{ID: "dev", Label: "Development", Items: []Package{items[1], items[2], items[4]}},
+			{ID: "network", Label: "Network", Items: []Package{items[3]}},
+			{ID: "desktop", Label: "Desktop", Items: []Package{items[5]}},
+		},
+	}
+
+	cases := []struct {
+		query string
+		want  string
+	}{
+		{"rg", "ripgrep"},
+		{"hx", "helix-wrapped-25.07.1"},
+		{"jj", "jujutsu"},
+		{"dig", "bind"},
+		{"adb", "android-tools"},
+		{"wl-copy", "wl-clipboard"},
+		{"wl-paste", "wl-clipboard"},
+		{"fastboot android", "android-tools"},
+		{"DIG network", "bind"},
+	}
+
+	for _, tc := range cases {
+		app.query = tc.query
+		secs, _ := app.filteredSections()
+		var got []string
+		for _, sec := range secs {
+			for _, p := range sec.Items {
+				got = append(got, p.Pname)
+				if !app.matchesPkg(p) {
+					t.Errorf("query %q: matchesPkg(%q) = false, want true", tc.query, p.Pname)
+				}
+			}
+		}
+		if !slices.Contains(got, tc.want) {
+			t.Errorf("query %q: filteredSections returned %v, want %q", tc.query, got, tc.want)
+		}
+	}
+
+	// Backward compatibility: older snapshots lacking new fields still parse cleanly.
+	legacyJSON := `{"meta":{"hostname":"old-host","nixpkgsRev":"a349d4b"},"sections":[{"id":"shell","label":"Shell","items":[{"pname":"ripgrep","section":"shell"}]}],"total":1}`
+	legacySnap, err := parseSnapshot([]byte(legacyJSON))
+	if err != nil {
+		t.Fatalf("parseSnapshot legacy JSON: %v", err)
+	}
+	if legacySnap.Meta.NixpkgsFullRev != "" {
+		t.Fatalf("expected empty NixpkgsFullRev on legacy snapshot, got %q", legacySnap.Meta.NixpkgsFullRev)
+	}
+	pkg0 := legacySnap.Sections[0].Items[0]
+	if pkg0.Position != nil || pkg0.MainProgram != nil || len(pkg0.Programs) != 0 {
+		t.Fatalf("expected zero optional fields on legacy package, got %+v", pkg0)
+	}
+}
+
+func TestSourceURLAndLocalPathResolution(t *testing.T) {
+	const fullRev = "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6"
+	const shortRev = "23bf328"
+
+	if got, want := upstreamSourceURL("pkgs/servers/dns/bind/default.nix:142", fullRev, shortRev),
+		"https://github.com/NixOS/nixpkgs/blob/"+fullRev+"/pkgs/servers/dns/bind/default.nix#L142"; got != want {
+		t.Fatalf("upstreamSourceURL fullRev = %q, want %q", got, want)
+	}
+	if got, want := upstreamSourceURL("pkgs/by-name/ri/ripgrep/package.nix:45", "", shortRev),
+		"https://github.com/NixOS/nixpkgs/blob/"+shortRev+"/pkgs/by-name/ri/ripgrep/package.nix#L45"; got != want {
+		t.Fatalf("upstreamSourceURL shortRev fallback = %q, want %q", got, want)
+	}
+	if got, want := upstreamSourceURL("pkgs/by-name/ri/ripgrep/package.nix", fullRev, shortRev),
+		"https://github.com/NixOS/nixpkgs/blob/"+fullRev+"/pkgs/by-name/ri/ripgrep/package.nix"; got != want {
+		t.Fatalf("upstreamSourceURL without line = %q, want %q", got, want)
+	}
+	for _, bad := range []string{
+		"",
+		"/etc/passwd:1",
+		"../outside.nix:10",
+		"pkgs/../../etc/passwd:1",
+		"pkgs/bad\nline.nix:1",
+	} {
+		if got := upstreamSourceURL(bad, fullRev, shortRev); got != "" {
+			t.Errorf("upstreamSourceURL(%q) = %q, want empty", bad, got)
+		}
+	}
+	if got := upstreamSourceURL("pkgs/servers/dns/bind/default.nix:142", "unknown", "unknown"); got != "" {
+		t.Errorf("upstreamSourceURL with unknown rev = %q, want empty", got)
+	}
+
+	repoDir := filepath.Join(t.TempDir(), "dotfiles")
+	absPath, ok := localSourcePath(repoDir, "pkgs/overview.nix:12")
+	wantAbs := filepath.Join(repoDir, "pkgs", "overview.nix")
+	if !ok || absPath != wantAbs {
+		t.Fatalf("localSourcePath = (%q, %v), want (%q, true)", absPath, ok, wantAbs)
+	}
+	if _, ok := localSourcePath("", "pkgs/overview.nix:12"); ok {
+		t.Fatalf("localSourcePath with empty repoRoot should return false")
+	}
+	if _, ok := localSourcePath(repoDir, "../escape.nix:1"); ok {
+		t.Fatalf("localSourcePath with path traversal should return false")
+	}
+}
+
+func TestDetailSheetProgramsAndSourceLinks(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
+	const fullRev = "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6"
+
+	bindPkg := Package{
+		Pname:       "bind",
+		Version:     strPtr("9.20.31"),
+		Description: strPtr("Domain name server"),
+		Homepage:    strPtr("https://www.isc.org/bind/"),
+		License:     []string{"mpl20"},
+		Section:     "network",
+		Module:      strPtr("modules/network/base.nix"),
+		Position:    strPtr("pkgs/servers/dns/bind/default.nix:142"),
+		MainProgram: strPtr("dig"),
+		Programs: []string{
+			"arpaname", "delv", "dig", "dnssec-keygen", "host",
+			"mdig", "named", "nslookup", "nsupdate", "rndc", "tsig-keygen",
+		},
+	}
+	localPkg := Package{
+		Pname:       "overview",
+		Version:     strPtr("0.1.0"),
+		Description: strPtr("Native MyGo desktop app"),
+		Local:       true,
+		Section:     "desktop",
+		Module:      strPtr("modules/desktop/apps.nix"),
+		Position:    strPtr("pkgs/overview.nix:12"),
+		MainProgram: strPtr("overview"),
+		Programs:    []string{"overview"},
+	}
+
+	makeApp := func(repoRoot, locale string) *OverviewApp {
+		app := mustTestApp(t)
+		app.repoRoot = repoRoot
+		app.setLocale(locale)
+		app.snap = &Snapshot{
+			Meta: Meta{
+				Hostname:       "nixos",
+				System:         "x86_64-linux",
+				NixpkgsRev:     fullRev[:7],
+				NixpkgsFullRev: fullRev,
+				PackageCount:   2,
+				LocalCount:     1,
+			},
+			Total: 2,
+			Sections: []Section{
+				{ID: "network", Label: "Network", Items: []Package{bindPkg}},
+				{ID: "desktop", Label: "Desktop", Items: []Package{localPkg}},
+			},
+		}
+		return app
+	}
+
+	t.Run("programs-chips-collapse-and-upstream-source", func(t *testing.T) {
+		app := makeApp("", "en")
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		pkg := bindPkg
+		app.selectedPkg = &pkg
+		app.sheetOpenAt = tt.Now()
+		tt.Frame()
+
+		// Main program chip "dig" is rendered and appears before secondary chips.
+		digInfo, okDig := tt.Access("dig")
+		arpanameInfo, okArp := tt.Access("arpaname")
+		if !okDig || !okArp {
+			t.Fatalf("expected dig (ok=%v) and arpaname (ok=%v) chips in detail sheet", okDig, okArp)
+		}
+		if digInfo.Bounds.X >= arpanameInfo.Bounds.X && digInfo.Bounds.Y <= arpanameInfo.Bounds.Y {
+			t.Fatalf("expected mainProgram 'dig' before 'arpaname': dig=%+v arpaname=%+v", digInfo.Bounds, arpanameInfo.Bounds)
+		}
+
+		// Collapsed after 8 chips: 9th+ programs ("nsupdate", "rndc", "tsig-keygen") hidden until expanded.
+		if _, ok := tt.Access("tsig-keygen"); ok {
+			t.Fatalf("expected tsig-keygen to be hidden while collapsed")
+		}
+		moreLabel := app.t("detail.showMorePrograms", map[string]any{"count": 3})
+		if !tt.HasText(moreLabel) {
+			t.Fatalf("expected expand toggle %q", moreLabel)
+		}
+
+		// Clicking a chip copies the command name.
+		if err := tt.Click("dig"); err != nil {
+			t.Fatalf("click dig chip: %v", err)
+		}
+		if got := tt.Clipboard(); got != "dig" {
+			t.Fatalf("clipboard after clicking dig chip = %q, want %q", got, "dig")
+		}
+
+		// Expanding reveals remaining programs and Show less toggle.
+		if err := tt.Click(moreLabel); err != nil {
+			t.Fatalf("click expand toggle %q: %v", moreLabel, err)
+		}
+		if !app.sheetProgramsExpanded {
+			t.Fatalf("expected sheetProgramsExpanded=true")
+		}
+		if _, ok := tt.Access("tsig-keygen"); !ok {
+			t.Fatalf("expected tsig-keygen chip visible after expanding")
+		}
+		if err := tt.Click("tsig-keygen"); err != nil {
+			t.Fatalf("click tsig-keygen chip: %v", err)
+		}
+		if got := tt.Clipboard(); got != "tsig-keygen" {
+			t.Fatalf("clipboard after clicking tsig-keygen = %q, want %q", got, "tsig-keygen")
+		}
+
+		// Clicking Source row link and Open source button both open pinned GitHub URL.
+		wantURL := "https://github.com/NixOS/nixpkgs/blob/" + fullRev + "/pkgs/servers/dns/bind/default.nix#L142"
+		if err := tt.Click("pkgs/servers/dns/bind/default.nix:142"); err != nil {
+			t.Fatalf("click source row link: %v", err)
+		}
+		if !slices.Contains(tt.OpenedURLs(), wantURL) {
+			t.Fatalf("after source row click OpenedURLs = %v, want %q", tt.OpenedURLs(), wantURL)
+		}
+		if err := tt.Click(app.t("detail.openSource", nil)); err != nil {
+			t.Fatalf("click Open source button: %v", err)
+		}
+		if len(tt.OpenedURLs()) < 2 {
+			t.Fatalf("expected Open source button to open URL again, got %v", tt.OpenedURLs())
+		}
+
+		// Verify no horizontal overflow and all interactive controls focusable.
+		for _, a := range tt.AccessAll() {
+			if a.Bounds.W <= 0 || a.Bounds.H <= 0 {
+				continue
+			}
+			if a.Bounds.X+a.Bounds.W > 1282 {
+				t.Errorf("element %q overflows right edge: x=%.1f w=%.1f", a.Name, a.Bounds.X, a.Bounds.W)
+			}
+			if isInteractiveRole(a.Role) && !a.Focusable {
+				t.Errorf("interactive element %q (role=%v) missing Focusable=true", a.Name, a.Role)
+			}
+		}
+
+		// Context menu Open source action.
+		app.selectedPkg = nil
+		app.menuPkg = &pkg
+		app.menuOpenAt = tt.Now()
+		app.menuX, app.menuY = 400, 300
+		tt.Frame()
+		if err := tt.Click(app.t("menu.openSource", nil)); err != nil {
+			t.Fatalf("click context menu openSource: %v", err)
+		}
+		if len(tt.OpenedURLs()) < 3 {
+			t.Fatalf("expected context menu openSource to open %q, got %v", wantURL, tt.OpenedURLs())
+		}
+	})
+
+	t.Run("local-source-open-and-copy-fallback", func(t *testing.T) {
+		repoDir := filepath.Join(t.TempDir(), "dotfiles")
+		app := makeApp(repoDir, "en")
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		pkg := localPkg
+		app.selectedPkg = &pkg
+		app.sheetOpenAt = tt.Now()
+		tt.Frame()
+
+		if err := tt.Click(app.t("detail.openSource", nil)); err != nil {
+			t.Fatalf("click local Open source: %v", err)
+		}
+		wantURI := "file://" + filepath.Join(repoDir, "pkgs", "overview.nix")
+		if !slices.Contains(tt.OpenedURLs(), wantURI) {
+			t.Fatalf("local Open source OpenedURLs = %v, want %q", tt.OpenedURLs(), wantURI)
+		}
+
+		// When repoRoot is empty, clicking Open source copies relative path:line.
+		appNoRepo := makeApp("", "en")
+		ttNoRepo := newReducedMotionTester(appNoRepo, 1280, 900)
+		appNoRepo.selectedPkg = &pkg
+		appNoRepo.sheetOpenAt = ttNoRepo.Now()
+		ttNoRepo.Frame()
+		if err := ttNoRepo.Click(appNoRepo.t("detail.openSource", nil)); err != nil {
+			t.Fatalf("click local Open source without repoRoot: %v", err)
+		}
+		if got := ttNoRepo.Clipboard(); got != "pkgs/overview.nix:12" {
+			t.Fatalf("clipboard fallback without repoRoot = %q, want %q", got, "pkgs/overview.nix:12")
+		}
+	})
+
+	t.Run("localized-labels-en-and-zh", func(t *testing.T) {
+		for _, loc := range []string{"en", "zh"} {
+			app := makeApp("", loc)
+			for _, key := range []string{
+				"detail.programs",
+				"detail.showMorePrograms",
+				"detail.showLessPrograms",
+				"detail.source",
+				"detail.openSource",
+				"menu.openSource",
+			} {
+				val := app.t(key, map[string]any{"count": 3})
+				if val == "" || val == key || strings.Contains(val, "{count}") {
+					t.Errorf("locale %s: bad translation for %q -> %q", loc, key, val)
+				}
+			}
+		}
+	})
 }
