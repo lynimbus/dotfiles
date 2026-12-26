@@ -106,6 +106,7 @@ extras_template="$config_home/noctalia/templates/umbriel-gtk/gtk3-extras.css"
 if [ -f "$extras_template" ]; then
     sed \
         -e "s/__DARKLY_OUTLINE_WIDTH__/${darkly_outline}/g" \
+        -e "s/__DARKLY_OUTLINE_SHADOW__/${darkly_outline_shadow}/g" \
         -e "s/__DARKLY_MENU_FOCUS__/${darkly_menu_focus_width}/g" \
         "$extras_template" > "$(dirname "$input_file")/gtk3-extras-input.css"
 fi

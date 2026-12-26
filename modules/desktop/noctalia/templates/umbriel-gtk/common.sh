@@ -74,7 +74,16 @@ load_darkly_settings() {
     darkly_button_px=$(awk -v v="$darkly_button_height" 'BEGIN { h = v * 34; if (h < 0) h = 0; printf "%d", int(h + 0.5) }')
 
     # shellcheck disable=SC2034
-    case "$darkly_full_outline" in true|True|TRUE|1) darkly_outline=1 ;; *) darkly_outline=0 ;; esac
+    case "$darkly_full_outline" in
+        true|True|TRUE|1)
+            darkly_outline=1
+            darkly_outline_shadow="inset 0 0 0 1px {{ colors.outline.default.hex }}"
+            ;;
+        *)
+            darkly_outline=0
+            darkly_outline_shadow="none"
+            ;;
+    esac
 
     # shellcheck disable=SC2034
     case "$darkly_sunken" in true|True|TRUE|1) darkly_sunken_css="inset 0 1px 2px rgba(0,0,0,0.45)" ;; *) darkly_sunken_css="none" ;; esac
