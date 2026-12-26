@@ -48,9 +48,9 @@
   # 2026-11-16 nixpkgs still held 2.29.0 while the app was on 2.32.1, and the
   # bump for it was sitting unmerged in NixOS/nixpkgs#587894. overlay.nix
   # replaces the nixpkgs attribute in place.
-  version ? "2.43.0",
-  buildId ? "5263520628080640",
-  hash ? "sha256-M7uzAzvB65cVfRIiALemv98LX8UODlXFo+yksZfzsfY=",
+  version ? "2.43.1",
+  buildId ? "4643048328658944",
+  hash ? "sha256-Ku1ZvFvoxQ32s7dQC6ebhz3M132AhgbofOVPGXHM5Eo=",
 }:
 
 stdenv.mkDerivation {
