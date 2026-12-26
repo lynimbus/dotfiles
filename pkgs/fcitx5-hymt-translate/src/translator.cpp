@@ -43,10 +43,10 @@ void ensureCurlGlobalInit() {
 }
 
 bool isCjkIdeograph(uint32_t cp) {
-    return (cp >= 0x4E00 && cp <= 0x9FFF) ||   // CJK Unified Ideographs
-           (cp >= 0x3400 && cp <= 0x4DBF) ||   // Extension A
-           (cp >= 0xF900 && cp <= 0xFAFF) ||   // Compatibility Ideographs
-           (cp >= 0x20000 && cp <= 0x2EBEF);   // Extensions B-F
+    return (cp >= 0x4E00 && cp <= 0x9FFF) || // CJK Unified Ideographs
+           (cp >= 0x3400 && cp <= 0x4DBF) || // Extension A
+           (cp >= 0xF900 && cp <= 0xFAFF) || // Compatibility Ideographs
+           (cp >= 0x20000 && cp <= 0x2EBEF); // Extensions B-F
 }
 
 bool decodeNextUtf8(std::string_view s, size_t &i, uint32_t &cp) {
@@ -142,11 +142,10 @@ std::string buildChatRequestJson(const RequestConfig &cfg,
                                  std::string_view sourceText) {
     nlohmann::json body = {
         {"model", cfg.model},
-        {"messages",
-         nlohmann::json::array({{
-             {"role", "user"},
-             {"content", buildEnglishPrompt(sourceText)},
-         }})},
+        {"messages", nlohmann::json::array({{
+                         {"role", "user"},
+                         {"content", buildEnglishPrompt(sourceText)},
+                     }})},
         {"temperature", 0.7},
         {"top_p", 0.6},
         {"top_k", 20},
@@ -304,9 +303,9 @@ HttpTranslator::~HttpTranslator() {
     }
 }
 
-TranslationResult HttpTranslator::translate(const RequestConfig &cfg,
-                                            std::string_view sourceText,
-                                            std::function<bool()> shouldCancel) {
+TranslationResult
+HttpTranslator::translate(const RequestConfig &cfg, std::string_view sourceText,
+                          std::function<bool()> shouldCancel) {
     TranslationResult out;
     if (shouldCancel && shouldCancel()) {
         out.cancelled = true;
@@ -349,8 +348,8 @@ TranslationResult HttpTranslator::translate(const RequestConfig &cfg,
     if (rc == CURLE_OK) {
         curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &httpStatus);
     }
-    // Clear stack-pointing callbacks/buffers before freeing headers or returning
-    // (preserves libcurl's keep-alive connection cache).
+    // Clear stack-pointing callbacks/buffers before freeing headers or
+    // returning (preserves libcurl's keep-alive connection cache).
     curl_easy_reset(handle);
     curl_slist_free_all(headers);
 

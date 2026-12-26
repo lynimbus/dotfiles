@@ -60,7 +60,8 @@ std::string formatAuxWithPreview(std::string_view existingAux,
 /// Strip any previously prepended "[ZH] ..." buffer line from auxUp text.
 std::string stripAuxBuffer(std::string_view existingAux);
 
-/// Format auxUp text combining the buffered Chinese sentence and existing auxUp.
+/// Format auxUp text combining the buffered Chinese sentence and existing
+/// auxUp.
 std::string formatAuxUpWithBuffer(std::string_view existingAux,
                                   std::string_view buffer);
 
@@ -81,8 +82,7 @@ private:
 };
 
 /// Translation work item tracked by TranslationScheduler.
-template <typename ContextRef>
-struct TranslationTask {
+template <typename ContextRef> struct TranslationTask {
     uint64_t generation = 0;
     ContextRef icRef{};
     std::string source;
@@ -92,8 +92,7 @@ struct TranslationTask {
 
 /// Single-worker translation scheduler supporting in-flight preview promotion.
 /// Callers must synchronize mutating calls externally (e.g. with a mutex).
-template <typename ContextRef>
-class TranslationScheduler {
+template <typename ContextRef> class TranslationScheduler {
 public:
     using Task = TranslationTask<ContextRef>;
 

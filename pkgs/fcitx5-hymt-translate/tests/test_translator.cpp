@@ -205,12 +205,11 @@ void testHttpReuseAfterCancellation(hymt::HttpTranslator &http) {
         (void)::recv(clientFd.get(), buf, sizeof(buf), 0);
         const std::string body =
             R"({"choices":[{"message":{"content":"Hello"}}]})";
-        const std::string resp =
-            "HTTP/1.1 200 OK\r\n"
-            "Content-Type: application/json\r\n"
-            "Content-Length: " +
-            std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" +
-            body;
+        const std::string resp = "HTTP/1.1 200 OK\r\n"
+                                 "Content-Type: application/json\r\n"
+                                 "Content-Length: " +
+                                 std::to_string(body.size()) +
+                                 "\r\nConnection: close\r\n\r\n" + body;
         (void)::send(clientFd.get(), resp.data(), resp.size(), 0);
         ::shutdown(clientFd.get(), SHUT_WR);
     });
@@ -299,8 +298,7 @@ void testAuxFormatting() {
     assert(formatAuxWithPreview("Page 1\nEN: Old", "") == "Page 1");
 
     assert(formatAuxUpWithBuffer("", "今天天气") == "[ZH] 今天天气");
-    assert(formatAuxUpWithBuffer("[ZH] 今天", "今天天气") ==
-           "[ZH] 今天天气");
+    assert(formatAuxUpWithBuffer("[ZH] 今天", "今天天气") == "[ZH] 今天天气");
     assert(formatAuxUpWithBuffer("jin tian", "今天") == "[ZH] 今天\njin tian");
     assert(formatAuxUpWithBuffer("[ZH] 今天\njin tian", "") == "jin tian");
 }
