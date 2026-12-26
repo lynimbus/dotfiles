@@ -3,6 +3,7 @@
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 
+#include <cstdlib>
 #include <mutex>
 #include <utility>
 
@@ -16,10 +17,139 @@ constexpr std::string_view kPromptPrefix =
 constexpr std::string_view kAuxPrefix = "EN: ";
 constexpr std::string_view kBufferPrefix = "[ZH] ";
 
-size_t writeCurlCallback(char *ptr, size_t size, size_t nmemb, void *userdata) {
+struct WriteContext {
+    CURL *handle = nullptr;
+    bool stream = false;
+    const std::function<bool()> *shouldCancel = nullptr;
+    const HttpTranslator::PartialCallback *onPartial = nullptr;
+    std::string rawBody;
+    std::string lineBuffer;
+    std::string accumulatedText;
+    bool sawSseData = false;
+    bool streamDone = false;
+    bool cancelled = false;
+};
+
+void processSseLine(std::string_view line, WriteContext &ctx) {
+    if (ctx.streamDone) {
+        return;
+    }
+    if (!line.empty() && line.back() == '\r') {
+        line.remove_suffix(1);
+    }
+    if (line.empty() || line.starts_with(":")) {
+        return;
+    }
+    if (!line.starts_with("data:")) {
+        return;
+    }
+
+    ctx.sawSseData = true;
+    const std::string payload = trimWhitespace(line.substr(5));
+    if (payload.empty()) {
+        return;
+    }
+    if (payload == "[DONE]") {
+        ctx.streamDone = true;
+        return;
+    }
+
+    const auto parsed = nlohmann::json::parse(payload, nullptr, false);
+    if (parsed.is_discarded() || !parsed.is_object() ||
+        !parsed.contains("choices") || !parsed["choices"].is_array() ||
+        parsed["choices"].empty()) {
+        return;
+    }
+
+    const auto &first = parsed["choices"][0];
+    if (!first.is_object() || !first.contains("delta") ||
+        !first["delta"].is_object() || !first["delta"].contains("content") ||
+        !first["delta"]["content"].is_string()) {
+        return;
+    }
+
+    const std::string delta = first["delta"]["content"].get<std::string>();
+    if (delta.empty()) {
+        return;
+    }
+    ctx.accumulatedText.append(delta);
+    if (ctx.onPartial && *(ctx.onPartial)) {
+        try {
+            (*(ctx.onPartial))(ctx.accumulatedText);
+        } catch (...) {
+        }
+    }
+}
+
+size_t writeCurlCallback(char *ptr, size_t size, size_t nmemb,
+                         void *userdata) noexcept {
     const size_t total = size * nmemb;
-    auto *out = static_cast<std::string *>(userdata);
-    out->append(ptr, total);
+    auto *ctx = static_cast<WriteContext *>(userdata);
+    if (!ctx) {
+        return 0;
+    }
+    if (ctx->shouldCancel && *(ctx->shouldCancel)) {
+        try {
+            if ((*(ctx->shouldCancel))()) {
+                ctx->cancelled = true;
+                return 0;
+            }
+        } catch (...) {
+            ctx->cancelled = true;
+            return 0;
+        }
+    }
+    if (total == 0) {
+        return 0;
+    }
+
+    try {
+        long status = 0;
+        if (ctx->handle) {
+            curl_easy_getinfo(ctx->handle, CURLINFO_RESPONSE_CODE, &status);
+        }
+        const bool parseSse =
+            ctx->stream && (status == 0 || (status >= 200 && status < 300));
+        if (!parseSse) {
+            ctx->rawBody.append(ptr, total);
+            return total;
+        }
+
+        if (!ctx->sawSseData) {
+            ctx->rawBody.append(ptr, total);
+        }
+        if (ctx->streamDone) {
+            return total;
+        }
+
+        ctx->lineBuffer.append(ptr, total);
+        size_t lineStart = 0;
+        while (true) {
+            const size_t nl = ctx->lineBuffer.find('\n', lineStart);
+            if (nl == std::string::npos) {
+                break;
+            }
+            if (ctx->shouldCancel && *(ctx->shouldCancel) &&
+                (*(ctx->shouldCancel))()) {
+                ctx->cancelled = true;
+                return 0;
+            }
+            processSseLine(
+                std::string_view(ctx->lineBuffer.data() + lineStart,
+                                 nl - lineStart),
+                *ctx);
+            lineStart = nl + 1;
+            if (ctx->streamDone) {
+                lineStart = ctx->lineBuffer.size();
+                break;
+            }
+        }
+        if (lineStart > 0) {
+            ctx->lineBuffer.erase(0, lineStart);
+        }
+    } catch (...) {
+        return 0;
+    }
     return total;
 }
 
@@ -97,6 +227,21 @@ bool decodeNextUtf8(std::string_view s, size_t &i, uint32_t &cp) {
 
 } // namespace
 
+std::string resolveApiKey(std::string_view apiKey,
+                          std::string_view apiKeyEnvVar) {
+    if (std::string trimmed = trimWhitespace(apiKey); !trimmed.empty()) {
+        return trimmed;
+    }
+    const std::string envName = trimWhitespace(apiKeyEnvVar);
+    if (envName.empty()) {
+        return {};
+    }
+    if (const char *envVal = std::getenv(envName.c_str())) {
+        return trimWhitespace(envVal);
+    }
+    return {};
+}
+
 bool containsChinese(std::string_view text) {
     size_t i = 0;
     uint32_t cp = 0;
@@ -152,7 +297,7 @@ std::string buildChatRequestJson(const RequestConfig &cfg,
         {"top_k", 20},
         {"repetition_penalty", 1.05},
         {"max_tokens", 256},
-        {"stream", false},
+        {"stream", cfg.stream},
     };
     return body.dump();
 }
@@ -306,7 +451,8 @@ HttpTranslator::~HttpTranslator() {
 
 TranslationResult HttpTranslator::translate(const RequestConfig &cfg,
                                             std::string_view sourceText,
-                                            std::function<bool()> shouldCancel) {
+                                            std::function<bool()> shouldCancel,
+                                            PartialCallback onPartial) {
     TranslationResult out;
     if (shouldCancel && shouldCancel()) {
         out.cancelled = true;
@@ -321,10 +467,21 @@ TranslationResult HttpTranslator::translate(const RequestConfig &cfg,
     curl_easy_reset(handle);
 
     const std::string payload = buildChatRequestJson(cfg, sourceText);
-    std::string responseBody;
+    WriteContext writeCtx;
+    writeCtx.handle = handle;
+    writeCtx.stream = cfg.stream;
+    writeCtx.shouldCancel = shouldCancel ? &shouldCancel : nullptr;
+    writeCtx.onPartial = onPartial ? &onPartial : nullptr;
 
     struct curl_slist *headers = nullptr;
     headers = curl_slist_append(headers, "Content-Type: application/json");
+    if (!cfg.apiKey.empty()) {
+        const std::string authHeader = "Authorization: Bearer " + cfg.apiKey;
+        headers = curl_slist_append(headers, authHeader.c_str());
+    }
+    if (cfg.stream) {
+        headers = curl_slist_append(headers, "Accept: text/event-stream");
+    }
 
     curl_easy_setopt(handle, CURLOPT_URL, cfg.endpoint.c_str());
     curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers);
@@ -333,7 +490,7 @@ TranslationResult HttpTranslator::translate(const RequestConfig &cfg,
     curl_easy_setopt(handle, CURLOPT_POSTFIELDSIZE,
                      static_cast<long>(payload.size()));
     curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, writeCurlCallback);
-    curl_easy_setopt(handle, CURLOPT_WRITEDATA, &responseBody);
+    curl_easy_setopt(handle, CURLOPT_WRITEDATA, &writeCtx);
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT_MS, cfg.connectTimeoutMs);
     curl_easy_setopt(handle, CURLOPT_TIMEOUT_MS, cfg.timeoutMs);
     curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
@@ -354,8 +511,9 @@ TranslationResult HttpTranslator::translate(const RequestConfig &cfg,
     curl_easy_reset(handle);
     curl_slist_free_all(headers);
 
+    out.httpStatus = httpStatus;
     if (rc != CURLE_OK) {
-        if (rc == CURLE_ABORTED_BY_CALLBACK) {
+        if (rc == CURLE_ABORTED_BY_CALLBACK || writeCtx.cancelled) {
             out.cancelled = true;
         }
         out.error = curl_easy_strerror(rc);
@@ -366,7 +524,24 @@ TranslationResult HttpTranslator::translate(const RequestConfig &cfg,
         return out;
     }
 
-    return parseChatResponseJson(responseBody);
+    if (cfg.stream) {
+        if (!writeCtx.lineBuffer.empty() && !writeCtx.streamDone) {
+            processSseLine(writeCtx.lineBuffer, writeCtx);
+        }
+        if (writeCtx.sawSseData) {
+            out.text = trimWhitespace(writeCtx.accumulatedText);
+            if (out.text.empty()) {
+                out.error = "Empty translation text";
+                return out;
+            }
+            out.ok = true;
+            return out;
+        }
+    }
+
+    auto parsed = parseChatResponseJson(writeCtx.rawBody);
+    parsed.httpStatus = httpStatus;
+    return parsed;
 }
 
 } // namespace hymt
