@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -807,5 +808,278 @@ func TestEvalFlakeSnapshotCachePermissions(t *testing.T) {
 	}
 	if got := fileInfo.Mode().Perm(); got != 0o600 {
 		t.Fatalf("cache file mode after refresh = %04o, want 0600", got)
+	}
+}
+
+func newTextScaleTester(app *OverviewApp, w, h int, scale float32) *ui.Tester {
+	return ui.NewTesterWith(app.view, w, h, ui.TesterOptions{
+		Preferences: ui.Preferences{
+			ReduceMotion: true,
+			TextScale:    scale,
+		},
+	})
+}
+
+func mustFindBounds(t *testing.T, tt *ui.Tester, label string) ui.Rect {
+	t.Helper()
+	if r, ok := tt.Find(label); ok && r.W > 0 && r.H > 0 {
+		return r
+	}
+	for _, a := range tt.AccessAll() {
+		if a.Name == label && a.Bounds.W > 0 && a.Bounds.H > 0 {
+			return a.Bounds
+		}
+	}
+	t.Fatalf("element %q not found with positive bounds", label)
+	return ui.Rect{}
+}
+
+func assertNoHorizontalOverflow(t *testing.T, tt *ui.Tester, winW int, contextLabel string) {
+	t.Helper()
+	for _, a := range tt.AccessAll() {
+		if a.Bounds.W <= 0 || a.Bounds.H <= 0 {
+			continue
+		}
+		if a.Bounds.X+a.Bounds.W > float32(winW)+2 {
+			t.Errorf("%s: element %q overflows right edge: x=%.1f w=%.1f (win=%d)",
+				contextLabel, a.Name, a.Bounds.X, a.Bounds.W, winW)
+		}
+	}
+}
+
+func TestTextScaleThemeAndControls(t *testing.T) {
+	t.Run("non-positive-text-scale-normalizes-to-1", func(t *testing.T) {
+		for _, scale := range []float32{0, -1.5} {
+			app := mustTestApp(t)
+			_ = newTextScaleTester(app, 1280, 900, scale)
+			if app.cachedTheme == nil {
+				t.Fatalf("scale=%.1f: expected cachedTheme to be populated", scale)
+			}
+			if app.cachedTextScale != 1 {
+				t.Fatalf("scale=%.1f: expected normalized cachedTextScale=1, got %.2f", scale, app.cachedTextScale)
+			}
+			if math.Abs(float64(app.cachedTheme.FontSize-14.0)) > 0.01 {
+				t.Fatalf("scale=%.1f: expected FontSize=14.0, got %.2f", scale, app.cachedTheme.FontSize)
+			}
+		}
+	})
+
+	type metrics struct {
+		fontSize    float32
+		searchH     float32
+		viewTabH    float32
+		langTabH    float32
+		shelfH      float32
+		chipH       float32
+		pkgCardH    float32
+		resetBtnH   float32
+		detailBtnH  float32
+		menuItemH   float32
+		narrowChipH float32
+	}
+
+	measure := func(t *testing.T, scale float32) metrics {
+		t.Helper()
+		app := mustTestApp(t)
+		tt := newTextScaleTester(app, 1280, 900, scale)
+		assertNoHorizontalOverflow(t, tt, 1280, fmt.Sprintf("wide-overview-%.1fx", scale))
+
+		pkg := app.snap.Sections[0].Items[0]
+		m := metrics{
+			fontSize: app.cachedTheme.FontSize,
+			searchH:  mustFindBounds(t, tt, app.t("search.placeholder", nil)).H,
+			viewTabH: mustFindBounds(t, tt, app.t("nav.installed", nil)).H,
+			langTabH: mustFindBounds(t, tt, "English").H,
+			shelfH:   mustFindBounds(t, tt, app.t("nav.allSections", nil)).H,
+			chipH:    mustFindBounds(t, tt, app.t("toolbar.refresh", nil)).H,
+			pkgCardH: mustFindBounds(t, tt, pkg.Pname).H,
+		}
+
+		// Empty-state reset button.
+		app.query = "zzzz-nothing-matches"
+		tt.Frame()
+		m.resetBtnH = mustFindBounds(t, tt, app.t("empty.reset", nil)).H
+		app.query = ""
+		tt.Frame()
+
+		// Settings view overflow check.
+		app.viewMode = viewSettings
+		tt.Frame()
+		assertNoHorizontalOverflow(t, tt, 1280, fmt.Sprintf("wide-settings-%.1fx", scale))
+		app.viewMode = viewOverview
+		tt.Frame()
+
+		// Detail sheet action buttons.
+		app.selectedPkg = &pkg
+		app.sheetOpenAt = tt.Now()
+		tt.Frame()
+		assertNoHorizontalOverflow(t, tt, 1280, fmt.Sprintf("wide-detail-%.1fx", scale))
+		m.detailBtnH = mustFindBounds(t, tt, app.t("detail.copyName", nil)).H
+		app.selectedPkg = nil
+		tt.Frame()
+
+		// Context menu items.
+		app.menuPkg = &pkg
+		app.menuX, app.menuY = 400, 300
+		app.menuOpenAt = tt.Now()
+		tt.Frame()
+		assertNoHorizontalOverflow(t, tt, 1280, fmt.Sprintf("wide-menu-%.1fx", scale))
+		m.menuItemH = mustFindBounds(t, tt, app.t("menu.copyName", nil)).H
+		app.menuPkg = nil
+		tt.Frame()
+
+		// Narrow viewport (<860px) overview + settings overflow and horizontal shelf chips.
+		narrowApp := mustTestApp(t)
+		ntt := newTextScaleTester(narrowApp, 760, 900, scale)
+		assertNoHorizontalOverflow(t, ntt, 760, fmt.Sprintf("narrow-overview-%.1fx", scale))
+		m.narrowChipH = mustFindBounds(t, ntt, narrowApp.t("nav.allSections", nil)).H
+
+		narrowApp.viewMode = viewSettings
+		ntt.Frame()
+		assertNoHorizontalOverflow(t, ntt, 760, fmt.Sprintf("narrow-settings-%.1fx", scale))
+
+		return m
+	}
+
+	m1 := measure(t, 1.0)
+	m15 := measure(t, 1.5)
+	m2 := measure(t, 2.0)
+
+	if math.Abs(float64(m1.fontSize-14.0)) > 0.01 {
+		t.Fatalf("1.0x FontSize = %.2f, want 14.0", m1.fontSize)
+	}
+	if math.Abs(float64(m15.fontSize-21.0)) > 0.01 {
+		t.Fatalf("1.5x FontSize = %.2f, want 21.0", m15.fontSize)
+	}
+	if math.Abs(float64(m2.fontSize-28.0)) > 0.01 {
+		t.Fatalf("2.0x FontSize = %.2f, want 28.0", m2.fontSize)
+	}
+
+	checkGrowth := func(name string, v1, v15, v2 float32) {
+		t.Helper()
+		if !(v15 > v1 && v2 > v15) {
+			t.Errorf("%s did not grow monotonically with TextScale: 1.0x=%.1f 1.5x=%.1f 2.0x=%.1f", name, v1, v15, v2)
+		}
+	}
+	checkGrowth("SearchField height", m1.searchH, m15.searchH, m2.searchH)
+	checkGrowth("view tab height", m1.viewTabH, m15.viewTabH, m2.viewTabH)
+	checkGrowth("lang tab height", m1.langTabH, m15.langTabH, m2.langTabH)
+	checkGrowth("vertical shelf height", m1.shelfH, m15.shelfH, m2.shelfH)
+	checkGrowth("horizontal shelf chip height", m1.narrowChipH, m15.narrowChipH, m2.narrowChipH)
+	checkGrowth("chip button height", m1.chipH, m15.chipH, m2.chipH)
+	checkGrowth("package card height", m1.pkgCardH, m15.pkgCardH, m2.pkgCardH)
+	checkGrowth("empty reset button height", m1.resetBtnH, m15.resetBtnH, m2.resetBtnH)
+	checkGrowth("detail sheet button height", m1.detailBtnH, m15.detailBtnH, m2.detailBtnH)
+	checkGrowth("context menu item height", m1.menuItemH, m15.menuItemH, m2.menuItemH)
+}
+
+func TestTextScaleCaramelIslandAndTopBarClearance(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		w, h int
+	}{
+		{"wide-1280", 1280, 900},
+		{"narrow-760", 760, 900},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var prevCompactH, prevExpandedH float32
+			for _, scale := range []float32{1.0, 1.5, 2.0} {
+				app := mustTestApp(t)
+				tt := newTextScaleTester(app, tc.w, tc.h, scale)
+
+				compactH := app.island.Height()
+				compactW := app.island.Width()
+				if compactW > float32(tc.w)-18 {
+					t.Fatalf("scale=%.1f: compact island width %.1f exceeds window %d", scale, compactW, tc.w)
+				}
+				if prevCompactH > 0 && compactH <= prevCompactH {
+					t.Fatalf("scale=%.1f: compact island height %.1f did not grow past %.1f", scale, compactH, prevCompactH)
+				}
+				prevCompactH = compactH
+
+				// SearchField top edge must clear the compact CaramelIsland bottom (Top=10 + compactH).
+				searchBounds := mustFindBounds(t, tt, app.t("search.placeholder", nil))
+				islandBottom := float32(10) + compactH
+				if searchBounds.Y < islandBottom+4 {
+					t.Fatalf("scale=%.1f: search field top %.1f overlaps compact island bottom %.1f",
+						scale, searchBounds.Y, islandBottom)
+				}
+
+				// Expand CaramelIsland and confirm action buttons fit cleanly inside clipped container.
+				if err := tt.Click(app.snap.Meta.Hostname + " status island"); err != nil {
+					t.Fatalf("scale=%.1f: click island: %v", scale, err)
+				}
+				if !app.island.expanded {
+					t.Fatalf("scale=%.1f: expected island to expand", scale)
+				}
+				expandedH := app.island.Height()
+				expandedW := app.island.Width()
+				if expandedW > float32(tc.w)-18 {
+					t.Fatalf("scale=%.1f: expanded island width %.1f exceeds window %d", scale, expandedW, tc.w)
+				}
+				if prevExpandedH > 0 && expandedH <= prevExpandedH {
+					t.Fatalf("scale=%.1f: expanded island height %.1f did not grow past %.1f", scale, expandedH, prevExpandedH)
+				}
+				prevExpandedH = expandedH
+
+				islandLeft := max(float32(10), (float32(tc.w)-expandedW)*0.5)
+				islandRight := islandLeft + expandedW
+				expBottom := float32(10) + expandedH
+				for _, btnLabel := range []string{app.t("island.refreshNow", nil), app.t("island.close", nil)} {
+					b := mustFindBounds(t, tt, btnLabel)
+					if b.X < islandLeft-1 || b.X+b.W > islandRight+1 || b.Y < 10 || b.Y+b.H > expBottom+1 {
+						t.Errorf("scale=%.1f: expanded island button %q bounds %+v clipped outside [%.1f..%.1f, 10..%.1f]",
+							scale, btnLabel, b, islandLeft, islandRight, expBottom)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestTextScaleDynamicPreferenceUpdate(t *testing.T) {
+	app := mustTestApp(t)
+	tt := newTextScaleTester(app, 1280, 900, 1.0)
+
+	theme1 := app.cachedTheme
+	if math.Abs(float64(theme1.FontSize-14.0)) > 0.01 {
+		t.Fatalf("initial FontSize = %.2f, want 14.0", theme1.FontSize)
+	}
+	compactH1 := app.island.Height()
+	searchH1 := mustFindBounds(t, tt, app.t("search.placeholder", nil)).H
+
+	// Dynamically switch to 2.0x without restarting the app.
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2.0})
+	if app.cachedTheme == theme1 {
+		t.Fatalf("expected cachedTheme to rebuild on TextScale change")
+	}
+	if math.Abs(float64(app.cachedTheme.FontSize-28.0)) > 0.01 {
+		t.Fatalf("2.0x FontSize = %.2f, want 28.0", app.cachedTheme.FontSize)
+	}
+	if app.island.Height() <= compactH1 {
+		t.Fatalf("expected compact island height to grow after dynamic TextScale=2.0: before=%.1f after=%.1f",
+			compactH1, app.island.Height())
+	}
+	searchH2 := mustFindBounds(t, tt, app.t("search.placeholder", nil)).H
+	if searchH2 <= searchH1 {
+		t.Fatalf("expected SearchField height to grow after dynamic TextScale=2.0: before=%.1f after=%.1f",
+			searchH1, searchH2)
+	}
+
+	// Expand island at 2.0x, then dynamically scale down to 1.5x while expanded.
+	if err := tt.Click(app.snap.Meta.Hostname + " status island"); err != nil {
+		t.Fatalf("click island: %v", err)
+	}
+	expH2 := app.island.Height()
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1.5})
+	if !app.island.expanded {
+		t.Fatalf("expected island to stay expanded across TextScale change")
+	}
+	if math.Abs(float64(app.cachedTheme.FontSize-21.0)) > 0.01 {
+		t.Fatalf("1.5x FontSize = %.2f, want 21.0", app.cachedTheme.FontSize)
+	}
+	if app.island.Height() >= expH2 || math.Abs(float64(app.island.Height()-252)) > 2 {
+		t.Fatalf("expected expanded island height ~252 at 1.5x (was %.1f at 2.0x), got %.1f",
+			expH2, app.island.Height())
 	}
 }

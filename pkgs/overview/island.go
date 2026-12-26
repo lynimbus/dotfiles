@@ -84,15 +84,16 @@ func islandAxisSettled(cur, vel, start, target, minTol float64) bool {
 // CaramelIsland implements the floating top status capsule using three
 // analytical damped springs (width, height, corner radius).
 type CaramelIsland struct {
-	bean     islandShape
-	cur      islandShape
-	vel      islandShape
-	start    islandShape
-	target   islandShape
-	final    islandShape
-	phase    islandPhase
-	age      float64
-	expanded bool
+	bean      islandShape
+	cur       islandShape
+	vel       islandShape
+	start     islandShape
+	target    islandShape
+	final     islandShape
+	phase     islandPhase
+	age       float64
+	expanded  bool
+	textScale float64
 
 	inA      float64
 	outA     float64
@@ -103,17 +104,124 @@ type CaramelIsland struct {
 	noticeUntil time.Time
 }
 
-func newCaramelIsland() *CaramelIsland {
-	bean := islandShape{W: 184, H: 34, R: 17}
-	return &CaramelIsland{
-		bean:   bean,
-		cur:    bean,
-		start:  bean,
-		target: bean,
-		final:  bean,
-		phase:  islandStill,
-		inA:    1,
+func islandCompactHeight(scale float64) float64 {
+	if scale <= 0 {
+		scale = 1
 	}
+	return math.Round(34 * scale)
+}
+
+func islandCompactRadius(scale float64) float64 {
+	return islandCompactHeight(scale) * 0.5
+}
+
+func islandClampWidth(w float64, winWidth float32, margin float64) float64 {
+	if winWidth <= 0 {
+		return w
+	}
+	maxW := math.Max(120, float64(winWidth)-margin)
+	if w > maxW {
+		return maxW
+	}
+	return w
+}
+
+func islandCompactWidth(text string, scale float64, winWidth float32) float64 {
+	if scale <= 0 {
+		scale = 1
+	}
+	w := float64(len([]rune(text))*8+78) * scale
+	minW := 184 * scale
+	maxW := 290 * scale
+	if w < minW {
+		w = minW
+	}
+	if w > maxW {
+		w = maxW
+	}
+	return islandClampWidth(w, winWidth, 20)
+}
+
+func islandNoticeWidth(text string, scale float64, winWidth float32) float64 {
+	if scale <= 0 {
+		scale = 1
+	}
+	w := float64(len([]rune(text))*9+76) * scale
+	minW := 190 * scale
+	maxW := 340 * scale
+	if w < minW {
+		w = minW
+	}
+	if w > maxW {
+		w = maxW
+	}
+	return islandClampWidth(w, winWidth, 20)
+}
+
+func islandExpandedShape(scale float64, winWidth, winHeight float32) islandShape {
+	if scale <= 0 {
+		scale = 1
+	}
+	maxW := math.Max(160, float64(winWidth)-32)
+	if winWidth <= 0 {
+		maxW = 396 * scale
+	}
+	w := math.Min(396*scale, maxW)
+	minW := math.Min(280*scale, maxW)
+	if w < minW {
+		w = minW
+	}
+	h := math.Round(168 * scale)
+	if winHeight > 0 {
+		maxH := math.Max(120, float64(winHeight)-24)
+		if h > maxH {
+			h = maxH
+		}
+	}
+	r := math.Min(32*scale, h*0.5)
+	return islandShape{W: w, H: h, R: r}
+}
+
+func newCaramelIsland() *CaramelIsland {
+	bean := islandShape{W: 184, H: islandCompactHeight(1), R: islandCompactRadius(1)}
+	return &CaramelIsland{
+		bean:      bean,
+		cur:       bean,
+		start:     bean,
+		target:    bean,
+		final:     bean,
+		phase:     islandStill,
+		textScale: 1,
+		inA:       1,
+	}
+}
+
+// SyncScale updates CaramelIsland's base capsule and active target geometry
+// when desktop TextScale changes dynamically between frames.
+func (is *CaramelIsland) SyncScale(c *ui.Context, scale float32, winW, winH float32) bool {
+	s := float64(normalizeTextScale(scale))
+	if math.Abs(is.textScale-s) <= 1e-4 {
+		return false
+	}
+	oldScale := is.textScale
+	if oldScale <= 0 {
+		oldScale = 1
+	}
+	is.textScale = s
+	is.bean.H = islandCompactHeight(s)
+	is.bean.R = islandCompactRadius(s)
+	is.bean.W = islandClampWidth(math.Max(184*s, is.bean.W*(s/oldScale)), winW, 20)
+
+	now := c.Now()
+	if is.expanded {
+		is.To(islandExpandedShape(s, winW, winH), true, true, now)
+	} else if is.noticeText != "" {
+		w := islandNoticeWidth(is.noticeText, s, winW)
+		is.To(islandShape{W: w, H: is.bean.H, R: is.bean.R}, false, true, now)
+	} else {
+		is.To(is.bean, false, true, now)
+	}
+	return true
 }
 
 func (is *CaramelIsland) To(goal islandShape, open, reduceMotion bool, now time.Time) {
@@ -278,23 +386,24 @@ func (is *CaramelIsland) Flash(c *ui.Context, text string, dur time.Duration, re
 	is.noticeText = text
 	is.noticeUntil = now.Add(dur)
 	if !is.expanded {
-		w := math.Max(190, math.Min(340, float64(len([]rune(text))*9+76)))
-		is.To(islandShape{W: w, H: 34, R: 17}, false, reduceMotion, now)
+		scale := float64(normalizeTextScale(c.Preferences().TextScale))
+		winW, _ := c.Size()
+		w := islandNoticeWidth(text, scale, winW)
+		is.To(islandShape{W: w, H: islandCompactHeight(scale), R: islandCompactRadius(scale)}, false, reduceMotion, now)
 	}
 	c.After(dur + 40*time.Millisecond)
 }
 
 func (is *CaramelIsland) Toggle(c *ui.Context, winWidth float32) {
 	now := c.Now()
-	rm := c.Preferences().ReduceMotion
+	prefs := c.Preferences()
+	rm := prefs.ReduceMotion
+	scale := float64(normalizeTextScale(prefs.TextScale))
+	_, winH := c.Size()
 	if is.expanded {
 		is.To(is.bean, false, rm, now)
 	} else {
-		w := math.Min(396, float64(winWidth-32))
-		if w < 280 {
-			w = 280
-		}
-		is.To(islandShape{W: w, H: 168, R: 32}, true, rm, now)
+		is.To(islandExpandedShape(scale, winWidth, winH), true, rm, now)
 	}
 }
 

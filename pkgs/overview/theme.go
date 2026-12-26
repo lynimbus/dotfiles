@@ -126,10 +126,65 @@ func paletteFor(dark bool) Palette {
 	return caramelLight()
 }
 
+const baseFontSize float32 = 14
+
+func normalizeTextScale(scale float32) float32 {
+	if scale <= 0 {
+		return 1
+	}
+	return scale
+}
+
+// TypeScale provides semantic typography tokens and scale-aware layout metrics
+// derived from the active ui.Theme and normalized desktop TextScale.
+type TypeScale struct {
+	Theme *ui.Theme
+	Scale float32
+}
+
+func typeScaleFor(t *ui.Theme, textScale float32) TypeScale {
+	return TypeScale{
+		Theme: t,
+		Scale: normalizeTextScale(textScale),
+	}
+}
+
+func (ts TypeScale) Rem(n float32) float32 {
+	if ts.Theme != nil {
+		return ts.Theme.Rem(n)
+	}
+	return n * baseFontSize * ts.Scale
+}
+
+func (ts TypeScale) font(px float32) float32 {
+	return ts.Rem(px / baseFontSize)
+}
+
+func (ts TypeScale) Px(base float32) float32 {
+	return base * ts.Scale
+}
+
+func (ts TypeScale) PageTitle() float32                { return ts.font(28) }
+func (ts TypeScale) MetricValue() float32              { return ts.font(24) }
+func (ts TypeScale) SheetTitle() float32               { return ts.font(22) }
+func (ts TypeScale) SectionTitle() float32             { return ts.font(17) }
+func (ts TypeScale) BrandTitle() float32               { return ts.font(16) }
+func (ts TypeScale) PanelTitle() float32               { return ts.font(15) }
+func (ts TypeScale) CardTitle() float32                { return ts.font(14.5) }
+func (ts TypeScale) Body() float32                     { return ts.font(14) }
+func (ts TypeScale) Action() float32                   { return ts.font(13.5) }
+func (ts TypeScale) Nav() float32                      { return ts.font(13) }
+func (ts TypeScale) BodySmall() float32                { return ts.font(12.5) }
+func (ts TypeScale) Control() float32                  { return ts.font(12) }
+func (ts TypeScale) Caption() float32                  { return ts.font(11.5) }
+func (ts TypeScale) Badge() float32                    { return ts.font(11) }
+func (ts TypeScale) Micro() float32                    { return ts.font(10.5) }
+func (ts TypeScale) Monogram(iconSize float32) float32 { return ts.font(iconSize * 0.44) }
+
 // buildUITheme maps the Caramel Pudding palette onto MyGo's native ui.Theme so
 // built-in controls (SearchField, scrollbars, focus rings, selection) share the
-// exact warm palette.
-func buildUITheme(pal Palette) *ui.Theme {
+// exact warm palette while respecting desktop TextScale and HighContrast.
+func buildUITheme(pal Palette, prefs ui.Preferences) *ui.Theme {
 	var t ui.Theme
 	if pal.Dark {
 		t = *ui.DarkTheme()
@@ -164,5 +219,10 @@ func buildUITheme(pal Palette) *ui.Theme {
 		Hover:      pal.Caramel.Alpha(0.55),
 		Active:     pal.Caramel.Alpha(0.8),
 	}
-	return &t
+	// Preserve Caramel Pudding brand accent colors while following desktop
+	// TextScale and HighContrast preferences via MyGo's WithPreferences.
+	return t.WithPreferences(ui.Preferences{
+		HighContrast: prefs.HighContrast,
+		TextScale:    normalizeTextScale(prefs.TextScale),
+	})
 }
