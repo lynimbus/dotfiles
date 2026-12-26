@@ -8,6 +8,7 @@ local SERIF_FONT = "Liberation Serif"
 local SECONDS_PER_DAY = 86400
 local SECONDS_PER_HOUR = 3600
 local SECONDS_PER_MINUTE = 60
+local lastKey = ""
 
 local username = noctalia.getenv("USER") or "user"
 local initial = string.upper(string.sub(username, 1, 1))
@@ -80,7 +81,7 @@ local function headerRow(uptimeText: string)
   })
 end
 
-local function identityRow(hour: number)
+local function identityRow(greeting: string)
   return ui.row({ gap = 10, align = "center" }, {
     ui.row({
       width = 36,
@@ -112,7 +113,7 @@ local function identityRow(hour: number)
     }),
     ui.column({ gap = 1, flexGrow = 1, align = "start" }, {
       ui.label({
-        text = string.format("%s, %s", greetingForHour(hour), username),
+        text = string.format("%s, %s", greeting, username),
         fontFamily = SERIF_FONT,
         fontSize = 15,
         fontWeight = "bold",
@@ -180,6 +181,12 @@ end
 local function render()
   local now = os.date("*t")
   local up = readUptime()
+  local greeting = greetingForHour(now.hour)
+  local key = up .. "|" .. greeting
+  if key == lastKey then
+    return
+  end
+  lastKey = key
 
   desktopWidget.render(ui.column({
     width = 316,
@@ -198,7 +205,7 @@ local function render()
       height = 1,
       fill = "outline_variant/0.38",
     }, {}),
-    identityRow(now.hour),
+    identityRow(greeting),
     actionStrip(),
   }))
 end
