@@ -5,7 +5,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -63,16 +62,11 @@ type pkgKey struct {
 	pname   string
 }
 
-type pkgIndexEntry struct {
-	desc     string
-	haystack string
-}
-
 type pkgIndexCache struct {
 	snap        *Snapshot
 	locale      string
 	autoDescVer uint64
-	sections    [][]pkgIndexEntry
+	sections    [][]string
 	descByKey   map[pkgKey]string
 }
 
@@ -123,7 +117,6 @@ type OverviewApp struct {
 
 	// Live refresh state
 	refreshing   bool
-	refreshErr   string
 	refreshedAt  time.Time
 	snapshotLive bool
 	translating  bool
@@ -301,7 +294,6 @@ func (a *OverviewApp) triggerRefresh(c *ui.Context, silent bool) {
 		return
 	}
 	a.refreshing = true
-	a.refreshErr = ""
 	if !silent && c != nil {
 		a.island.Flash(c, a.t("toolbar.refreshing", nil), 30*time.Second, c.Preferences().ReduceMotion)
 	}
@@ -322,7 +314,6 @@ func (a *OverviewApp) triggerRefresh(c *ui.Context, silent bool) {
 		apply := func() {
 			a.refreshing = false
 			if err != nil {
-				a.refreshErr = err.Error()
 				if !silent {
 					a.island.noticeText = a.t("island.refreshFailed", nil)
 					a.island.noticeUntil = time.Now().Add(3 * time.Second)
@@ -331,7 +322,6 @@ func (a *OverviewApp) triggerRefresh(c *ui.Context, silent bool) {
 				a.snap = snap
 				a.refreshedAt = time.Now()
 				a.snapshotLive = true
-				a.refreshErr = ""
 				if !silent {
 					a.island.noticeText = a.t("island.refreshDone", map[string]any{"count": snap.Meta.PackageCount})
 					a.island.noticeUntil = time.Now().Add(2200 * time.Millisecond)
@@ -468,18 +458,18 @@ func (a *OverviewApp) ensurePkgIndex() *pkgIndexCache {
 		return &a.pkgIndex
 	}
 
-	secs := make([][]pkgIndexEntry, len(a.snap.Sections))
+	secs := make([][]string, len(a.snap.Sections))
 	descByKey := make(map[pkgKey]string, a.snap.Total)
 	for i, sec := range a.snap.Sections {
 		secLabel := a.t("sections."+sec.ID, nil)
-		entries := make([]pkgIndexEntry, len(sec.Items))
+		haystacks := make([]string, len(sec.Items))
 		for j, pkg := range sec.Items {
 			desc := a.describe(pkg)
 			pkgSecLabel := secLabel
 			if pkg.Section != sec.ID {
 				pkgSecLabel = a.t("sections."+pkg.Section, nil)
 			}
-			hay := strings.ToLower(strings.Join([]string{
+			haystacks[j] = strings.ToLower(strings.Join([]string{
 				pkg.Pname,
 				strVal(pkg.Description),
 				desc,
@@ -489,13 +479,9 @@ func (a *OverviewApp) ensurePkgIndex() *pkgIndexCache {
 				pkgSecLabel,
 				strings.Join(pkg.License, " "),
 			}, " "))
-			entries[j] = pkgIndexEntry{
-				desc:     desc,
-				haystack: hay,
-			}
 			descByKey[pkgKey{section: pkg.Section, pname: pkg.Pname}] = desc
 		}
-		secs[i] = entries
+		secs[i] = haystacks
 	}
 	a.pkgIndex = pkgIndexCache{
 		snap:        a.snap,
@@ -513,32 +499,6 @@ func (a *OverviewApp) cachedPkgDescription(pkg Package) string {
 		return desc
 	}
 	return a.describe(pkg)
-}
-
-// matchesPkg matches the exact multi-word case-insensitive semantics of the
-// original overview page, including localized descriptions.
-func (a *OverviewApp) matchesPkg(pkg Package) bool {
-	if a.localOnly && !pkg.Local {
-		return false
-	}
-	if a.sectionID != "" && pkg.Section != a.sectionID {
-		return false
-	}
-	q := strings.TrimSpace(a.query)
-	if q == "" {
-		return true
-	}
-	hay := strings.ToLower(strings.Join([]string{
-		pkg.Pname,
-		strVal(pkg.Description),
-		a.describe(pkg),
-		strVal(pkg.Version),
-		strVal(pkg.Module),
-		pkg.Section,
-		a.t("sections."+pkg.Section, nil),
-		strings.Join(pkg.License, " "),
-	}, " "))
-	return containsAll(hay, strings.Fields(strings.ToLower(q)))
 }
 
 func (a *OverviewApp) filteredSections() ([]Section, int) {
@@ -561,7 +521,7 @@ func (a *OverviewApp) filteredSections() ([]Section, int) {
 		if a.sectionID != "" && sec.ID != a.sectionID {
 			continue
 		}
-		entries := idx.sections[i]
+		haystacks := idx.sections[i]
 		items := make([]Package, 0, len(sec.Items))
 		for j, pkg := range sec.Items {
 			if a.localOnly && !pkg.Local {
@@ -570,7 +530,7 @@ func (a *OverviewApp) filteredSections() ([]Section, int) {
 			if a.sectionID != "" && pkg.Section != a.sectionID {
 				continue
 			}
-			if len(words) > 0 && !containsAll(entries[j].haystack, words) {
+			if len(words) > 0 && !containsAll(haystacks[j], words) {
 				continue
 			}
 			items = append(items, pkg)
@@ -884,16 +844,13 @@ func (a *OverviewApp) buildLangSwitcher(c *ui.Context, pal Palette) {
 	})
 }
 
-// buildShelfNavVertical renders the vertical caramel scenario list in the sidebar.
-func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
-	ui.Text(c, a.t("nav.scenarios", nil)).FontSize(10.5).FontWeight(700).
-		LetterSpacing(0.8).TextColor(pal.Dim).Padding(6, 10, 0, 10)
+type shelfItem struct {
+	id    string
+	label string
+	count int
+}
 
-	type shelfItem struct {
-		id    string
-		label string
-		count int
-	}
+func (a *OverviewApp) buildShelfItems() ([]shelfItem, int) {
 	shelves := make([]shelfItem, 0, len(a.snap.Sections)+1)
 	if a.viewMode == viewSettings {
 		allPanels, counts := a.cachedSettingsPanels()
@@ -931,15 +888,38 @@ func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
 			break
 		}
 	}
+	return shelves, activeIdx
+}
 
+func (a *OverviewApp) syncShelfCaramel(c *ui.Context, pal Palette, container ui.Element, activeIdx int) {
 	a.shelfCaramel.Sync(c, activeIdx)
-
-	col := ui.Column(c.Key("shelf-nav-v")).Gap(3).Role(ui.RoleTabList).FocusGroup(ui.Vertical)
-	a.shelfCaramel.RecordRow(col)
+	a.shelfCaramel.RecordRow(container)
 	sheen := ui.RGBA(255, 250, 240, 0.14)
-	col.Draw(func(p *ui.Painter, r ui.Rect) {
+	container.Draw(func(p *ui.Painter, r ui.Rect) {
 		a.shelfCaramel.Paint(p, r, pal.Soft, sheen, c.Preferences().ReduceMotion)
 	})
+}
+
+func (a *OverviewApp) bindShelfItem(c *ui.Context, el ui.Element, idx, activeIdx int, sectionID string, children func()) {
+	if el.Pressed() && idx != activeIdx {
+		el.Opacity(0.72)
+	}
+	a.shelfCaramel.RecordItem(c, idx, el)
+	el.Children(children)
+	if el.Clicked() {
+		a.sectionID = sectionID
+		a.mainScroll.Y = 0
+	}
+}
+
+// buildShelfNavVertical renders the vertical caramel scenario list in the sidebar.
+func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
+	ui.Text(c, a.t("nav.scenarios", nil)).FontSize(10.5).FontWeight(700).
+		LetterSpacing(0.8).TextColor(pal.Dim).Padding(6, 10, 0, 10)
+
+	shelves, activeIdx := a.buildShelfItems()
+	col := ui.Column(c.Key("shelf-nav-v")).Gap(3).Role(ui.RoleTabList).FocusGroup(ui.Vertical)
+	a.syncShelfCaramel(c, pal, col, activeIdx)
 	col.Children(func() {
 		for idx, s := range shelves {
 			mix := a.shelfCaramel.TextMix(c, idx)
@@ -952,11 +932,7 @@ func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
 			if btn.Hovered() && idx != activeIdx {
 				btn.Background(pal.Track.Alpha(0.55))
 			}
-			if btn.Pressed() && idx != activeIdx {
-				btn.Opacity(0.72)
-			}
-			a.shelfCaramel.RecordItem(c, idx, btn)
-			btn.Children(func() {
+			a.bindShelfItem(c, btn, idx, activeIdx, s.id, func() {
 				w := 500
 				if idx == activeIdx {
 					w = 700
@@ -964,10 +940,6 @@ func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
 				ui.Text(c, s.label).FontSize(13).FontWeight(w).TextColor(ink).Grow(1).SingleLine()
 				ui.Textf(c, "%d", s.count).Font("monospace").FontSize(11).TextColor(countInk).SingleLine()
 			})
-			if btn.Clicked() {
-				a.sectionID = s.id
-				a.mainScroll.Y = 0
-			}
 		}
 	})
 }
@@ -975,56 +947,9 @@ func (a *OverviewApp) buildShelfNavVertical(c *ui.Context, pal Palette) {
 // buildShelfNavHorizontal renders a wrapping Caramel pill strip for narrow
 // viewports so every scenario stays visible with zero horizontal overflow.
 func (a *OverviewApp) buildShelfNavHorizontal(c *ui.Context, pal Palette) {
-	type shelfItem struct {
-		id    string
-		label string
-		count int
-	}
-	shelves := make([]shelfItem, 0, len(a.snap.Sections)+1)
-	if a.viewMode == viewSettings {
-		allPanels, counts := a.cachedSettingsPanels()
-		shelves = append(shelves, shelfItem{
-			id:    "",
-			label: a.t("nav.allSections", nil),
-			count: len(allPanels),
-		})
-		for _, sec := range a.snap.Sections {
-			shelves = append(shelves, shelfItem{
-				id:    sec.ID,
-				label: a.t("sections."+sec.ID, nil),
-				count: counts[sec.ID],
-			})
-		}
-	} else {
-		shelves = append(shelves, shelfItem{
-			id:    "",
-			label: a.t("nav.allSections", nil),
-			count: a.snap.Meta.PackageCount,
-		})
-		for _, sec := range a.snap.Sections {
-			shelves = append(shelves, shelfItem{
-				id:    sec.ID,
-				label: a.t("sections."+sec.ID, nil),
-				count: len(sec.Items),
-			})
-		}
-	}
-
-	activeIdx := 0
-	for i, s := range shelves {
-		if s.id == a.sectionID {
-			activeIdx = i
-			break
-		}
-	}
-	a.shelfCaramel.Sync(c, activeIdx)
-
+	shelves, activeIdx := a.buildShelfItems()
 	row := ui.Row(c.Key("shelf-nav-h")).Gap(6).Wrap().Role(ui.RoleTabList).FocusGroup(ui.Horizontal)
-	a.shelfCaramel.RecordRow(row)
-	sheen := ui.RGBA(255, 250, 240, 0.14)
-	row.Draw(func(p *ui.Painter, r ui.Rect) {
-		a.shelfCaramel.Paint(p, r, pal.Soft, sheen, c.Preferences().ReduceMotion)
-	})
+	a.syncShelfCaramel(c, pal, row, activeIdx)
 	row.Children(func() {
 		for idx, s := range shelves {
 			mix := a.shelfCaramel.TextMix(c, idx)
@@ -1036,18 +961,10 @@ func (a *OverviewApp) buildShelfNavHorizontal(c *ui.Context, pal Palette) {
 			chip := applyFocusable(ui.Row(c.Key("hchip-"+s.id)), pal).Height(30).Padding(0, 11).Radius(999).
 				AlignItems(ui.Center).Gap(6).Border(1, border).
 				Cursor(ui.CursorPointer).Role(ui.RoleTab).Label(s.label).AccessSelected(idx == activeIdx)
-			if chip.Pressed() && idx != activeIdx {
-				chip.Opacity(0.72)
-			}
-			a.shelfCaramel.RecordItem(c, idx, chip)
-			chip.Children(func() {
+			a.bindShelfItem(c, chip, idx, activeIdx, s.id, func() {
 				ui.Text(c, s.label).FontSize(12.5).FontWeight(650).TextColor(ink).SingleLine()
 				ui.Textf(c, "%d", s.count).Font("monospace").FontSize(10.5).TextColor(ink.Alpha(0.78)).SingleLine()
 			})
-			if chip.Clicked() {
-				a.sectionID = s.id
-				a.mainScroll.Y = 0
-			}
 		}
 	})
 }
@@ -2239,16 +2156,4 @@ func (a *OverviewApp) buildContextMenu(c *ui.Context, pal Palette, winW float32)
 			a.closeContextMenu(c)
 		}
 	})
-}
-
-// sortedSectionsForTest ensures deterministic inspection in tests.
-func (a *OverviewApp) allPackageNames() []string {
-	var names []string
-	for _, s := range a.snap.Sections {
-		for _, p := range s.Items {
-			names = append(names, p.Pname)
-		}
-	}
-	sort.Strings(names)
-	return names
 }

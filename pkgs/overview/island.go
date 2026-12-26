@@ -34,8 +34,6 @@ var islandPhases = map[islandPhase]springParams{
 
 // Timing and settle constants for CaramelIsland phase transitions.
 const (
-	islandFadeWindowCompact    = 0.05
-	islandFadeWindowExpanded   = 0.06
 	islandShrinkSnapSec        = 0.19
 	islandExpandFadeDelay      = 0.075
 	islandExpandFadeDuration   = 0.225
@@ -95,7 +93,6 @@ type CaramelIsland struct {
 	expanded bool
 
 	inA      float64
-	outA     float64
 	lastTick time.Time
 
 	// Transient pill message (e.g., copy confirmation or refresh status).
@@ -124,12 +121,10 @@ func (is *CaramelIsland) To(goal islandShape, open, reduceMotion bool, now time.
 		is.vel = islandShape{}
 		is.phase = islandStill
 		is.inA = 1
-		is.outA = 0
 		is.lastTick = now
 		return
 	}
 	is.inA = 0
-	is.outA = 1
 	is.lastTick = now
 	if !open && (is.cur.H > is.bean.H+0.5 || is.phase == islandExpand) {
 		is.begin(islandShrink, is.bean)
@@ -180,7 +175,6 @@ func (is *CaramelIsland) Step(c *ui.Context) {
 		is.cur = is.final
 		is.vel = islandShape{}
 		is.inA = 1
-		is.outA = 0
 		is.phase = islandStill
 		is.lastTick = now
 		return
@@ -204,11 +198,6 @@ func (is *CaramelIsland) advance(dt float64) {
 		return
 	}
 	is.age += dt
-	fadeWindow := islandFadeWindowCompact
-	if is.expanded {
-		fadeWindow = islandFadeWindowExpanded
-	}
-	is.outA = math.Max(0, math.Min(1, 1-is.age/fadeWindow))
 
 	is.cur, is.vel = stepIslandShape(is.cur, is.vel, is.target, islandPhases[is.phase], dt)
 
@@ -259,7 +248,6 @@ func (is *CaramelIsland) trySettle() {
 	is.cur = is.target
 	is.vel = islandShape{}
 	is.inA = 1
-	is.outA = 0
 	is.phase = islandStill
 }
 
