@@ -63,9 +63,13 @@
       home.packages = with pkgs; [
         mpvpaper
         socat
-        (writeShellScriptBin "noctalia-ipc" ''
-          printf '%s' "$*" | exec ${socat}/bin/socat -T 2 - "UNIX-CONNECT:''${XDG_RUNTIME_DIR}/noctalia-''${WAYLAND_DISPLAY:-wayland-0}.sock"
-        '')
+        (writeShellApplication {
+          name = "noctalia-ipc";
+          runtimeInputs = [ socat ];
+          text = ''
+            printf '%s' "$*" | exec socat -T 2 - "UNIX-CONNECT:''${XDG_RUNTIME_DIR}/noctalia-''${WAYLAND_DISPLAY:-wayland-0}.sock"
+          '';
+        })
       ];
 
       dconf.settings."org/gnome/desktop/interface" = {

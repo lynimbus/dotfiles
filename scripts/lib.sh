@@ -6,12 +6,17 @@ scripts_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_dir="$(dirname "$scripts_dir")"
 
 # Without this nix, nix-init, and nix-update reach the GitHub API anonymously,
-# at 60 requests per hour per IP. Handing nix the gh token via NIX_CONFIG and
+# at 60 requests per hour per IP. Handing nix the token via NIX_CONFIG and
 # tools like nix-update via GITHUB_TOKEN raises that to the account's own limit.
+# Uses `gh auth token` locally and falls back to an existing GITHUB_TOKEN in CI.
 github_token() {
-	local token
-	command -v gh >/dev/null || return 0
-	token="$(gh auth token 2>/dev/null)" || return 0
+	local token=""
+	if command -v gh >/dev/null 2>&1; then
+		token="$(gh auth token 2>/dev/null || true)"
+	fi
+	if [ -z "$token" ]; then
+		token="${GITHUB_TOKEN:-}"
+	fi
 	[ -n "$token" ] || return 0
 	NIX_CONFIG="${NIX_CONFIG:+$NIX_CONFIG
 }access-tokens = github.com=$token"

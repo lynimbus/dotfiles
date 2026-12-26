@@ -111,12 +111,39 @@ let
     )
   ) tomlFiles;
 
+  # 6. No writeShellScript / writeShellScriptBin in modules/**/*.nix (use pkgs.writeShellApplication).
+  inlineScriptFailures = builtins.concatMap (
+    filePath:
+    let
+      relativePath = helpers.stripSelf filePath;
+    in
+    builtins.concatLists (
+      lib.imap1 (
+        lineNumber: line:
+        lib.optional (lib.hasInfix "writeShellScript" line) "${relativePath}:${toString lineNumber}: use pkgs.writeShellApplication instead of writeShellScript/writeShellScriptBin"
+      ) (helpers.readLines filePath)
+    )
+  ) moduleNixFiles;
+
+  # 7. No inline bash shebang recipes in justfile (extract to scripts/ so shellcheck lints them).
+  justfileShebangRe = "[ \t]*#!.*bash.*";
+  justfileShebangFailures = builtins.concatLists (
+    lib.imap1 (
+      lineNumber: line:
+      lib.optional (
+        builtins.match justfileShebangRe line != null
+      ) "justfile:${toString lineNumber}: extract inline bash recipe into scripts/ so shellcheck lints it"
+    ) (helpers.readLines (self + "/justfile"))
+  );
+
   hygieneFailures =
     forbiddenFileFailures
     ++ agentsMdFailures
     ++ scenarioFailures
     ++ hardcodedHomeFailures
-    ++ emptyMaintFailures;
+    ++ emptyMaintFailures
+    ++ inlineScriptFailures
+    ++ justfileShebangFailures;
 in
 assert moduleWiring.liveFilesForced;
 assert tomlValid;

@@ -1,14 +1,27 @@
-{ pkgs, username, ... }:
+{
+  lib,
+  pkgs,
+  username,
+  ...
+}:
 
 let
-  hourlyChime = pkgs.writeShellScript "hourly-chime" ''
-    ${pkgs.libnotify}/bin/notify-send \
-      --app-name=hourly-chime \
-      --icon=clock \
-      "Hourly chime" "$(${pkgs.coreutils}/bin/date +%H:%M)"
-    exec ${pkgs.pipewire}/bin/pw-play \
-      ${pkgs.sound-theme-freedesktop}/share/sounds/freedesktop/stereo/complete.oga
-  '';
+  hourlyChime = pkgs.writeShellApplication {
+    name = "hourly-chime";
+    runtimeInputs = with pkgs; [
+      coreutils
+      libnotify
+      pipewire
+    ];
+    text = ''
+      notify-send \
+        --app-name=hourly-chime \
+        --icon=clock \
+        "Hourly chime" "$(date +%H:%M)"
+      exec pw-play \
+        ${pkgs.sound-theme-freedesktop}/share/sounds/freedesktop/stereo/complete.oga
+    '';
+  };
 in
 {
   home-manager.users.${username} = {
@@ -16,7 +29,7 @@ in
       Unit.Description = "Hourly chime notification and sound";
       Service = {
         Type = "oneshot";
-        ExecStart = "${hourlyChime}";
+        ExecStart = "${lib.getExe hourlyChime}";
       };
     };
 
