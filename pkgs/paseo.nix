@@ -6,8 +6,8 @@
   fetchurl,
   libuv,
   patchelf,
-  version ? "0.22.5-nightly.20261224.1",
-  hash ? "sha256-MsGvrSe0w6sCCUz08oKL9Rf5RBwX35CfDKMT2PIs9vU=",
+  version ? "0.22.5-nightly.20261225.1",
+  hash ? "sha256-bFYGmSm4+2o0SUycot+JCwStMrw8DITBMGmskOycHuM=",
 }:
 
 let

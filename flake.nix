@@ -3,6 +3,7 @@
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
+    nixpkgs-stable.url = "github:nixos/nixpkgs/nixos-26.11";
 
     home-manager = {
       url = "github:nix-community/home-manager";
@@ -77,6 +78,7 @@
     inputs@{
       self,
       nixpkgs,
+      nixpkgs-stable,
       home-manager,
       ...
     }:
@@ -115,11 +117,17 @@
         config = nixpkgsConfig;
       };
 
+      pkgsStable = import nixpkgs-stable {
+        inherit system;
+        config = nixpkgsConfig;
+      };
+
       # One set of arguments for NixOS and Home Manager modules, so a value
       # reaches whichever module needs it without a second list to maintain.
       moduleArgs = {
         inherit
           inputs
+          pkgsStable
           hostname
           username
           email
