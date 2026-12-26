@@ -216,6 +216,28 @@
         ];
       };
 
+      devShells.${system}.default = pkgs.mkShell {
+        packages = with pkgs; [
+          nixfmt
+          nixfmt-tree
+          deadnix
+          shellcheck
+          just
+        ];
+
+        shellHook = ''
+          if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+            repo_root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+            git_common_dir="$(git rev-parse --git-common-dir 2>/dev/null || true)"
+            if [ -n "$repo_root" ] && [ -d "$repo_root/.githooks" ] && [ -n "$git_common_dir" ] && [ -w "$git_common_dir" ]; then
+              if [ "$(git config --local --get core.hooksPath 2>/dev/null || true)" != ".githooks" ]; then
+                git config --local core.hooksPath .githooks 2>/dev/null || true
+              fi
+            fi
+          fi
+        '';
+      };
+
       checks.${system} = import ./checks {
         inherit
           self
