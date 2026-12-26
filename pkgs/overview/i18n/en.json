@@ -25,10 +25,18 @@
     "refreshing": "Evaluating flake…",
     "themeAuto": "System",
     "themeLight": "Light",
-    "themeDark": "Dark"
+    "themeDark": "Dark",
+    "localOnly": "Local only",
+    "sortDefault": "Sort: Default",
+    "sortNameAsc": "Sort: A–Z",
+    "sortNameDesc": "Sort: Z–A",
+    "sortLocalFirst": "Sort: Local first",
+    "clearAll": "Clear all",
+    "removeFilter": "Remove filter: {filter}"
   },
   "island": {
     "pkgs": "{count} pkgs",
+    "panels": "{count} panels",
     "filtered": "{shown} / {count}",
     "localRatio": "{local} of {count} built in this repo",
     "snapshotEmbedded": "Built-in snapshot",
@@ -69,7 +77,10 @@
     "packages": "packages",
     "local": "local derivations",
     "nixpkgs": "nixpkgs rev",
-    "state": "state version"
+    "state": "state version",
+    "copyCue": "Copy",
+    "filterCue": "Filter",
+    "filterActiveCue": "Active"
   },
   "sections": {
     "desktop": "Desktop",
@@ -96,7 +107,12 @@
   },
   "empty": {
     "packages": "Nothing matches that search.",
+    "local": "No packages built in this repository.",
+    "localInSection": "No local packages in {section}.",
+    "localSearch": "No local packages match that search.",
+    "section": "No packages in {section}.",
     "settings": "No setting matches that search.",
+    "settingsSection": "No settings in {section}.",
     "reset": "Clear filters"
   },
   "foot": {

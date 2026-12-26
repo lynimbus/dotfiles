@@ -25,10 +25,18 @@
     "refreshing": "正在求值 flake…",
     "themeAuto": "跟随系统",
     "themeLight": "浅色",
-    "themeDark": "深色"
+    "themeDark": "深色",
+    "localOnly": "仅本地",
+    "sortDefault": "排序：默认",
+    "sortNameAsc": "排序：A–Z",
+    "sortNameDesc": "排序：Z–A",
+    "sortLocalFirst": "排序：本地优先",
+    "clearAll": "全部清除",
+    "removeFilter": "移除筛选：{filter}"
   },
   "island": {
     "pkgs": "{count} 个软件",
+    "panels": "{count} 组设置",
     "filtered": "{shown} / {count}",
     "localRatio": "其中 {local} / {count} 个由本仓库自行构建",
     "snapshotEmbedded": "内置构建快照",
@@ -69,7 +77,10 @@
     "packages": "软件包",
     "local": "本地构建",
     "nixpkgs": "nixpkgs 提交",
-    "state": "state version"
+    "state": "state version",
+    "copyCue": "复制",
+    "filterCue": "筛选",
+    "filterActiveCue": "已筛选"
   },
   "sections": {
     "desktop": "桌面环境",
@@ -96,7 +107,12 @@
   },
   "empty": {
     "packages": "没有匹配的软件包。",
+    "local": "没有本仓库构建的软件包。",
+    "localInSection": "「{section}」场景下没有本仓库构建的软件包。",
+    "localSearch": "没有匹配该搜索的本地构建软件包。",
+    "section": "「{section}」场景下没有软件包。",
     "settings": "没有匹配的设置。",
+    "settingsSection": "「{section}」场景下没有设置。",
     "reset": "清除筛选"
   },
   "foot": {

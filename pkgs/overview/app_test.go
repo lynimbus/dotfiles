@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,34 +15,339 @@ import (
 )
 
 func TestLayoutsAndNoHorizontalOverflow(t *testing.T) {
-	for _, tc := range []struct {
+	viewports := []struct {
 		name string
 		w, h int
 	}{
-		{"wide-1440", 1440, 960},
+		{"compact-320", 320, 640},
+		{"umbriel-487", 487, 900},
 		{"narrow-760", 760, 900},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+		{"wide-1440", 1440, 960},
+	}
+	views := []struct {
+		name string
+		mode activeView
+	}{
+		{"packages", viewOverview},
+		{"settings", viewSettings},
+	}
+	locales := []string{"en", "zh"}
+
+	assertNoRightOverflow := func(t *testing.T, label string, tt *ui.Tester, winW int) {
+		t.Helper()
+		for _, a := range tt.AccessAll() {
+			if a.Bounds.W <= 0 || a.Bounds.H <= 0 {
+				continue
+			}
+			if a.Bounds.X+a.Bounds.W > float32(winW)+2 {
+				t.Errorf("%s: element %q overflows right edge: x=%.1f w=%.1f (win=%d)",
+					label, a.Name, a.Bounds.X, a.Bounds.W, winW)
+			}
+		}
+	}
+
+	for _, vp := range viewports {
+		for _, v := range views {
+			for _, loc := range locales {
+				name := fmt.Sprintf("%s/%s/%s", vp.name, v.name, loc)
+				t.Run(name, func(t *testing.T) {
+					app := mustTestApp(t)
+					app.setLocale(loc)
+					app.viewMode = v.mode
+					tt := newReducedMotionTester(app, vp.w, vp.h)
+					if !tt.HasText(app.snap.Meta.Hostname) {
+						t.Fatalf("missing hostname %q", app.snap.Meta.Hostname)
+					}
+					if v.mode == viewOverview {
+						_, shown := app.filteredSections()
+						if shown != app.snap.Total {
+							t.Fatalf("expected %d packages shown, got %d", app.snap.Total, shown)
+						}
+					}
+					assertNoRightOverflow(t, name+"-default", tt, vp.w)
+
+					// Also verify with active refreshing label and active filter chips.
+					app.refreshing = true
+					app.sectionID = "dev"
+					app.query = "git"
+					if v.mode == viewOverview {
+						app.localOnly = true
+					}
+					tt.Frame()
+					assertNoRightOverflow(t, name+"-refreshing-filtered", tt, vp.w)
+				})
+			}
+		}
+	}
+}
+
+func TestSettingsChipReflowAndRawCopyAt320px(t *testing.T) {
+	const wantRaw = "immutable_heads()=untracked_remote_bookmarks()"
+	for _, loc := range []string{"en", "zh"} {
+		t.Run(loc, func(t *testing.T) {
 			app := mustTestApp(t)
-			tt := newReducedMotionTester(app, tc.w, tc.h)
-			if !tt.HasText(app.snap.Meta.Hostname) {
-				t.Fatalf("missing hostname %q", app.snap.Meta.Hostname)
+			app.setLocale(loc)
+			app.viewMode = viewSettings
+			app.query = "immutable_heads"
+			tt := newReducedMotionTester(app, 320, 640)
+
+			info, ok := tt.Access(wantRaw)
+			if !ok {
+				t.Fatalf("expected accessible chip labeled %q without zero-width spaces", wantRaw)
 			}
-			_, shown := app.filteredSections()
-			if shown != app.snap.Total {
-				t.Fatalf("expected %d packages shown, got %d", app.snap.Total, shown)
+			if strings.ContainsRune(info.Name, '\u200b') {
+				t.Fatalf("accessible label must not contain zero-width spaces: %q", info.Name)
 			}
-			for _, a := range tt.AccessAll() {
-				if a.Bounds.W <= 0 || a.Bounds.H <= 0 {
-					continue
-				}
-				if a.Bounds.X+a.Bounds.W > float32(tc.w)+2 {
-					t.Errorf("%s: element %q overflows right edge: x=%.1f w=%.1f (win=%d)",
-						tc.name, a.Name, a.Bounds.X, a.Bounds.W, tc.w)
-				}
+			if info.Bounds.X+info.Bounds.W > 322 {
+				t.Fatalf("chip %q overflows 320px viewport: x=%.1f w=%.1f", wantRaw, info.Bounds.X, info.Bounds.W)
+			}
+			// Scroll the chip into the 640px tall viewport before clicking.
+			if info.Bounds.Y+info.Bounds.H > 620 {
+				app.mainScroll.Y = info.Bounds.Y - 400
+				tt.Frame()
+			}
+			if err := tt.Click(wantRaw); err != nil {
+				t.Fatalf("click chip %q: %v", wantRaw, err)
+			}
+			if got := tt.Clipboard(); got != wantRaw {
+				t.Fatalf("clipboard = %q, want exact raw %q", got, wantRaw)
 			}
 		})
 	}
+}
+
+func TestTopBarFiltersLiveScenarioCountsAndScrollReset(t *testing.T) {
+	t.Run("topbar-local-toggle-live-counts-and-empty-state", func(t *testing.T) {
+		app := mustTestApp(t)
+		app.setLocale("en")
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		app.mainScroll.Y = 320
+		localLabel := app.t("toolbar.localOnly", nil)
+		if err := tt.Click(localLabel); err != nil {
+			t.Fatalf("click topbar local-only toggle %q: %v", localLabel, err)
+		}
+		if !app.localOnly {
+			t.Fatalf("expected localOnly=true after clicking top bar toggle")
+		}
+		if app.mainScroll.Y != 0 {
+			t.Fatalf("expected mainScroll.Y reset to 0 on localOnly toggle, got %.1f", app.mainScroll.Y)
+		}
+		tt.Frame()
+		info, ok := tt.Access(localLabel)
+		if !ok || !info.Checked {
+			t.Fatalf("expected top bar local-only toggle Checked=true, got ok=%v checked=%v selected=%v", ok, info.Checked, info.Selected)
+		}
+
+		total, counts := app.scenarioPkgCounts()
+		if total != app.snap.Meta.LocalCount {
+			t.Fatalf("scenarioPkgCounts total = %d, want %d", total, app.snap.Meta.LocalCount)
+		}
+		for _, emptySec := range []string{"shell", "gaming", "core"} {
+			if counts[emptySec] != 0 {
+				t.Errorf("expected 0 local packages in %q, got %d", emptySec, counts[emptySec])
+			}
+		}
+
+		// Selecting an empty scenario under localOnly with empty query shows local-specific empty state.
+		if err := tt.Click(app.t("sections.shell", nil)); err != nil {
+			t.Fatalf("click shell scenario: %v", err)
+		}
+		wantEmpty := app.t("empty.localInSection", map[string]any{"section": app.t("sections.shell", nil)})
+		if !tt.HasText(wantEmpty) {
+			t.Fatalf("expected local-in-section empty message %q", wantEmpty)
+		}
+		if tt.HasText(app.t("empty.packages", nil)) {
+			t.Fatalf("must not blame search when query is empty")
+		}
+	})
+
+	t.Run("query-change-resets-scroll", func(t *testing.T) {
+		app := mustTestApp(t)
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		app.mainScroll.Y = 420
+		app.query = "git"
+		tt.Frame()
+		if app.mainScroll.Y != 0 {
+			t.Fatalf("expected mainScroll.Y=0 after query change, got %.1f", app.mainScroll.Y)
+		}
+	})
+
+	t.Run("island-shows-settings-panel-counts", func(t *testing.T) {
+		app := mustTestApp(t)
+		app.setLocale("en")
+		app.viewMode = viewSettings
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		allPanels, _ := app.cachedSettingsPanels()
+		wantTotal := app.t("island.panels", map[string]any{"count": len(allPanels)})
+		if !tt.HasText(wantTotal) {
+			t.Fatalf("expected Caramel Island to display %q in Settings view", wantTotal)
+		}
+
+		app.sectionID = "gaming"
+		tt.Frame()
+		wantFiltered := app.t("island.filtered", map[string]any{"shown": 1, "count": len(allPanels)})
+		if !tt.HasText(wantFiltered) {
+			t.Fatalf("expected Caramel Island to display %q when Settings filtered", wantFiltered)
+		}
+	})
+}
+
+func TestStickySortAndActiveFilterChips(t *testing.T) {
+	t.Run("sort-cycling-order-and-non-mutation", func(t *testing.T) {
+		app := mustTestApp(t)
+		app.setLocale("en")
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		// Snapshot order backup to verify a.snap is never mutated.
+		origFirstSec := make([]string, len(app.snap.Sections[0].Items))
+		for i, p := range app.snap.Sections[0].Items {
+			origFirstSec[i] = p.Pname
+		}
+
+		// Default -> Name A-Z
+		if err := tt.Click(app.sortLabel()); err != nil {
+			t.Fatalf("click sort 1: %v", err)
+		}
+		if app.sortMode != SortNameAsc {
+			t.Fatalf("sortMode = %q, want %q", app.sortMode, SortNameAsc)
+		}
+		secs, _ := app.filteredSections()
+		for _, sec := range secs {
+			for i := 1; i < len(sec.Items); i++ {
+				if strings.ToLower(sec.Items[i-1].Pname) > strings.ToLower(sec.Items[i].Pname) {
+					t.Fatalf("SortNameAsc out of order in %s: %q before %q", sec.ID, sec.Items[i-1].Pname, sec.Items[i].Pname)
+				}
+			}
+		}
+
+		// Name A-Z -> Name Z-A
+		if err := tt.Click(app.sortLabel()); err != nil {
+			t.Fatalf("click sort 2: %v", err)
+		}
+		if app.sortMode != SortNameDesc {
+			t.Fatalf("sortMode = %q, want %q", app.sortMode, SortNameDesc)
+		}
+		secs, _ = app.filteredSections()
+		for _, sec := range secs {
+			for i := 1; i < len(sec.Items); i++ {
+				if strings.ToLower(sec.Items[i-1].Pname) < strings.ToLower(sec.Items[i].Pname) {
+					t.Fatalf("SortNameDesc out of order in %s: %q before %q", sec.ID, sec.Items[i-1].Pname, sec.Items[i].Pname)
+				}
+			}
+		}
+
+		// Name Z-A -> Local first
+		if err := tt.Click(app.sortLabel()); err != nil {
+			t.Fatalf("click sort 3: %v", err)
+		}
+		if app.sortMode != SortLocalFirst {
+			t.Fatalf("sortMode = %q, want %q", app.sortMode, SortLocalFirst)
+		}
+		secs, _ = app.filteredSections()
+		for _, sec := range secs {
+			seenNonLocal := false
+			for _, p := range sec.Items {
+				if !p.Local {
+					seenNonLocal = true
+				} else if seenNonLocal {
+					t.Fatalf("SortLocalFirst placed local package %q after non-local in %s", p.Pname, sec.ID)
+				}
+			}
+		}
+
+		// Local first -> Default
+		if err := tt.Click(app.sortLabel()); err != nil {
+			t.Fatalf("click sort 4: %v", err)
+		}
+		if app.sortMode != SortDefault {
+			t.Fatalf("sortMode = %q, want %q", app.sortMode, SortDefault)
+		}
+
+		// Underlying snapshot must be completely unchanged.
+		for i, p := range app.snap.Sections[0].Items {
+			if p.Pname != origFirstSec[i] {
+				t.Fatalf("a.snap mutated at index %d: got %q, want %q", i, p.Pname, origFirstSec[i])
+			}
+		}
+
+		// Sort chip must be hidden in Settings view.
+		app.viewMode = viewSettings
+		tt.Frame()
+		if _, ok := tt.Access(app.sortLabel()); ok {
+			t.Fatalf("sort chip should be hidden in Settings view")
+		}
+	})
+
+	t.Run("sort-persists-across-restart", func(t *testing.T) {
+		cfgDir := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", cfgDir)
+		t.Setenv("HOME", cfgDir)
+
+		tr, err := loadI18n()
+		if err != nil {
+			t.Fatalf("loadI18n: %v", err)
+		}
+		snap, err := parseSnapshot(embeddedSnapshot)
+		if err != nil {
+			t.Fatalf("parseSnapshot: %v", err)
+		}
+
+		app1 := newOverviewApp(snap, tr, "", time.Time{}, false, true)
+		t.Cleanup(app1.icons.Close)
+		app1.cycleSortMode() // SortNameAsc
+		app1.cycleSortMode() // SortNameDesc
+
+		app2 := newOverviewApp(snap, tr, "", time.Time{}, false, true)
+		t.Cleanup(app2.icons.Close)
+		if app2.sortMode != SortNameDesc {
+			t.Fatalf("restarted app sortMode = %q, want %q", app2.sortMode, SortNameDesc)
+		}
+	})
+
+	t.Run("active-filter-chips-dismiss-and-clear-all", func(t *testing.T) {
+		app := mustTestApp(t)
+		app.setLocale("en")
+		app.localOnly = true
+		app.sectionID = "dev"
+		app.query = "git"
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		// All three chips and Clear all should be present.
+		removeLocal := app.t("toolbar.removeFilter", map[string]any{"filter": app.t("toolbar.localOnly", nil)})
+		removeSection := app.t("toolbar.removeFilter", map[string]any{"filter": app.t("sections.dev", nil)})
+		removeQuery := app.t("toolbar.removeFilter", map[string]any{"filter": "git"})
+		clearAll := app.t("toolbar.clearAll", nil)
+
+		for _, lbl := range []string{removeLocal, removeSection, removeQuery, clearAll} {
+			if _, ok := tt.Access(lbl); !ok {
+				t.Fatalf("expected active filter control %q to be rendered", lbl)
+			}
+		}
+
+		// Dismissing local-only chip clears only localOnly.
+		if err := tt.Click(removeLocal); err != nil {
+			t.Fatalf("click remove local chip: %v", err)
+		}
+		if app.localOnly || app.sectionID != "dev" || app.query != "git" {
+			t.Fatalf("unexpected state after removing local chip: localOnly=%v sectionID=%q query=%q",
+				app.localOnly, app.sectionID, app.query)
+		}
+
+		// Clicking Clear all resets remaining filters and hides the chip row.
+		if err := tt.Click(clearAll); err != nil {
+			t.Fatalf("click clear all: %v", err)
+		}
+		if app.localOnly || app.sectionID != "" || app.query != "" {
+			t.Fatalf("expected all filters cleared, got localOnly=%v sectionID=%q query=%q",
+				app.localOnly, app.sectionID, app.query)
+		}
+		if _, ok := tt.Access(clearAll); ok {
+			t.Fatalf("expected Clear all chip hidden after resetting filters")
+		}
+	})
 }
 
 func TestSearchFilterSettingsAndLanguageSwitch(t *testing.T) {
@@ -552,6 +858,17 @@ func TestCacheInvalidation(t *testing.T) {
 			t.Fatalf("expected %d local packages, got %d", app.snap.Meta.LocalCount, n)
 		}
 		app.localOnly = false
+
+		// SortMode change invalidates filteredSections cache.
+		app.sortMode = SortNameAsc
+		ascSecs, _ := app.filteredSections()
+		app.sortMode = SortNameDesc
+		descSecs, _ := app.filteredSections()
+		if len(ascSecs) > 0 && len(ascSecs[0].Items) > 1 &&
+			ascSecs[0].Items[0].Pname == descSecs[0].Items[0].Pname {
+			t.Fatalf("expected filteredSections cache to invalidate on sortMode change")
+		}
+		app.sortMode = SortDefault
 
 		// Locale switch invalidates package index & search haystacks.
 		app.query = "文件管理器"
