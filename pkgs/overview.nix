@@ -4,47 +4,13 @@
   buildMyGoApp,
   makeDesktopItem,
   copyDesktopItems,
-  at-spi2-atk,
-  at-spi2-core,
-  cairo,
   fontconfig,
-  freetype,
-  gdk-pixbuf,
-  glib,
-  gtk3,
-  harfbuzz,
-  hicolor-icon-theme,
-  libepoxy,
   libglvnd,
-  libx11,
-  libxtst,
-  pango,
-  shared-mime-info,
   wayland,
 }:
 
 let
   version = "0.1.0";
-
-  runtimeLibs = map lib.getLib [
-    at-spi2-atk
-    at-spi2-core
-    cairo
-    fontconfig
-    freetype
-    gdk-pixbuf
-    glib
-    gtk3
-    harfbuzz
-    hicolor-icon-theme
-    libepoxy
-    libglvnd
-    libx11
-    libxtst
-    pango
-    shared-mime-info
-    wayland
-  ];
 
   src = lib.fileset.toSource {
     root = ./overview;
@@ -63,7 +29,6 @@ buildMyGoApp {
   inherit
     version
     src
-    runtimeLibs
     ;
   vendorHash = "sha256-TNAiiIsSkFQGvPr8d2lLVALjWrzS0ElRcgo2rl4zwMU=";
   packageName = "Overview";
@@ -72,13 +37,16 @@ buildMyGoApp {
     "-X main.appVersion=${version}"
     "-X main.defaultRepoRoot=${repoRoot}"
   ];
+  extraRuntimeLibs = [
+    libglvnd
+    wayland
+  ];
   extraNativeBuildInputs = [ copyDesktopItems ];
 
   # Headless ui.NewTester unit tests run with real Pango/Cairo text shaping
   # during the build so layout and overflow regressions are caught immediately.
   doCheck = true;
   preCheck = ''
-    export LD_LIBRARY_PATH="${lib.makeLibraryPath runtimeLibs}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     export FONTCONFIG_FILE="${fontconfig.out}/etc/fonts/fonts.conf"
     export XDG_CACHE_HOME="$TMPDIR/cache"
     export XDG_CONFIG_HOME="$TMPDIR/config"
@@ -108,10 +76,8 @@ buildMyGoApp {
     install -Dm644 ${src}/icon.svg $out/share/icons/hicolor/scalable/apps/overview.svg
   '';
 
-  doInstallCheck = true;
-  installCheckPhase = ''
-    runHook preInstallCheck
-
+  displaySmokeCheck = true;
+  postInstallCheck = ''
     ver=$($out/bin/overview --version)
     case "$ver" in
       "overview ${version}") ;;
@@ -120,17 +86,6 @@ buildMyGoApp {
         exit 1
         ;;
     esac
-
-    output=$(env -u DISPLAY -u WAYLAND_DISPLAY $out/bin/overview 2>&1 || true)
-    case "$output" in
-      *"cannot open display"*) ;;
-      *)
-        echo "overview did not initialize GTK as expected: $output" >&2
-        exit 1
-        ;;
-    esac
-
-    runHook postInstallCheck
   '';
 
   meta = {
