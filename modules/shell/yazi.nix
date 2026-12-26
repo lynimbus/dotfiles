@@ -40,7 +40,6 @@ in
 
       extraPackages = with pkgs; [
         ouch
-        unar
         unrar
         mediainfo
         glow
@@ -94,11 +93,6 @@ in
             {
               run = "ya pub extract --list %s";
               desc = "Extract here";
-            }
-            {
-              run = "unar %s";
-              desc = "Extract with unar (CJK encoding)";
-              for = "unix";
             }
             {
               run = "ouch d -y %s";
