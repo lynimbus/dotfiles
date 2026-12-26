@@ -101,7 +101,7 @@
         cache_dir="${config.xdg.cacheHome}/noctalia/mpvpaper"
         assignments_file="$state_dir/assignments.json"
         slideshow_file="$state_dir/slideshow_override.json"
-        default_video="${config.xdg.dataHome}/noctalia/wallpapers/Claude.mp4"
+        default_video="${config.xdg.dataHome}/noctalia/wallpapers/riemann.mp4"
 
         mkdir -p "$state_dir" "$cache_dir"
         if [ ! -s "$assignments_file" ]; then
