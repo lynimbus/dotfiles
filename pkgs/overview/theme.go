@@ -38,15 +38,20 @@ type Palette struct {
 	LocalWash ui.Color // Soft matcha pill background
 	LocalLine ui.Color // Subtle card edge highlight for local packages
 
+	Error     ui.Color // Semantic error ink / accent
+	ErrorWash ui.Color // Soft error banner surface
+	ErrorLine ui.Color // Error border hairline
+
 	Shadow      ui.Color // Warm cocoa ambient card shadow
 	ShadowTight ui.Color // Tight contact shadow
 	CarShadow   ui.Color // Warm amber shadow under primary caramel pills
 
-	IslandBg   ui.Color // Obsidian pill surface (always dark, like CaramelIsland)
-	IslandInk  ui.Color // Cream ink inside the island
-	IslandMute ui.Color // Muted oat inside the island
-	IslandGold ui.Color // Golden caramel highlight inside the island
-	IslandBar  ui.Color // Progress track inside the island
+	IslandBg    ui.Color // Obsidian pill surface (always dark, like CaramelIsland)
+	IslandInk   ui.Color // Cream ink inside the island
+	IslandMute  ui.Color // Muted oat inside the island
+	IslandGold  ui.Color // Golden caramel highlight inside the island
+	IslandBar   ui.Color // Progress track inside the island
+	IslandError ui.Color // High-contrast error accent inside the dark island
 
 	Scrim ui.Color // Backdrop dim for detail sheet
 }
@@ -73,6 +78,9 @@ func caramelLight() Palette {
 		Local:       ui.Hex("#476f24"),
 		LocalWash:   ui.Hex("#e7f0d7"),
 		LocalLine:   ui.RGBA(71, 111, 36, 0.34),
+		Error:       ui.Hex("#b42318"),
+		ErrorWash:   ui.Hex("#fdf0ed"),
+		ErrorLine:   ui.RGBA(180, 35, 24, 0.30),
 		Shadow:      ui.RGBA(96, 58, 24, 0.14),
 		ShadowTight: ui.RGBA(96, 58, 24, 0.08),
 		CarShadow:   ui.RGBA(150, 76, 18, 0.36),
@@ -81,6 +89,7 @@ func caramelLight() Palette {
 		IslandMute:  ui.Hex("#bfae9d"),
 		IslandGold:  ui.Hex("#f6c58f"),
 		IslandBar:   ui.Hex("#2e241d"),
+		IslandError: ui.Hex("#ff7b72"),
 		Scrim:       ui.RGBA(30, 16, 6, 0.32),
 	}
 }
@@ -107,6 +116,9 @@ func caramelDark() Palette {
 		Local:       ui.Hex("#b8dc8c"),
 		LocalWash:   ui.RGBA(184, 220, 140, 0.15),
 		LocalLine:   ui.RGBA(184, 220, 140, 0.32),
+		Error:       ui.Hex("#f97066"),
+		ErrorWash:   ui.RGBA(249, 112, 102, 0.14),
+		ErrorLine:   ui.RGBA(249, 112, 102, 0.36),
 		Shadow:      ui.RGBA(0, 0, 0, 0.44),
 		ShadowTight: ui.RGBA(0, 0, 0, 0.26),
 		CarShadow:   ui.RGBA(0, 0, 0, 0.42),
@@ -115,6 +127,7 @@ func caramelDark() Palette {
 		IslandMute:  ui.Hex("#bfae9d"),
 		IslandGold:  ui.Hex("#f6c58f"),
 		IslandBar:   ui.Hex("#2b231d"),
+		IslandError: ui.Hex("#ff7b72"),
 		Scrim:       ui.RGBA(10, 6, 3, 0.54),
 	}
 }

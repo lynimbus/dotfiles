@@ -36,9 +36,24 @@
     "refreshNow": "Refresh flake",
     "refreshDone": "Updated · {count} packages",
     "refreshFailed": "Refresh failed",
+    "refreshErrorTitle": "Flake refresh failed",
+    "retryRefresh": "Retry",
+    "copyError": "Copy error",
+    "dismiss": "Dismiss",
+    "keepNoticesOpen": "Keep notices open",
+    "translating": "Translating {done}/{total}",
+    "translateFailed": "Translation unavailable",
+    "retryTranslate": "Retry translate",
     "copied": "Copied {text}",
     "opened": "Opened {text}",
     "close": "Close"
+  },
+  "error": {
+    "refreshTitle": "Couldn't refresh live flake data",
+    "staleSnapshot": "Showing cached or built-in snapshot. You can keep browsing or retry.",
+    "retry": "Retry",
+    "copy": "Copy error",
+    "dismiss": "Dismiss"
   },
   "detail": {
     "version": "Version",

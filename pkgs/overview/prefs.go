@@ -7,8 +7,9 @@ import (
 )
 
 type UserPrefs struct {
-	Locale string    `json:"locale"`
-	Theme  ThemeMode `json:"theme"`
+	Locale          string    `json:"locale"`
+	Theme           ThemeMode `json:"theme"`
+	KeepNoticesOpen bool      `json:"keepNoticesOpen,omitempty"`
 }
 
 func prefsPath() string {

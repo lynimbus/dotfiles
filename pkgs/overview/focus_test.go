@@ -377,16 +377,22 @@ func TestCaramelIslandKeyboardExpandAndRestore(t *testing.T) {
 	}
 	refreshLabel := app.t("island.refreshNow", nil)
 	closeLabel := app.t("island.close", nil)
+	keepLabel := app.t("island.keepNoticesOpen", nil)
 	cur, ok := focusedAccessNode(tt)
 	if !ok || cur.Name != refreshLabel {
 		t.Fatalf("expected expanded island focus on %q, got ok=%v name=%q", refreshLabel, ok, cur.Name)
 	}
 
-	// Tab moves to Close, and wraps back to Refresh Now.
+	// Tab moves to Close, then Keep notices open, then wraps back to Refresh Now.
 	tt.Key(0, ui.KeyTab)
 	cur, ok = focusedAccessNode(tt)
 	if !ok || cur.Name != closeLabel {
 		t.Fatalf("expected Tab in expanded island to focus %q, got ok=%v name=%q", closeLabel, ok, cur.Name)
+	}
+	tt.Key(0, ui.KeyTab)
+	cur, ok = focusedAccessNode(tt)
+	if !ok || cur.Name != keepLabel {
+		t.Fatalf("expected Tab in expanded island to focus %q, got ok=%v name=%q", keepLabel, ok, cur.Name)
 	}
 	tt.Key(0, ui.KeyTab)
 	cur, ok = focusedAccessNode(tt)

@@ -15,8 +15,8 @@ func TestPrefsLoadAndSave(t *testing.T) {
 		t.Fatalf("missing prefs: got %+v, want ThemeAuto default", got)
 	}
 
-	// Round-trip valid preferences.
-	want := UserPrefs{Locale: "en", Theme: ThemeDark}
+	// Round-trip valid preferences including KeepNoticesOpen.
+	want := UserPrefs{Locale: "en", Theme: ThemeDark, KeepNoticesOpen: true}
 	savePrefs(want)
 	if got := loadPrefs(); got != want {
 		t.Fatalf("round-trip prefs: got %+v, want %+v", got, want)

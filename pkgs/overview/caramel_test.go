@@ -256,3 +256,94 @@ func TestCaramelIslandShrinkToPopSettling(t *testing.T) {
 		t.Fatalf("expected settled ContentAlpha=1, got %.3f", isl.ContentAlpha())
 	}
 }
+
+func TestCaramelIslandNoticeTimingPauseAndPersistence(t *testing.T) {
+	t.Run("persistent-notice-survives-past-3s-and-dismisses", func(t *testing.T) {
+		app := mustTestApp(t)
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		app.island.QueueFlash("Refresh failed", 0, true)
+		tt.Frame()
+		if app.island.noticeText != "Refresh failed" || !app.island.noticePersistent {
+			t.Fatalf("expected persistent notice queued and drained, got text=%q persistent=%v",
+				app.island.noticeText, app.island.noticePersistent)
+		}
+		// Must stay open past 3s (and even 10s).
+		tt.Advance(10 * time.Second)
+		if app.island.noticeText != "Refresh failed" {
+			t.Fatalf("expected persistent notice to remain visible after 10s, got %q", app.island.noticeText)
+		}
+
+		// Expand island and dismiss the notice manually.
+		if err := tt.Click(app.snap.Meta.Hostname + " status island — Refresh failed"); err != nil {
+			t.Fatalf("click island with persistent notice: %v", err)
+		}
+		if err := tt.Click(app.t("island.dismiss", nil)); err != nil {
+			t.Fatalf("click dismiss notice: %v", err)
+		}
+		if app.island.noticeText != "" || app.island.noticePersistent {
+			t.Fatalf("expected manual dismiss to clear notice, got text=%q persistent=%v",
+				app.island.noticeText, app.island.noticePersistent)
+		}
+	})
+
+	t.Run("focus-pauses-timed-notice-and-resumes-on-blur", func(t *testing.T) {
+		app := mustTestApp(t)
+		app.query = app.snap.Sections[0].Items[0].Pname
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		app.island.QueueFlash("Copied ripgrep", 1800*time.Millisecond, false)
+		tt.Frame()
+		if app.island.noticeText != "Copied ripgrep" {
+			t.Fatalf("expected timed notice active, got %q", app.island.noticeText)
+		}
+
+		// Focus the collapsed island pill via Tab so notice timer pauses.
+		noticeLabel := app.snap.Meta.Hostname + " status island — Copied ripgrep"
+		tabUntilFocused(t, tt, noticeLabel, 30)
+		tt.Frame()
+		if !app.island.noticePaused {
+			t.Fatalf("expected focused island pill to pause notice timer")
+		}
+
+		// Advance well past 1.8s while focused: notice must remain open.
+		tt.Advance(5 * time.Second)
+		if app.island.noticeText != "Copied ripgrep" {
+			t.Fatalf("expected paused notice to remain open while focused, got %q", app.island.noticeText)
+		}
+
+		// Move focus away from the island pill: timer resumes and expires.
+		tt.Key(0, ui.KeyTab)
+		tt.Frame()
+		if app.island.noticePaused {
+			t.Fatalf("expected blurred island pill to resume notice timer")
+		}
+		tt.Advance(2500 * time.Millisecond)
+		if app.island.noticeText != "" {
+			t.Fatalf("expected resumed notice to expire after remaining duration, got %q", app.island.noticeText)
+		}
+	})
+
+	t.Run("keep-notices-open-preference", func(t *testing.T) {
+		app := mustTestApp(t)
+		app.keepNoticesOpen = true
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		// Trigger a copy notice via detail sheet.
+		pkg := app.snap.Sections[0].Items[0]
+		app.selectedPkg = &pkg
+		app.sheetOpenAt = tt.Now()
+		tt.Frame()
+		if err := tt.Click(app.t("detail.copyName", nil)); err != nil {
+			t.Fatalf("click copy name: %v", err)
+		}
+		if app.island.noticeText == "" || !app.island.noticePersistent {
+			t.Fatalf("expected KeepNoticesOpen to make copy notice persistent, got text=%q persistent=%v",
+				app.island.noticeText, app.island.noticePersistent)
+		}
+		tt.Advance(6 * time.Second)
+		if app.island.noticeText == "" {
+			t.Fatalf("expected persistent notice under KeepNoticesOpen to survive 6s")
+		}
+	})
+}

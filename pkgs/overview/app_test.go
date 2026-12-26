@@ -809,3 +809,200 @@ func TestEvalFlakeSnapshotCachePermissions(t *testing.T) {
 		t.Fatalf("cache file mode after refresh = %04o, want 0600", got)
 	}
 }
+
+func TestRefreshErrorBannerIslandRecoveryAndAsyncNotices(t *testing.T) {
+	t.Run("startup-failure-banner-dismiss-copy-and-retry", func(t *testing.T) {
+		app := mustTestApp(t)
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		fullErr := "exit status 1: error: syntax error, unexpected ';'\n  at /etc/nixos/flake.nix:42:10\n  line 3 detail\n  line 4 detail"
+		done := make(chan struct{}, 2)
+		shouldFail := true
+		updated := *app.snap
+		updated.Meta.PackageCount = app.snap.Meta.PackageCount + 1
+
+		app.refreshFunc = func(ctx context.Context) (*Snapshot, error) {
+			if shouldFail {
+				return nil, fmt.Errorf("%s", fullErr)
+			}
+			return &updated, nil
+		}
+		app.onRefreshDone = func() {
+			done <- struct{}{}
+		}
+
+		// Silent startup refresh fails: inline banner appears, collapsed pill stays quiet (no notice),
+		// but island exposes error state in its accessible label.
+		app.triggerRefresh(nil, true)
+		waitDone(t, done, 2*time.Second, "startup refresh failure")
+		tt.Frame()
+
+		if app.refreshErr != fullErr {
+			t.Fatalf("expected refreshErr=%q, got %q", fullErr, app.refreshErr)
+		}
+		if app.island.noticeText != "" {
+			t.Fatalf("silent startup failure should not flash collapsed pill, got noticeText=%q", app.island.noticeText)
+		}
+		if !tt.HasText(app.t("error.refreshTitle", nil)) {
+			t.Fatalf("expected inline error banner title on startup failure")
+		}
+		if !tt.HasText(app.t("error.staleSnapshot", nil)) {
+			t.Fatalf("expected stale snapshot note in inline error banner")
+		}
+
+		// Error state must not block browsing or switching to Settings; banner stays visible in Settings too.
+		if err := tt.Click(app.t("nav.settings", nil)); err != nil {
+			t.Fatalf("click settings tab while error active: %v", err)
+		}
+		if !tt.HasText(app.t("error.refreshTitle", nil)) {
+			t.Fatalf("expected inline error banner visible in Settings view")
+		}
+		if err := tt.Click(app.t("nav.installed", nil)); err != nil {
+			t.Fatalf("click installed tab while error active: %v", err)
+		}
+
+		// Copy error copies the full untruncated error text.
+		if err := tt.Click(app.t("error.copy", nil)); err != nil {
+			t.Fatalf("click banner copy error: %v", err)
+		}
+		if got := tt.Clipboard(); got != fullErr {
+			t.Fatalf("clipboard = %q, want full error %q", got, fullErr)
+		}
+		// Let copy notice expire before checking island error label.
+		tt.Advance(2500 * time.Millisecond)
+
+		// Dismiss inline banner: banner hides while island retains error state.
+		if err := tt.Click(app.t("error.dismiss", nil)); err != nil {
+			t.Fatalf("click banner dismiss: %v", err)
+		}
+		if !app.refreshErrDismissed {
+			t.Fatalf("expected refreshErrDismissed=true after clicking Dismiss")
+		}
+		if tt.HasText(app.t("error.refreshTitle", nil)) {
+			t.Fatalf("expected inline error banner hidden after Dismiss")
+		}
+
+		// Expand Caramel Island via its error-state label and verify error details + retry.
+		errIslandLabel := app.snap.Meta.Hostname + " status island — " + app.t("island.refreshFailed", nil)
+		if err := tt.Click(errIslandLabel); err != nil {
+			t.Fatalf("click island with error indicator %q: %v", errIslandLabel, err)
+		}
+		if !app.island.expanded {
+			t.Fatalf("expected island expanded")
+		}
+		if !tt.HasText(app.t("island.refreshErrorTitle", nil)) {
+			t.Fatalf("expected error title inside expanded Caramel Island")
+		}
+		if app.island.Height() <= 168 {
+			t.Fatalf("expected expanded Caramel Island height > 168 when showing error, got %.1f", app.island.Height())
+		}
+
+		// Retry from expanded island succeeds and clears all error indicators.
+		shouldFail = false
+		if err := tt.Click(app.t("island.retryRefresh", nil)); err != nil {
+			t.Fatalf("click island retry: %v", err)
+		}
+		waitDone(t, done, 2*time.Second, "retry refresh success")
+		tt.Frame()
+
+		if app.refreshErr != "" || app.refreshErrDismissed {
+			t.Fatalf("expected refreshErr cleared after retry, got err=%q dismissed=%v", app.refreshErr, app.refreshErrDismissed)
+		}
+		if app.snap.Meta.PackageCount != updated.Meta.PackageCount {
+			t.Fatalf("expected snapshot updated after retry, got count=%d", app.snap.Meta.PackageCount)
+		}
+		if tt.HasText(app.t("island.refreshErrorTitle", nil)) {
+			t.Fatalf("expected island error card cleared after successful retry")
+		}
+	})
+
+	t.Run("async-manual-refresh-queues-notice-resizes-and-auto-dismisses", func(t *testing.T) {
+		app := mustTestApp(t)
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		gate := make(chan struct{})
+		done := make(chan struct{}, 1)
+		updated := *app.snap
+		updated.Meta.PackageCount = app.snap.Meta.PackageCount + 2
+
+		app.refreshFunc = func(ctx context.Context) (*Snapshot, error) {
+			<-gate
+			return &updated, nil
+		}
+		app.onRefreshDone = func() {
+			done <- struct{}{}
+		}
+
+		// Trigger manual refresh via toolbar button.
+		if err := tt.Click(app.t("toolbar.refresh", nil)); err != nil {
+			t.Fatalf("click toolbar refresh: %v", err)
+		}
+		if !app.refreshing {
+			t.Fatalf("expected app.refreshing=true while in flight")
+		}
+
+		// Open island while refreshing and verify busy label is shown.
+		busyLabel := app.snap.Meta.Hostname + " status island — " + app.t("toolbar.refreshing", nil)
+		if err := tt.Click(busyLabel); err != nil {
+			t.Fatalf("click busy island: %v", err)
+		}
+		if !tt.HasText(app.t("toolbar.refreshing", nil)) {
+			t.Fatalf("expected expanded island to display toolbar.refreshing while busy")
+		}
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+		// Move focus away from the collapsed island pill (Escape restores focus to it,
+		// which intentionally pauses timed notices under WCAG 2.2 Technique G4).
+		tt.ClickAt(20, 400)
+
+		// Complete refresh and verify queued notice resizes pill and expires automatically.
+		close(gate)
+		waitDone(t, done, 2*time.Second, "manual refresh completion")
+		tt.Frame()
+
+		wantNotice := app.t("island.refreshDone", map[string]any{"count": updated.Meta.PackageCount})
+		if app.island.noticeText != wantNotice {
+			t.Fatalf("expected drained notice %q, got %q", wantNotice, app.island.noticeText)
+		}
+		if app.island.Width() < 190 {
+			t.Fatalf("expected collapsed pill resized to fit notice, got width=%.1f", app.island.Width())
+		}
+
+		// Advance past 2200ms timeout without extra user input: notice clears automatically.
+		tt.Advance(2600 * time.Millisecond)
+		if app.island.noticeText != "" {
+			t.Fatalf("expected refreshDone notice to auto-dismiss after timeout, got %q", app.island.noticeText)
+		}
+	})
+
+	t.Run("error-banner-and-island-no-overflow-narrow-and-dark", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			w, h int
+			dark ThemeMode
+		}{
+			{"narrow-light", 760, 900, ThemeLight},
+			{"wide-dark", 1440, 960, ThemeDark},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				app := mustTestApp(t)
+				app.themeMode = tc.dark
+				app.refreshErr = "nix eval failed: attribute 'foo' missing in /etc/nixos/flake.nix"
+				tt := newReducedMotionTester(app, tc.w, tc.h)
+
+				if !tt.HasText(app.t("error.refreshTitle", nil)) {
+					t.Fatalf("%s: missing inline error banner", tc.name)
+				}
+				for _, a := range tt.AccessAll() {
+					if a.Bounds.W <= 0 || a.Bounds.H <= 0 {
+						continue
+					}
+					if a.Bounds.X+a.Bounds.W > float32(tc.w)+2 {
+						t.Errorf("%s: element %q overflows right edge: x=%.1f w=%.1f (win=%d)",
+							tc.name, a.Name, a.Bounds.X, a.Bounds.W, tc.w)
+					}
+				}
+			})
+		}
+	})
+}
