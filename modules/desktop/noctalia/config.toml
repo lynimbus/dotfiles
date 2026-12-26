@@ -63,87 +63,12 @@ enable_ddcutil = false
 [desktop_widgets]
 enabled = true
 schema_version = 2
-widget_order = [
-    "m3_cookie_clock",
-    "m3_lyrics",
-    "m3_resources",
-    "m3_calendar",
-    "m3_user_card",
-    "m3_visualizer",
-]
+widget_order = ["m3_visualizer"]
 
 [desktop_widgets.grid]
 cell_size = 16
 major_interval = 4
 visible = false
-
-[desktop_widgets.widget.m3_cookie_clock]
-box_height = 0.0
-box_width = 0.0
-cx = 172.0
-cy = 113.0
-output = "eDP-1"
-rotation = 0.0
-type = "lynimbus/m3-expressive:cookie_clock"
-
-[desktop_widgets.widget.m3_cookie_clock.settings]
-background = false
-
-[desktop_widgets.widget.m3_lyrics]
-box_height = 0.0
-box_width = 0.0
-cx = 731.0
-cy = 798.0
-output = "eDP-1"
-rotation = 0.0
-type = "noctalia/lyrics:desktop"
-
-[desktop_widgets.widget.m3_lyrics.settings]
-active_color = "primary"
-background = false
-color = "on_surface"
-font_size = 16
-hide_when_idle = true
-hide_when_no_media = true
-line_count = 3
-shadow = true
-width = 520
-
-[desktop_widgets.widget.m3_resources]
-box_height = 0.0
-box_width = 0.0
-cx = 172.0
-cy = 842.0
-output = "eDP-1"
-rotation = 0.0
-type = "lynimbus/m3-expressive:resources"
-
-[desktop_widgets.widget.m3_resources.settings]
-background = false
-
-[desktop_widgets.widget.m3_calendar]
-box_height = 0.0
-box_width = 0.0
-cx = 1290.0
-cy = 113.0
-output = "eDP-1"
-rotation = 0.0
-type = "lynimbus/m3-expressive:calendar"
-
-[desktop_widgets.widget.m3_calendar.settings]
-background = false
-
-[desktop_widgets.widget.m3_user_card]
-box_height = 0.0
-box_width = 0.0
-cx = 1290.0
-cy = 842.0
-output = "eDP-1"
-rotation = 0.0
-type = "lynimbus/m3-expressive:user_card"
-
-[desktop_widgets.widget.m3_user_card.settings]
-background = false
 
 [desktop_widgets.widget.m3_visualizer]
 box_height = 56.0
@@ -248,11 +173,7 @@ mpv_options = "no-config profile=fast load-scripts=no no-save-position-on-quit n
 video_directory = "~/.local/share/noctalia/wallpapers"
 
 [plugins]
-enabled = [
-    "lynimbus/m3-expressive",
-    "noctalia/lyrics",
-    "noctalia/mpvpaper",
-]
+enabled = ["noctalia/mpvpaper"]
 
 [shell]
 button_borders = false

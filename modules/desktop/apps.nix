@@ -2,6 +2,7 @@
   inputs,
   lib,
   pkgs,
+  pkgsStable,
   username,
   ...
 }:
@@ -11,8 +12,14 @@
     inputs.linuxqq-wayland-fix.nixosModules.default
   ];
 
-  # Installs qq itself (programs.linuxqq-wayland-fix.qq defaults to pkgs.qq).
-  programs.linuxqq-wayland-fix.enable = true;
+  # nixos-unstable bumped nettle's soname past what QQ's prebuilt
+  # avsdk/librtmp.so links against (libhogweed.so.6 / libnettle.so.8).
+  programs.linuxqq-wayland-fix = {
+    enable = true;
+    qq = pkgs.qq.overrideAttrs (old: {
+      buildInputs = (old.buildInputs or [ ]) ++ [ pkgsStable.nettle ];
+    });
+  };
 
   # Installs pkgs.todesk (unfree, allowed globally in flake.nix) and registers
   # todeskd.service; clear wantedBy so the daemon stays stopped at boot and runs
