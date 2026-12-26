@@ -29,15 +29,14 @@
       "locked": {
         "lastModified": 1798191356,
         "narHash": "sha256-ba672G1Uk81PrI5d/W9e+QO1Nv538y3luSpiEmKLPjQ=",
-        "owner": "lynimbus",
-        "repo": "alma.nix",
         "rev": "92953e5219774f74d9316f7c313b153952916992",
-        "type": "github"
+        "revCount": 30,
+        "type": "git",
+        "url": "https://github.com/lynimbus/alma.nix"
       },
       "original": {
-        "owner": "lynimbus",
-        "repo": "alma.nix",
-        "type": "github"
+        "type": "git",
+        "url": "https://github.com/lynimbus/alma.nix"
       }
     },
     "flake-compat": {
