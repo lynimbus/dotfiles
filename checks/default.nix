@@ -24,21 +24,35 @@ let
       helpers
       ;
   };
+
+  nixSrc = lib.fileset.toSource {
+    root = ../.;
+    fileset = lib.fileset.fileFilter (file: file.hasExt "nix") ../.;
+  };
+
+  shSrc = lib.fileset.toSource {
+    root = ../.;
+    fileset = lib.fileset.unions [
+      (lib.fileset.fileFilter (file: file.hasExt "sh") ../scripts)
+      (lib.fileset.fileFilter (file: file.hasExt "sh") ../pkgs)
+      (lib.fileset.fileFilter (file: file.hasExt "sh") ../modules)
+    ];
+  };
 in
 {
   formatting = pkgs.runCommandLocal "check-formatting" { nativeBuildInputs = [ pkgs.nixfmt ]; } ''
-    find ${self} -name '*.nix' -print0 | xargs -0 nixfmt --check
+    find ${nixSrc} -name '*.nix' -print0 | xargs -0 nixfmt --check
     touch $out
   '';
 
   deadnix = pkgs.runCommandLocal "check-deadnix" { nativeBuildInputs = [ pkgs.deadnix ]; } ''
-    deadnix --fail ${self}
+    deadnix --fail ${nixSrc}
     touch $out
   '';
 
   shellcheck = pkgs.runCommandLocal "check-shellcheck" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
-    cd ${self}
-    find scripts pkgs modules -name '*.sh' -print0 | xargs -0 shellcheck
+    cd ${shSrc}
+    find . -type f -name '*.sh' -print0 | xargs -0 -r shellcheck
     touch $out
   '';
 
