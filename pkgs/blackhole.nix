@@ -13,7 +13,7 @@
   procps,
   util-linux,
   # Upstream tags no release, so the commit is the version and nix-update has
-  # nothing to enumerate: this file declares no passthru.bump, rev/version/hash
+  # nothing to enumerate: this file sets passthru.bump = null, rev/version/hash
   # move together by hand.
   #
   # Blackhole is a Bash launcher, not a built program. It resolves ROOT_DIR as
@@ -83,6 +83,8 @@ stdenv.mkDerivation {
 
     runHook postInstall
   '';
+
+  passthru.bump = null;
 
   meta = {
     description = "Run Claude Code in a Linux container with only the current project mounted";
