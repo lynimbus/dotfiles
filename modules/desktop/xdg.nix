@@ -20,7 +20,15 @@ in
 
   xdg.portal = {
     xdgOpenUsePortal = true;
-    extraPortals = [ pkgs.xdg-desktop-portal-gtk ];
+    extraPortals = [
+      pkgs.xdg-desktop-portal-gtk
+      pkgs.xdg-desktop-portal-umbriel-inhibit
+    ];
+    # Route Inhibit through the dedicated Umbriel backend first and fall back
+    # to GTK so combined SUSPEND | IDLE requests do not fail under Umbriel.
+    config = {
+      umbriel."org.freedesktop.impl.portal.Inhibit" = lib.mkForce "umbriel-inhibit;gtk";
+    };
   };
 
   systemd.user.services.xdg-desktop-portal = {

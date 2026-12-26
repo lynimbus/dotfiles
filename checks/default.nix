@@ -63,4 +63,5 @@ in
 
   overview = pkgs.overview;
   fcitx5-hymt-translate = pkgs.fcitx5-hymt-translate;
+  xdg-desktop-portal-umbriel-inhibit = pkgs.xdg-desktop-portal-umbriel-inhibit;
 }
