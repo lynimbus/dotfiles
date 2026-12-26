@@ -53,6 +53,10 @@
     "copyName": "Copy name",
     "copyVersion": "Copy version",
     "filterSection": "View scenario",
+    "nixSnippets": "Nix snippets",
+    "copyNixShell": "Copy nix-shell",
+    "copyNixAttr": "Copy Nix attr",
+    "copyModulePath": "Copy module path",
     "close": "Done"
   },
   "menu": {

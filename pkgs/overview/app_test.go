@@ -198,39 +198,174 @@ func TestSearchFilterSettingsAndLanguageSwitch(t *testing.T) {
 }
 
 func TestDetailSheet(t *testing.T) {
-	app := mustTestApp(t)
-	tt := ui.NewTester(app.view, 1280, 900)
+	strPtr := func(s string) *string { return &s }
 
-	// Open a package detail sheet directly and verify pop animation settles.
-	pkg := app.snap.Sections[0].Items[0]
-	app.selectedPkg = &pkg
-	app.sheetOpenAt = tt.Now()
-	tt.Frame()
-	tt.Advance(800 * time.Millisecond)
+	t.Run("nixpkgs-package-actions-and-snippets", func(t *testing.T) {
+		app := mustTestApp(t)
+		tt := ui.NewTester(app.view, 1280, 900)
 
-	if !tt.HasText(pkg.Pname) {
-		t.Fatalf("detail sheet missing package name %q", pkg.Pname)
-	}
-	if err := tt.Click(app.t("detail.copyName", nil)); err != nil {
-		t.Fatalf("click copy name: %v", err)
-	}
-	if got := tt.Clipboard(); got != pkg.Pname {
-		t.Fatalf("clipboard expected %q, got %q", pkg.Pname, got)
-	}
-	if hp := strVal(pkg.Homepage); hp != "" {
-		if err := tt.Click(app.t("detail.openHomepage", nil)); err != nil {
-			t.Fatalf("click open homepage: %v", err)
+		// Find a nixpkgs package with a non-empty version and section.
+		var pkg Package
+		found := false
+		for _, sec := range app.snap.Sections {
+			for _, p := range sec.Items {
+				if !p.Local && strVal(p.Version) != "" && p.Section != "" {
+					pkg = p
+					found = true
+					break
+				}
+			}
+			if found {
+				break
+			}
 		}
-		if !slices.Contains(tt.OpenedURLs(), hp) {
-			t.Fatalf("expected opened URL %q, got %v", hp, tt.OpenedURLs())
+		if !found {
+			t.Fatalf("no nixpkgs package with version and section found in snapshot")
 		}
-	}
 
-	// Escape closes the detail sheet.
-	tt.Key(0, ui.KeyEscape)
-	if app.selectedPkg != nil {
-		t.Fatalf("expected Escape to close detail sheet")
-	}
+		app.selectedPkg = &pkg
+		app.sheetOpenAt = tt.Now()
+		app.mainScroll.Y = 240
+		tt.Frame()
+		tt.Advance(800 * time.Millisecond)
+
+		if !tt.HasText(pkg.Pname) {
+			t.Fatalf("detail sheet missing package name %q", pkg.Pname)
+		}
+		if err := tt.Click(app.t("detail.copyName", nil)); err != nil {
+			t.Fatalf("click copy name: %v", err)
+		}
+		if got := tt.Clipboard(); got != pkg.Pname {
+			t.Fatalf("clipboard expected %q, got %q", pkg.Pname, got)
+		}
+		if err := tt.Click(app.t("detail.copyVersion", nil)); err != nil {
+			t.Fatalf("click copy version: %v", err)
+		}
+		wantVer := pkg.Pname + " " + strVal(pkg.Version)
+		if got := tt.Clipboard(); got != wantVer {
+			t.Fatalf("copyVersion clipboard expected %q, got %q", wantVer, got)
+		}
+
+		// Nixpkgs snippets: nix-shell -p <pname> and pkgs.<pname>.
+		wantShell := "nix-shell -p " + pkg.Pname
+		wantAttr := "pkgs." + pkg.Pname
+		if !tt.HasText(wantShell) || !tt.HasText(wantAttr) {
+			t.Fatalf("expected nixpkgs snippets %q and %q in detail sheet", wantShell, wantAttr)
+		}
+		if err := tt.Click(app.t("detail.copyNixShell", nil)); err != nil {
+			t.Fatalf("click copyNixShell: %v", err)
+		}
+		if got := tt.Clipboard(); got != wantShell {
+			t.Fatalf("copyNixShell clipboard expected %q, got %q", wantShell, got)
+		}
+		if err := tt.Click(app.t("detail.copyNixAttr", nil)); err != nil {
+			t.Fatalf("click copyNixAttr: %v", err)
+		}
+		if got := tt.Clipboard(); got != wantAttr {
+			t.Fatalf("copyNixAttr clipboard expected %q, got %q", wantAttr, got)
+		}
+
+		if hp := strVal(pkg.Homepage); hp != "" {
+			if err := tt.Click(app.t("detail.openHomepage", nil)); err != nil {
+				t.Fatalf("click open homepage: %v", err)
+			}
+			if !slices.Contains(tt.OpenedURLs(), hp) {
+				t.Fatalf("expected opened URL %q, got %v", hp, tt.OpenedURLs())
+			}
+		}
+
+		// Filter section switches to overview, sets sectionID, resets scroll, and closes sheet.
+		app.viewMode = viewSettings
+		tt.Frame()
+		if err := tt.Click(app.t("detail.filterSection", nil)); err != nil {
+			t.Fatalf("click filterSection: %v", err)
+		}
+		if app.selectedPkg != nil {
+			t.Fatalf("expected filterSection to close detail sheet")
+		}
+		if app.viewMode != viewOverview || app.sectionID != pkg.Section || app.mainScroll.Y != 0 {
+			t.Fatalf("expected viewOverview, sectionID=%q, mainScroll.Y=0; got view=%v section=%q scroll=%.1f",
+				pkg.Section, app.viewMode, app.sectionID, app.mainScroll.Y)
+		}
+
+		// Escape closes the detail sheet.
+		app.selectedPkg = &pkg
+		app.sheetOpenAt = tt.Now()
+		tt.Frame()
+		tt.Key(0, ui.KeyEscape)
+		if app.selectedPkg != nil {
+			t.Fatalf("expected Escape to close detail sheet")
+		}
+	})
+
+	t.Run("local-package-and-empty-fields", func(t *testing.T) {
+		app := mustTestApp(t)
+		tt := newReducedMotionTester(app, 760, 900)
+
+		// Local package with module path and empty version.
+		localWithMod := Package{
+			Pname:       "local-tool",
+			Description: strPtr("Local repo tool"),
+			Local:       true,
+			Section:     "dev",
+			Module:      strPtr("modules/dev/local-tool.nix"),
+		}
+		app.selectedPkg = &localWithMod
+		app.sheetOpenAt = tt.Now()
+		tt.Frame()
+
+		// Empty version must omit detail.copyVersion.
+		if _, ok := tt.Access(app.t("detail.copyVersion", nil)); ok {
+			t.Fatalf("expected detail.copyVersion to be omitted when Version is nil/empty")
+		}
+		// Local package must not render nix-shell snippet.
+		if _, ok := tt.Access(app.t("detail.copyNixShell", nil)); ok {
+			t.Fatalf("expected copyNixShell to be omitted for local packages")
+		}
+		// Module path and pkgs.<pname> snippets copy cleanly.
+		if err := tt.Click(app.t("detail.copyModulePath", nil)); err != nil {
+			t.Fatalf("click copyModulePath: %v", err)
+		}
+		if got := tt.Clipboard(); got != "modules/dev/local-tool.nix" {
+			t.Fatalf("copyModulePath clipboard expected %q, got %q", "modules/dev/local-tool.nix", got)
+		}
+		if err := tt.Click(app.t("detail.copyNixAttr", nil)); err != nil {
+			t.Fatalf("click copyNixAttr: %v", err)
+		}
+		if got := tt.Clipboard(); got != "pkgs.local-tool" {
+			t.Fatalf("copyNixAttr clipboard expected %q, got %q", "pkgs.local-tool", got)
+		}
+
+		// Narrow 760px viewport must have zero horizontal overflow.
+		for _, a := range tt.AccessAll() {
+			if a.Bounds.W <= 0 || a.Bounds.H <= 0 {
+				continue
+			}
+			if a.Bounds.X+a.Bounds.W > 760+2 {
+				t.Errorf("narrow detail sheet element %q overflows right edge: x=%.1f w=%.1f (win=760)",
+					a.Name, a.Bounds.X, a.Bounds.W)
+			}
+		}
+
+		// Local package without module omits copyModulePath.
+		localNoMod := Package{
+			Pname:       "local-no-mod",
+			Description: strPtr("Local tool without module"),
+			Local:       true,
+			Section:     "dev",
+		}
+		app.selectedPkg = &localNoMod
+		tt.Frame()
+		if _, ok := tt.Access(app.t("detail.copyModulePath", nil)); ok {
+			t.Fatalf("expected copyModulePath to be omitted when Module is nil/empty")
+		}
+		if err := tt.Click(app.t("detail.copyNixAttr", nil)); err != nil {
+			t.Fatalf("click copyNixAttr on local-no-mod: %v", err)
+		}
+		if got := tt.Clipboard(); got != "pkgs.local-no-mod" {
+			t.Fatalf("copyNixAttr clipboard expected %q, got %q", "pkgs.local-no-mod", got)
+		}
+	})
 }
 
 func TestThemeContextMenuAndFishCodeBlock(t *testing.T) {

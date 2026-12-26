@@ -677,8 +677,21 @@ func (a *OverviewApp) view(c *ui.Context) {
 	}
 
 	// Keyboard shortcuts.
+	overlayOpen := a.menuPkg != nil || a.selectedPkg != nil || a.island.expanded
 	if c.Shortcut(ui.Cmd, ui.KeyF) {
 		a.searchHandle.Focus(c)
+	}
+	if !overlayOpen && (c.Shortcut(ui.Ctrl, ui.KeyK) || c.Shortcut(ui.Cmd, ui.KeyK) || (!c.FocusTakesText() && c.Shortcut(0, ui.KeySlash))) {
+		a.searchHandle.Focus(c)
+	}
+	if a.viewMode == viewOverview && !overlayOpen && !c.FocusTakesText() {
+		if c.Shortcut(0, ui.KeyJ) {
+			sections, _ := a.filteredSections()
+			a.overlayFocus.stepPackageFocus(c, sections, 1)
+		} else if c.Shortcut(0, ui.KeyK) {
+			sections, _ := a.filteredSections()
+			a.overlayFocus.stepPackageFocus(c, sections, -1)
+		}
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyR) {
 		a.triggerRefresh(c, false)
@@ -1068,6 +1081,10 @@ func (a *OverviewApp) buildTopBar(c *ui.Context, pal Palette, narrow bool) {
 					Label(a.t("search.placeholder", nil)).
 					Grow(1).MinWidth(160).MaxWidth(520).Radius(14)
 				sf.Bind(&a.searchHandle)
+				if sf.Submitted() && a.viewMode == viewOverview {
+					sections, _ := a.filteredSections()
+					a.overlayFocus.focusFirstPackage(c, sections)
+				}
 
 				ui.Spacer(c)
 
@@ -2021,6 +2038,43 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 	})
 }
 
+type nixSnippet struct {
+	key     string
+	label   string
+	command string
+}
+
+func (a *OverviewApp) packageNixSnippets(pkg Package) []nixSnippet {
+	var snippets []nixSnippet
+	if pkg.Local {
+		if mod := strVal(pkg.Module); mod != "" {
+			snippets = append(snippets, nixSnippet{
+				key:     "module",
+				label:   a.t("detail.copyModulePath", nil),
+				command: mod,
+			})
+		}
+		snippets = append(snippets, nixSnippet{
+			key:     "attr",
+			label:   a.t("detail.copyNixAttr", nil),
+			command: "pkgs." + pkg.Pname,
+		})
+		return snippets
+	}
+	return []nixSnippet{
+		{
+			key:     "shell",
+			label:   a.t("detail.copyNixShell", nil),
+			command: "nix-shell -p " + pkg.Pname,
+		},
+		{
+			key:     "attr",
+			label:   a.t("detail.copyNixAttr", nil),
+			command: "pkgs." + pkg.Pname,
+		},
+	}
+}
+
 // buildDetailSheet renders the Package Detail Sheet with Caramel Pudding's
 // `cp-pop` 580ms elastic pop-up entrance.
 func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32) {
@@ -2100,8 +2154,50 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 					metaRow(a.t("detail.homepage", nil), strVal(pkg.Homepage))
 				})
 
+				// Copyable Nix snippets
+				if snippets := a.packageNixSnippets(pkg); len(snippets) > 0 {
+					ui.Column(c).Gap(8).Children(func() {
+						ui.Text(c, a.t("detail.nixSnippets", nil)).FontSize(12).FontWeight(700).TextColor(pal.Mute)
+						for _, snip := range snippets {
+							s := snip
+							ui.Row(c.Key("sheet-snip-"+s.key)).Padding(8, 12).Gap(10).Radius(14).
+								Background(pal.Bg).Border(1, pal.Line).AlignItems(ui.Center).
+								Children(func() {
+									ui.Text(c, s.command).Font("monospace").FontSize(12).
+										TextColor(pal.Ink).Grow(1).Shrink(1).MinWidth(0).Selectable()
+									btn := a.tinyChipButton(c.Key("sheet-snip-copy-"+s.key), pal, s.label, false)
+									if btn.Clicked() {
+										a.copyAndFlash(c, s.command)
+									}
+								})
+						}
+					})
+				}
+
+				// Secondary detail actions (version copy & scenario filter)
+				ver := strVal(pkg.Version)
+				if ver != "" || pkg.Section != "" {
+					ui.Row(c).Gap(8).Wrap().Children(func() {
+						if ver != "" {
+							verBtn := a.tinyChipButton(c.Key("sheet-copy-ver"), pal, a.t("detail.copyVersion", nil), false)
+							if verBtn.Clicked() {
+								a.copyAndFlash(c, pkg.Pname+" "+ver)
+							}
+						}
+						if pkg.Section != "" {
+							secBtn := a.tinyChipButton(c.Key("sheet-filter-sec"), pal, a.t("detail.filterSection", nil), false)
+							if secBtn.Clicked() {
+								a.viewMode = viewOverview
+								a.sectionID = pkg.Section
+								a.mainScroll.Y = 0
+								a.closeDetailSheet(c)
+							}
+						}
+					})
+				}
+
 				// Big tactile action buttons (Pudding tier!)
-				ui.Row(c).Gap(10).Children(func() {
+				ui.Row(c).Gap(10).Wrap().Children(func() {
 					hp := strVal(pkg.Homepage)
 					hasHomepage := isSafeHomepageURL(hp)
 					if hasHomepage {
