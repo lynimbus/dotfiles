@@ -17,6 +17,7 @@ build:
 
 update:
     #!/usr/bin/env bash
+    set -euo pipefail
     . scripts/lib.sh
     github_token
     nix flake update

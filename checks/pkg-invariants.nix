@@ -14,6 +14,35 @@ let
     "--bump-app-manifest="
   ];
 
+  isFetchUrlDrv = d: builtins.isAttrs d && (d ? url) && !(d ? rev) && !(d ? tag);
+
+  customDepAttrs =
+    flags:
+    let
+      len = builtins.length flags;
+    in
+    builtins.concatLists (
+      lib.imap0 (
+        i: flag:
+        if lib.hasPrefix "--custom-dep=" flag then
+          let
+            attr = lib.removePrefix "--custom-dep=" flag;
+          in
+          lib.optional (attr != "") attr
+        else if flag == "--custom-dep" && i + 1 < len then
+          [ (builtins.elemAt flags (i + 1)) ]
+        else
+          [ ]
+      ) flags
+    );
+
+  resolveCustomDep =
+    drv: attr:
+    let
+      path = lib.splitString "." attr;
+    in
+    lib.attrByPath path (lib.attrByPath path null (drv.passthru or { })) drv;
+
   invariantFailures = builtins.concatMap (
     name:
     let
@@ -27,8 +56,12 @@ let
         && !(builtins.any (prefix: lib.hasPrefix prefix flag) knownBumpPrefixes)
       ) bumpList;
       hasAppManifest = builtins.any (lib.hasPrefix "--bump-app-manifest=") bumpList;
-      src = drv.src or null;
-      isFetchUrl = src != null && (src ? url) && !(src ? rev) && !(src ? tag);
+      isFetchUrl = isFetchUrlDrv (drv.src or null);
+      hasFetchUrlCustomDep =
+        isFetchUrlDrv (drv.passthru.tarball or null)
+        || builtins.any (attr: isFetchUrlDrv (resolveCustomDep drv attr)) (customDepAttrs bumpList);
+      hasInstallCheck = (drv.doInstallCheck or false) == true;
+      requiresBuild = isFetchUrl || hasFetchUrlCustomDep || hasInstallCheck;
       pos = (drv.meta or { }).position or "";
       srcPos = builtins.unsafeGetAttrPos "src" drv;
       expectedFile = "/pkgs/${name}.nix";
@@ -56,8 +89,8 @@ let
       bump != null && srcPos != null && !(lib.hasSuffix expectedFile srcPos.file)
     ) "${name}: src position (${srcPos.file}) must point into pkgs/${name}.nix for nix-update"
     ++ lib.optional (
-      bump != null && bumpValidList && isFetchUrl && !(builtins.elem "--build" bumpList)
-    ) "${name}: fetchurl package with passthru.bump must include \"--build\""
+      bump != null && bumpValidList && requiresBuild && !(builtins.elem "--build" bumpList)
+    ) "${name}: fetchurl or doInstallCheck package with passthru.bump must include \"--build\""
   ) (builtins.attrNames pkgDerivations);
 in
 helpers.mkFailureCheck "check-pkg-invariants" [
