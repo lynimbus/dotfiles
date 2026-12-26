@@ -102,7 +102,8 @@ let
     )
   ) pkgsNixFiles;
 
-  # 5. Every *.toml file must parse as valid TOML (catches duplicate keys / syntax errors).
+  # 5. Every *.toml file must parse as valid TOML (catches duplicate keys / syntax errors),
+  # and Noctalia user templates with a post_hook must not set hook_async = false.
   tomlFiles = builtins.filter (filePath: lib.hasSuffix ".toml" (toString filePath)) allRepoFiles;
   tomlValid = builtins.all (
     filePath:
@@ -110,13 +111,26 @@ let
       builtins.deepSeq (builtins.fromTOML (builtins.readFile filePath)) true
     )
   ) tomlFiles;
+  noctaliaConfigPath = self + "/modules/desktop/noctalia/config.toml";
+  noctaliaConfig = builtins.fromTOML (builtins.readFile noctaliaConfigPath);
+  noctaliaUserTemplates = noctaliaConfig.theme.templates.user or { };
+  noctaliaPostHookFailures = builtins.concatMap (
+    name:
+    let
+      entry = noctaliaUserTemplates.${name};
+    in
+    lib.optional (
+      builtins.isAttrs entry && entry ? post_hook && (entry.hook_async or true) == false
+    ) "modules/desktop/noctalia/config.toml: ${name} post_hook must not set hook_async = false"
+  ) (builtins.attrNames noctaliaUserTemplates);
 
   hygieneFailures =
     forbiddenFileFailures
     ++ agentsMdFailures
     ++ scenarioFailures
     ++ hardcodedHomeFailures
-    ++ emptyMaintFailures;
+    ++ emptyMaintFailures
+    ++ noctaliaPostHookFailures;
 in
 assert moduleWiring.liveFilesForced;
 assert tomlValid;
