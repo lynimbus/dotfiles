@@ -1,6 +1,6 @@
 [Addon]
 Name=Hy-MT2 Translator
-Comment=Async local Chinese-to-English translator powered by Hy-MT2-1.8B and llama.cpp
+Comment=Live local translation while typing in Chinese
 Type=SharedLibrary
 Library=libhymttranslate
 Category=Module

@@ -21,7 +21,7 @@ capsule_opacity = 0.88
 capsule_padding = 10.0
 capsule_thickness = 0.9
 enabled = true
-font_family = "Rubik"
+font_family = "Inter"
 font_weight = 600
 margin_ends = 10
 margin_edge = 8
@@ -63,87 +63,12 @@ enable_ddcutil = false
 [desktop_widgets]
 enabled = true
 schema_version = 2
-widget_order = [
-    "m3_cookie_clock",
-    "m3_lyrics",
-    "m3_resources",
-    "m3_calendar",
-    "m3_user_card",
-    "m3_visualizer",
-]
+widget_order = ["m3_visualizer"]
 
 [desktop_widgets.grid]
 cell_size = 16
 major_interval = 4
 visible = false
-
-[desktop_widgets.widget.m3_cookie_clock]
-box_height = 0.0
-box_width = 0.0
-cx = 172.0
-cy = 113.0
-output = "eDP-1"
-rotation = 0.0
-type = "lynimbus/m3-expressive:cookie_clock"
-
-[desktop_widgets.widget.m3_cookie_clock.settings]
-background = false
-
-[desktop_widgets.widget.m3_lyrics]
-box_height = 0.0
-box_width = 0.0
-cx = 731.0
-cy = 798.0
-output = "eDP-1"
-rotation = 0.0
-type = "noctalia/lyrics:desktop"
-
-[desktop_widgets.widget.m3_lyrics.settings]
-active_color = "primary"
-background = false
-color = "on_surface"
-font_size = 16
-hide_when_idle = true
-hide_when_no_media = true
-line_count = 3
-shadow = true
-width = 520
-
-[desktop_widgets.widget.m3_resources]
-box_height = 0.0
-box_width = 0.0
-cx = 172.0
-cy = 842.0
-output = "eDP-1"
-rotation = 0.0
-type = "lynimbus/m3-expressive:resources"
-
-[desktop_widgets.widget.m3_resources.settings]
-background = false
-
-[desktop_widgets.widget.m3_calendar]
-box_height = 0.0
-box_width = 0.0
-cx = 1290.0
-cy = 113.0
-output = "eDP-1"
-rotation = 0.0
-type = "lynimbus/m3-expressive:calendar"
-
-[desktop_widgets.widget.m3_calendar.settings]
-background = false
-
-[desktop_widgets.widget.m3_user_card]
-box_height = 0.0
-box_width = 0.0
-cx = 1290.0
-cy = 842.0
-output = "eDP-1"
-rotation = 0.0
-type = "lynimbus/m3-expressive:user_card"
-
-[desktop_widgets.widget.m3_user_card.settings]
-background = false
 
 [desktop_widgets.widget.m3_visualizer]
 box_height = 56.0
@@ -248,17 +173,13 @@ mpv_options = "no-config profile=fast load-scripts=no no-save-position-on-quit n
 video_directory = "~/.local/share/noctalia/wallpapers"
 
 [plugins]
-enabled = [
-    "lynimbus/m3-expressive",
-    "noctalia/lyrics",
-    "noctalia/mpvpaper",
-]
+enabled = ["noctalia/mpvpaper"]
 
 [shell]
 button_borders = false
 card_borders = false
 corner_radius_scale = 1.5
-font_family = "Rubik"
+font_family = "Inter"
 input_borders = true
 polkit_agent = true
 popup_borders = true
@@ -316,7 +237,7 @@ pre_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk4-input.sh\" 
 index = 2
 input_path = "$XDG_CACHE_HOME/noctalia/umbriel-gtk/gtk4-extras-input.css"
 output_path = "$XDG_CONFIG_HOME/gtk-4.0/umbriel-extras.css"
-hook_async = false
+hook_async = true
 post_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk4-apply.sh\""
 
 [theme.templates.user.umbriel_gtk3]
@@ -330,14 +251,14 @@ pre_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk3-input.sh\" 
 index = 4
 input_path = "$XDG_CACHE_HOME/noctalia/umbriel-gtk/gtk3-extras-input.css"
 output_path = "$XDG_CONFIG_HOME/gtk-3.0/colors-extras.css"
-hook_async = false
+hook_async = true
 post_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/gtk3-apply.sh\""
 
 [theme.templates.user.umbriel_firefox_buttons]
 index = 5
 input_path = "$XDG_CACHE_HOME/noctalia/umbriel-gtk/firefox-buttons-input.css"
 output_path = "$XDG_CACHE_HOME/noctalia/umbriel-gtk/firefox-buttons.css"
-hook_async = false
+hook_async = true
 pre_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/firefox-input.sh\" > /dev/null"
 post_hook = "bash \"$HOME/.config/noctalia/templates/umbriel-gtk/firefox-apply.sh\""
 
@@ -355,7 +276,7 @@ output_path = "$XDG_DATA_HOME/fcitx5/themes/noctalia-mellow/highlight.svg"
 index = 8
 input_path = "~/.config/noctalia/templates/fcitx5-mellow/theme.conf"
 output_path = "$XDG_DATA_HOME/fcitx5/themes/noctalia-mellow/theme.conf"
-hook_async = false
+hook_async = true
 post_hook = "bash \"$HOME/.config/noctalia/templates/fcitx5-mellow/apply.sh\" && busctl --user --auto-start=no call org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1 ReloadAddonConfig s classicui >/dev/null 2>&1 || true"
 
 [widget.active_window]

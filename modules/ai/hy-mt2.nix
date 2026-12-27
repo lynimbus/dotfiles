@@ -1,11 +1,16 @@
-{ pkgs, username, ... }:
+{
+  pkgs,
+  pkgsStable,
+  username,
+  ...
+}:
 
 let
   hyMtServer = pkgs.writeShellApplication {
     name = "hy-mt2-server";
-    runtimeInputs = with pkgs; [
-      findutils
-      llama-cpp-vulkan
+    runtimeInputs = [
+      pkgs.findutils
+      pkgsStable.llama-cpp-vulkan
     ];
     text = ''
       cache_home="''${XDG_CACHE_HOME:-$HOME/.cache}"
@@ -42,7 +47,7 @@ in
 {
   home-manager.users.${username} = {
     home.packages = [
-      pkgs.llama-cpp-vulkan
+      pkgsStable.llama-cpp-vulkan
       hyMtServer
     ];
 
