@@ -172,6 +172,7 @@ buildGoModule (
         bump = [
           "--custom-dep"
           "tarball"
+          "--build"
         ];
       }
       // passthru;

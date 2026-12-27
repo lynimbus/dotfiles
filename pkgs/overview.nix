@@ -133,6 +133,8 @@ buildMyGoApp {
     runHook postInstallCheck
   '';
 
+  passthru.bump = null;
+
   meta = {
     description = "Native MyGo desktop app that inspects what this NixOS flake installs and configures";
     license = lib.licenses.mit;
