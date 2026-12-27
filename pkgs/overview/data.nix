@@ -9,6 +9,7 @@
 let
   flake = builtins.getFlake (toString ../..);
   repoSrc = toString flake;
+  nixpkgsSrc = toString flake.inputs.nixpkgs;
   hostName = builtins.head (builtins.attrNames flake.nixosConfigurations);
   nixos = flake.nixosConfigurations.${hostName};
   system = nixos.pkgs.stdenv.hostPlatform.system;
@@ -171,6 +172,47 @@ let
     else
       lib.findFirst (path: path != null) null (map firstIconInDir iconCandidates);
 
+  normalizePosition =
+    drv:
+    let
+      raw = (drv.meta or { }).position or null;
+      pos = if builtins.isString raw && raw != "" then raw else null;
+    in
+    if pos == null then
+      null
+    else if lib.hasPrefix (repoSrc + "/") pos then
+      lib.removePrefix (repoSrc + "/") pos
+    else if lib.hasPrefix (nixpkgsSrc + "/") pos then
+      lib.removePrefix (nixpkgsSrc + "/") pos
+    else
+      null;
+
+  findMainProgram =
+    drv:
+    let
+      raw = (drv.meta or { }).mainProgram or null;
+    in
+    if builtins.isString raw && raw != "" then raw else null;
+
+  findPrograms =
+    drv:
+    let
+      mainProg = findMainProgram drv;
+      binDrv = if builtins.isAttrs (drv.bin or null) then drv.bin else drv;
+      out = binDrv.outPath or drv.outPath or null;
+      binDir = if builtins.isString out && out != "" then out + "/bin" else null;
+      binEntries =
+        if binDir != null && builtins.pathExists (binDir + "/.") then
+          builtins.readDir binDir
+        else
+          { };
+      fromStore = builtins.attrNames (
+        lib.filterAttrs (name: kind: !lib.hasPrefix "." name && kind != "directory") binEntries
+      );
+      raw = if fromStore != [ ] then fromStore else lib.optional (mainProg != null) mainProg;
+    in
+    lib.unique (builtins.sort builtins.lessThan raw);
+
   pkgInfo =
     drv:
     let
@@ -197,6 +239,9 @@ let
       section = origin.scenario;
       module = origin.module;
       icon = findIcon drv;
+      position = normalizePosition drv;
+      mainProgram = findMainProgram drv;
+      programs = findPrograms drv;
     };
 
   # A package is reachable from more than one module (fish arrives with zoxide
@@ -232,6 +277,7 @@ in
     inherit system;
     stateVersion = systemConfig.system.stateVersion;
     nixpkgsRev = flake.inputs.nixpkgs.shortRev or "unknown";
+    nixpkgsFullRev = flake.inputs.nixpkgs.rev or flake.inputs.nixpkgs.shortRev or "unknown";
     homeManagerRev = flake.inputs.home-manager.shortRev or "unknown";
     packageCount = builtins.length packages;
     localCount = builtins.length (builtins.filter (p: p.local) packages);
