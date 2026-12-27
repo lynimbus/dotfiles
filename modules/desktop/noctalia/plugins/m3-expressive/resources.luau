@@ -55,10 +55,12 @@ local function spectrumBars(keyPrefix: string, values: { number }, role: string)
   return meterContainer(bars, theme.tokens.meterBaseline)
 end
 
-local function diskMeter(diskPct: number, role: string)
+local function diskMeter(diskPct: number?, role: string)
   local bars = {}
   local count = HISTORY_LEN
-  local filledCount = math.max(1, math.floor((diskPct / 100.0) * count + 0.5))
+  local filledCount = if diskPct ~= nil
+    then math.max(0, math.min(count, math.floor((diskPct / 100.0) * count + 0.5)))
+    else 0
   for i = 1, count do
     local filled = (i <= filledCount)
     local bh = if filled then math.floor(5 + (i / count) * (BAR_MAX_HEIGHT - 5) + 0.5) else 3
@@ -77,7 +79,29 @@ local function diskMeter(diskPct: number, role: string)
   return meterContainer(bars, theme.tokens.meterBaseline)
 end
 
-local function metricColumn(key: string, title: string, pct: number, role: string, meterNode: any)
+local function metricColumn(key: string, title: string, pct: number?, role: string, meterNode: any)
+  local valueChildren: { any } = {
+    ui.label({
+      text = if pct ~= nil then tostring(pct) else "--",
+      fontFamily = theme.fonts.serif,
+      fontSize = 22,
+      fontWeight = "bold",
+      color = if pct ~= nil then theme.tokens.textPrimary else theme.tokens.textSecondary,
+    }),
+  }
+  if pct ~= nil then
+    table.insert(
+      valueChildren,
+      ui.label({
+        text = "%",
+        fontFamily = theme.fonts.serif,
+        fontSize = 12,
+        fontWeight = "medium",
+        color = theme.tokens.textSecondary,
+      })
+    )
+  end
+
   return ui.column({ key = key, flexGrow = 1, gap = 2, align = "start" }, {
     ui.label({
       text = title,
@@ -86,36 +110,21 @@ local function metricColumn(key: string, title: string, pct: number, role: strin
       fontWeight = "bold",
       color = role,
     }),
-    ui.row({ align = "end", gap = 1 }, {
-      ui.label({
-        text = tostring(pct),
-        fontFamily = theme.fonts.serif,
-        fontSize = 22,
-        fontWeight = "bold",
-        color = theme.tokens.textPrimary,
-      }),
-      ui.label({
-        text = "%",
-        fontFamily = theme.fonts.serif,
-        fontSize = 12,
-        fontWeight = "medium",
-        color = theme.tokens.textSecondary,
-      }),
-    }),
+    ui.row({ align = "end", gap = 1 }, valueChildren),
     meterNode,
   })
 end
 
-local function liveBadge()
+local function statusBadge(statusLabel: string, statusColor: string)
   return ui.row({ gap = 5, align = "center" }, {
     ui.row({
       width = 5,
       height = 5,
       radius = 999,
-      fill = theme.tokens.accentPrimary,
+      fill = statusColor,
     }, {}),
     ui.label({
-      text = "LIVE",
+      text = statusLabel,
       fontFamily = theme.fonts.mono,
       fontSize = 9,
       fontWeight = "medium",
@@ -128,23 +137,41 @@ local function columnDivider()
   return theme.divider(1, 64)
 end
 
+local function readPercent(tbl: any): number?
+  if type(tbl) == "table" and type(tbl.usagePercent) == "number" and tbl.usagePercent == tbl.usagePercent then
+    return math.floor(math.max(0, math.min(100, tbl.usagePercent)) + 0.5)
+  end
+  return nil
+end
+
 local function render()
   local stats = noctalia.systemStats()
-  local cpuPct = 0
-  local ramPct = 0
-  if stats then
-    cpuPct = math.floor((stats.cpu.usagePercent or 0) + 0.5)
-    ramPct = math.floor((stats.ram.usagePercent or 0) + 0.5)
-  end
+  local cpuPct: number? = if type(stats) == "table" then readPercent(stats.cpu) else nil
+  local ramPct: number? = if type(stats) == "table" then readPercent(stats.ram) else nil
 
   local disk = noctalia.diskStats("/")
-  local diskPct = 0
-  if disk then
-    diskPct = math.floor((disk.usagePercent or 0) + 0.5)
+  local diskPct: number? = readPercent(disk)
+
+  if cpuPct ~= nil then
+    pushSample(cpuHist, cpuPct)
+  end
+  if ramPct ~= nil then
+    pushSample(ramHist, ramPct)
   end
 
-  pushSample(cpuHist, cpuPct)
-  pushSample(ramHist, ramPct)
+  local availableCount = (if cpuPct ~= nil then 1 else 0)
+    + (if ramPct ~= nil then 1 else 0)
+    + (if diskPct ~= nil then 1 else 0)
+
+  local statusLabel = "OFFLINE"
+  local statusColor = theme.tokens.meterUnfilled
+  if availableCount == 3 then
+    statusLabel = "LIVE"
+    statusColor = theme.tokens.accentPrimary
+  elseif availableCount > 0 then
+    statusLabel = "PARTIAL"
+    statusColor = theme.tokens.accentTertiary
+  end
 
   desktopWidget.render(theme.cardShell({
     width = 316,
@@ -154,7 +181,7 @@ local function render()
     gap = 6,
     justify = "space_between",
   }, {
-    theme.headerRow("FIG. 03", "// TELEMETRY", liveBadge()),
+    theme.headerRow("FIG. 03", "// TELEMETRY", statusBadge(statusLabel, statusColor)),
     theme.divider(),
     -- Three synchronized telemetry columns
     ui.row({ gap = 10, align = "end" }, {
