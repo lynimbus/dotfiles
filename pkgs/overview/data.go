@@ -49,6 +49,7 @@ type Meta struct {
 	System         string `json:"system"`
 	StateVersion   string `json:"stateVersion"`
 	NixpkgsRev     string `json:"nixpkgsRev"`
+	NixpkgsFullRev string `json:"nixpkgsFullRev"`
 	HomeManagerRev string `json:"homeManagerRev"`
 	PackageCount   int    `json:"packageCount"`
 	LocalCount     int    `json:"localCount"`
@@ -70,6 +71,10 @@ type Package struct {
 	Section     string   `json:"section"`
 	Module      *string  `json:"module"`
 	Icon        *string  `json:"icon"`
+	Position    *string  `json:"position"`
+	MainProgram *string  `json:"mainProgram"`
+	Programs    []string `json:"programs"`
+	DesktopID   *string  `json:"desktopId,omitempty"`
 }
 
 type Programs struct {

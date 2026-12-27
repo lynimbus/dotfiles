@@ -14,7 +14,7 @@
         # offers a working path, falling back to software instead of failing.
         vo = "gpu-next";
         hwdec = "auto-safe";
-        profile = "gpu-hq";
+        profile = "high-quality";
 
         # Resume where a file stopped instead of restarting it.
         save-position-on-quit = true;

@@ -15,8 +15,9 @@ func TestCaramelIslandPhysics(t *testing.T) {
 	// Expand Caramel Island and verify analytical 3-spring expansion settles cleanly.
 	app.island = newCaramelIsland()
 	tt.Frame()
-	if err := tt.Click(app.snap.Meta.Hostname + " status island"); err != nil {
-		t.Fatalf("click island: %v", err)
+	islandLabel := app.t("island.label", map[string]any{"host": app.snap.Meta.Hostname})
+	if err := tt.Click(islandLabel); err != nil {
+		t.Fatalf("click island (%q): %v", islandLabel, err)
 	}
 	if !app.island.expanded {
 		t.Fatalf("expected island to be expanded")
@@ -255,4 +256,165 @@ func TestCaramelIslandShrinkToPopSettling(t *testing.T) {
 	if isl.ContentAlpha() != 1 {
 		t.Fatalf("expected settled ContentAlpha=1, got %.3f", isl.ContentAlpha())
 	}
+}
+
+func TestCaramelIslandCJKWidthAndLocalizedLabels(t *testing.T) {
+	if got := displayWidth("abc123"); got != 6 {
+		t.Fatalf("displayWidth(latin) = %d, want 6", got)
+	}
+	if got := displayWidth("个软件包"); got != 8 {
+		t.Fatalf("displayWidth(cjk) = %d, want 8", got)
+	}
+	if got := displayWidth("nixos128 个软件"); got != 15 {
+		t.Fatalf("displayWidth(mixed) = %d, want 15", got)
+	}
+
+	// Equal-rune Chinese strings must produce wider capsules than Latin strings.
+	latinIdle := islandIdleWidth("nixos", "128 pkgs", 1280) // 13 runes, 13 units
+	zhIdle := islandIdleWidth("nixos", "128 个软件包", 1280)    // 13 runes, 17 units
+	if zhIdle <= latinIdle {
+		t.Fatalf("expected Chinese idle pill wider than equal-rune Latin: zh=%.1f latin=%.1f", zhIdle, latinIdle)
+	}
+
+	latinFlash := islandFlashWidth("Updated 128 pkgs", 1280) // 16 runes, 16 units
+	zhFlash := islandFlashWidth("已更新 · 128 个软件包！", 1280)     // 15 runes, 23 units
+	if zhFlash <= latinFlash {
+		t.Fatalf("expected Chinese flash pill wider than Latin: zh=%.1f latin=%.1f", zhFlash, latinFlash)
+	}
+
+	// Standard Chinese pill and flash strings must fit without clipping to the old 184px/340px ceilings.
+	if got := islandIdleWidth("nixos", "128 个软件", 1280); got <= 184 {
+		t.Fatalf("expected zh idle pill > 184px to avoid CJK clipping, got %.1f", got)
+	}
+	if got := islandFlashWidth("已复制 ungoogled-chromium-wayland", 1280); got <= 340 {
+		t.Fatalf("expected long zh flash pill > 340px, got %.1f", got)
+	}
+
+	// Narrow windows must clamp capsule width to <= winW - 32.
+	for _, winW := range []float64{220, 260, 320} {
+		if w := islandIdleWidth("nixos-long-hostname", "128 个软件包", winW); w > winW-32 {
+			t.Errorf("idle width %.1f exceeded winW-32 (%.1f) for winW=%.1f", w, winW-32, winW)
+		}
+		if w := islandFlashWidth("已更新 · 128 个软件包 · 正在同步状态", winW); w > winW-32 {
+			t.Errorf("flash width %.1f exceeded winW-32 (%.1f) for winW=%.1f", w, winW-32, winW)
+		}
+	}
+
+	// Collapsed and expanded Caramel Island accessibility labels must localize in both zh and en.
+	for _, code := range []string{"zh", "en"} {
+		app := mustTestApp(t)
+		app.setLocale(code)
+		tt := newReducedMotionTester(app, 1280, 900)
+		wantLabel := app.t("island.label", map[string]any{"host": app.snap.Meta.Hostname})
+		if err := tt.Click(wantLabel); err != nil {
+			t.Fatalf("locale %s: click collapsed island %q: %v", code, wantLabel, err)
+		}
+		if !app.island.expanded {
+			t.Fatalf("locale %s: expected island expanded after clicking %q", code, wantLabel)
+		}
+		// Verify expanded dialog accessibility node also carries localized label.
+		foundDialog := false
+		for _, node := range tt.AccessAll() {
+			if node.Role == ui.RoleDialog && node.Name == wantLabel {
+				foundDialog = true
+				break
+			}
+		}
+		if !foundDialog {
+			t.Fatalf("locale %s: expected expanded island RoleDialog with label %q", code, wantLabel)
+		}
+	}
+}
+
+func TestCaramelIslandNoticeTimingPauseAndPersistence(t *testing.T) {
+	t.Run("persistent-notice-survives-past-3s-and-dismisses", func(t *testing.T) {
+		app := mustTestApp(t)
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		app.island.QueueFlash("Refresh failed", 0, true)
+		tt.Frame()
+		if app.island.noticeText != "Refresh failed" || !app.island.noticePersistent {
+			t.Fatalf("expected persistent notice queued and drained, got text=%q persistent=%v",
+				app.island.noticeText, app.island.noticePersistent)
+		}
+		// Must stay open past 3s (and even 10s).
+		tt.Advance(10 * time.Second)
+		if app.island.noticeText != "Refresh failed" {
+			t.Fatalf("expected persistent notice to remain visible after 10s, got %q", app.island.noticeText)
+		}
+
+		// Expand island and dismiss the notice manually.
+		baseLabel := app.t("island.label", map[string]any{"host": app.snap.Meta.Hostname})
+		if err := tt.Click(baseLabel + " — Refresh failed"); err != nil {
+			t.Fatalf("click island with persistent notice: %v", err)
+		}
+		if err := tt.Click(app.t("island.dismiss", nil)); err != nil {
+			t.Fatalf("click dismiss notice: %v", err)
+		}
+		if app.island.noticeText != "" || app.island.noticePersistent {
+			t.Fatalf("expected manual dismiss to clear notice, got text=%q persistent=%v",
+				app.island.noticeText, app.island.noticePersistent)
+		}
+	})
+
+	t.Run("focus-pauses-timed-notice-and-resumes-on-blur", func(t *testing.T) {
+		app := mustTestApp(t)
+		app.query = app.snap.Sections[0].Items[0].Pname
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		app.island.QueueFlash("Copied ripgrep", 1800*time.Millisecond, false)
+		tt.Frame()
+		if app.island.noticeText != "Copied ripgrep" {
+			t.Fatalf("expected timed notice active, got %q", app.island.noticeText)
+		}
+
+		// Focus the collapsed island pill via Tab so notice timer pauses.
+		baseLabel := app.t("island.label", map[string]any{"host": app.snap.Meta.Hostname})
+		noticeLabel := baseLabel + " — Copied ripgrep"
+		tabUntilFocused(t, tt, noticeLabel, 30)
+		tt.Frame()
+		if !app.island.noticePaused {
+			t.Fatalf("expected focused island pill to pause notice timer")
+		}
+
+		// Advance well past 1.8s while focused: notice must remain open.
+		tt.Advance(5 * time.Second)
+		if app.island.noticeText != "Copied ripgrep" {
+			t.Fatalf("expected paused notice to remain open while focused, got %q", app.island.noticeText)
+		}
+
+		// Move focus away from the island pill: timer resumes and expires.
+		tt.Key(0, ui.KeyTab)
+		tt.Frame()
+		if app.island.noticePaused {
+			t.Fatalf("expected blurred island pill to resume notice timer")
+		}
+		tt.Advance(2500 * time.Millisecond)
+		if app.island.noticeText != "" {
+			t.Fatalf("expected resumed notice to expire after remaining duration, got %q", app.island.noticeText)
+		}
+	})
+
+	t.Run("keep-notices-open-preference", func(t *testing.T) {
+		app := mustTestApp(t)
+		app.keepNoticesOpen = true
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		// Trigger a copy notice via detail sheet.
+		pkg := app.snap.Sections[0].Items[0]
+		app.selectedPkg = &pkg
+		app.sheetOpenAt = tt.Now()
+		tt.Frame()
+		if err := tt.Click(app.t("detail.copyName", nil)); err != nil {
+			t.Fatalf("click copy name: %v", err)
+		}
+		if app.island.noticeText == "" || !app.island.noticePersistent {
+			t.Fatalf("expected KeepNoticesOpen to make copy notice persistent, got text=%q persistent=%v",
+				app.island.noticeText, app.island.noticePersistent)
+		}
+		tt.Advance(6 * time.Second)
+		if app.island.noticeText == "" {
+			t.Fatalf("expected persistent notice under KeepNoticesOpen to survive 6s")
+		}
+	})
 }

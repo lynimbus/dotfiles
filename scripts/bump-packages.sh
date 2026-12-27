@@ -15,12 +15,6 @@
 # Some tokens in passthru.bump are not nix-update flags but indices this
 # script reads itself, before nix-update runs:
 #
-#   --bump-maven=<url>    a Maven repository to take the version from; see
-#                         maven_latest_stable and why r8 needs it.
-#   --bump-manifest=<url> a release manifest whose .version is the newest
-#                         release. It becomes a fixed --version and nix-update
-#                         still derives every hash itself; herdr-core publishes
-#                         one at core/latest.json.
 #   --bump-app-manifest=<url>
 #                         Google's app update manifest, the electron-updater
 #                         shape Antigravity publishes: the version at the top,
@@ -30,8 +24,7 @@
 #                         the script reads both out of the one answer and
 #                         writes the build id itself; see app_manifest_release.
 #
-# --bump-manifest= only names a version, so the src rewrite and --build stay.
-# --bump-app-manifest= also names a build id that must be in the file before
+# --bump-app-manifest= names a build id that must be in the file before
 # nix-update fetches that version, so it is written first.
 #
 # Usage:
@@ -63,11 +56,6 @@
 #     machine resolved the host to a China-only edge node its proxy exit cannot
 #     use, while a Google IP answered 200 -- but a cut handshake is a network
 #     break like a reset, not a deterministic failure, so 35 is retried.
-#   - nix-update only knows how to enumerate releases from github, gitlab,
-#     gitea, codeberg, sourcehut, savannah, pypi, npm, crates.io and rubygems.
-#     A package published only to a Maven repository therefore has no version
-#     to find and the run dies in VersionError before it touches the file, so
-#     the package names its version index instead (--bump-maven=).
 #   - A prebuilt binary can be served stale inside the release window, where
 #     the CDN serves previous bytes behind a new tag's URL and nix-update
 #     prefetches the old hash while writing the new version. Packages whose
@@ -80,6 +68,8 @@
 #     empty diff succeed makes nix-update fall through to replace_version and
 #     re-fetch every src and dependency hash for an unchanged package. See the
 #     git shim below.
+set -euo pipefail
+
 # shellcheck source=scripts/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -168,7 +158,7 @@ setup_shims() {
 
 	real_nix="$(command -v nix)" || die "nix is not on PATH"
 	{
-		printf '#!/usr/bin/env bash\nreal_nix=%q\n' "$real_nix"
+		printf '#!%s\nset -euo pipefail\nreal_nix=%q\n' "${BASH:-/usr/bin/env bash}" "$real_nix"
 		cat <<'EOF'
 if [ "${1:-}" = "flake" ] && [ "${2:-}" = "metadata" ]; then
 	is_json=0
@@ -179,14 +169,14 @@ if [ "${1:-}" = "flake" ] && [ "${2:-}" = "metadata" ]; then
 		fi
 	done
 	if [ "$is_json" = 1 ]; then
-		out="$("$real_nix" "$@")"
-		rc=$?
+		rc=0
+		out="$("$real_nix" "$@")" || rc=$?
 		if ((rc != 0)); then
 			exit "$rc"
 		fi
-		path="$(jq -r '.path // empty' <<<"$out" 2>/dev/null)"
+		path="$(jq -r '.path // empty' <<<"$out" 2>/dev/null || true)"
 		if [ -n "$path" ] && [ ! -e "$path" ]; then
-			"$real_nix" flake prefetch --json . >/dev/null 2>&1 || true
+			"$real_nix" flake prefetch --json . >/dev/null
 		fi
 		printf '%s\n' "$out"
 		exit 0
@@ -199,9 +189,11 @@ EOF
 
 	real_git="$(command -v git)" || die "git is not on PATH"
 	has_git=0
-	[ -e "$repo_dir/.git" ] && has_git=1
+	if [ -e "$repo_dir/.git" ]; then
+		has_git=1
+	fi
 	{
-		printf '#!/usr/bin/env bash\nmarker=%q\nreal_git=%q\nhas_git=%q\n' "$nix_update_noop_marker" "$real_git" "$has_git"
+		printf '#!%s\nmarker=%q\nreal_git=%q\nhas_git=%q\n' "${BASH:-/usr/bin/env bash}" "$nix_update_noop_marker" "$real_git" "$has_git"
 		cat <<'EOF'
 for arg in "$@"; do
 	if [ "$arg" = "--word-diff=porcelain" ]; then
@@ -232,7 +224,7 @@ EOF
 	nix_update_bin="$(readlink -f "$(command -v nix-update)")"
 	nix_update_wrapped="$(dirname "$nix_update_bin")/.nix-update-wrapped"
 	if [ -x "$nix_update_wrapped" ] && grep -q 'exec -a ' "$nix_update_bin"; then
-		wrapper_path="$(grep -oE '/nix/store/[^'\'':"]+/bin' "$nix_update_bin" | awk '!seen[$0]++' | paste -sd: -)"
+		wrapper_path="$(grep -oE '/nix/store/[^'\'':"]+/bin' "$nix_update_bin" | awk '!seen[$0]++' | paste -sd: - || true)"
 		nix_update_cmd=("$nix_update_wrapped")
 		nix_update_env=(env "PYTHONNOUSERSITE=true" "PYTHONUNBUFFERED=1" "PATH=$shim_dir${wrapper_path:+:$wrapper_path}:$PATH")
 	else
@@ -242,50 +234,6 @@ EOF
 
 valid_version() {
 	[[ "$1" =~ $VERSION_RE ]]
-}
-
-# The newest stable version a Maven repository publishes, read out of its
-# maven-metadata.xml. nix-update has no Maven fetcher, so a package that only
-# ships to one (r8: the android tools repository on dl.google.com, no GitHub
-# release, no JSON manifest) declares the index URL in passthru.bump as
-# --bump-maven=<url> and gets the version handed to it as a fixed --version.
-# Fixed is the one mode where nix-update does not look for a release at all: it
-# takes the string as the new version and rewrites that and the hash in the
-# package file, which is everything a bump has to move.
-#
-# <release> and <latest> are not the answer despite being there: Google Maven
-# keeps both pointing at the newest upload, prereleases included (9.6.0-alpha12
-# while 9.5.29 is the newest stable). A Maven qualifier is hyphenated by
-# convention, so dropping hyphenated versions leaves the stable line, and -V
-# orders 9.5.29 above 9.5.9 where a plain sort would not.
-maven_latest_stable() {
-	local url="$1" xml version
-	xml="$(curl -fsSL --retry 2 --retry-delay 2 "$url")" || return 1
-	version="$(
-		grep -o '<version>[^<]\+</version>' <<<"$xml" |
-			sed -e 's/<[^>]*>//g' |
-			grep -E '^[0-9]+(\.[0-9]+)*$' |
-			sort -V |
-			tail -n 1
-	)"
-	[ -n "$version" ] || return 1
-	printf '%s\n' "$version"
-}
-
-# The newest release a JSON manifest announces. Unlike a feed this states the
-# version only, so nix-update still rewrites the src hash by fetching the new
-# URL; --build then proves that hash and the versionCheckHook against the bytes.
-# herdr-core's core/latest.json is one such manifest (.version at the top).
-manifest_version() {
-	local url="$1" json version
-	json="$(curl -fsSL --retry 2 --retry-delay 2 "$url")" || return 1
-	version="$(jq -r '.version // empty' <<<"$json")"
-	[ -n "$version" ] || return 1
-	if ! valid_version "$version"; then
-		echo "[bump] manifest returned an invalid version format" >&2
-		return 1
-	fi
-	printf '%s\n' "$version"
 }
 
 # The release a Google app update manifest announces: version on the first
@@ -307,9 +255,18 @@ manifest_version() {
 app_manifest_release() {
 	local url="$1" yml version segment build_id
 	yml="$(curl -fsSL --retry 2 --retry-delay 2 "$url")" || return 1
-	version="$(sed -n 's/^version:[[:space:]]*\([^[:space:]]*\)$/\1/p' <<<"$yml" | head -n 1)"
+	version="$(sed -n '/^version:[[:space:]]*[^[:space:]]*$/{s/^version:[[:space:]]*//;p;q;}' <<<"$yml")"
 	[ -n "$version" ] || return 1
-	segment="$(tr -s ' \t/' '\n' <<<"$yml" | grep -m 1 -E '^[0-9]+(\.[0-9]+)+-[0-9]+$')" || return 1
+	segment="$(awk '{
+		n = split($0, parts, /[ \t\/]+/)
+		for (i = 1; i <= n; i++) {
+			if (parts[i] ~ /^[0-9]+(\.[0-9]+)+-[0-9]+$/) {
+				print parts[i]
+				exit
+			}
+		}
+	}' <<<"$yml")"
+	[ -n "$segment" ] || return 1
 	case "$segment" in
 	"$version"-*) build_id="${segment#"$version"-}" ;;
 	*) return 1 ;;
@@ -335,8 +292,12 @@ version_newer() {
 		case "$y" in *[!0-9]*) y="${y%%[!0-9]*}" ;; esac
 		x="${x:-0}"
 		y="${y:-0}"
-		((10#$x > 10#$y)) && return 0
-		((10#$x < 10#$y)) && return 1
+		if ((10#$x > 10#$y)); then
+			return 0
+		fi
+		if ((10#$x < 10#$y)); then
+			return 1
+		fi
 	done
 	return 1
 }
@@ -351,8 +312,8 @@ run_nix_update() {
 	log="$(mktemp)" || return 1
 	while :; do
 		attempt=$((attempt + 1))
-		"$@" 2>&1 | tee "$log"
-		rc=${PIPESTATUS[0]}
+		rc=0
+		"$@" 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
 		if ((rc == 0)); then
 			rm -f "$log"
 			return 0
@@ -378,6 +339,7 @@ nix_update() {
 	local p="$1" log rc
 	shift
 	log="$(mktemp)" || return 1
+	rc=0
 	"${nix_update_env[@]}" "${nix_update_cmd[@]}" --flake "legacyPackages.$system.$p" "$@" 2>&1 |
 		awk -v marker="$nix_update_noop_marker" -v logfile="$log" '
 			BEGIN { suppressed = 0 }
@@ -393,8 +355,7 @@ nix_update() {
 					}
 				}
 			}
-		'
-	rc=${PIPESTATUS[0]}
+		' || rc=${PIPESTATUS[0]}
 	if ((rc == 0)); then
 		rm -f "$log"
 		return 0
@@ -407,7 +368,7 @@ nix_update() {
 		return 0
 	fi
 	if grep -q 'VersionError: Please specify the version' "$log"; then
-		echo "[bump] $p: nix-update cannot enumerate this package's releases; declare a version index in passthru.bump (--bump-maven=, --bump-manifest= or --bump-app-manifest=)" >&2
+		echo "[bump] $p: nix-update cannot enumerate this package's releases; declare a version index in passthru.bump (--bump-app-manifest=)" >&2
 	fi
 	rm -f "$log"
 	return "$rc"
@@ -420,13 +381,6 @@ resolve_index_once() {
 	local p="$1" kind="$2" url="$3" out_file="$4"
 	local version="" build_id="" out
 	case "$kind" in
-	manifest)
-		if ! version="$(manifest_version "$url")"; then
-			echo "[bump] $p: cannot read the version manifest $url" >&2
-			return 1
-		fi
-		echo "[bump] $p: $url publishes $version" >&2
-		;;
 	app-manifest)
 		if ! out="$(app_manifest_release "$url")"; then
 			echo "[bump] $p: cannot read the app manifest $url" >&2
@@ -435,13 +389,6 @@ resolve_index_once() {
 		version="$(sed -n 1p <<<"$out")"
 		build_id="$(sed -n 2p <<<"$out")"
 		echo "[bump] $p: $url publishes $version-$build_id" >&2
-		;;
-	maven)
-		if ! version="$(maven_latest_stable "$url")"; then
-			echo "[bump] $p: cannot read the version index $url" >&2
-			return 1
-		fi
-		echo "[bump] $p: $url publishes $version" >&2
 		;;
 	*)
 		echo "[bump] $p: unknown index kind $kind" >&2
@@ -572,14 +519,6 @@ main() {
 		pass=()
 		while IFS= read -r arg; do
 			case "$arg" in
-			--bump-maven=*)
-				kind="maven"
-				url="${arg#--bump-maven=}"
-				;;
-			--bump-manifest=*)
-				kind="manifest"
-				url="${arg#--bump-manifest=}"
-				;;
 			--bump-app-manifest=*)
 				kind="app-manifest"
 				url="${arg#--bump-app-manifest=}"

@@ -26,6 +26,10 @@ appimageTools.wrapType2 {
       --replace-quiet 'Exec=AppRun' "Exec=$out/bin/${pname}"
   '';
 
+  # Upstream publishes the asset under a release tag (`browserclaw/v0.52.0`)
+  # that differs from the app version (`0.52.1.1`), so nix-update cannot track it.
+  passthru.bump = null;
+
   meta = {
     description = "AI agent-ready Chromium browser for parallel human and agent workflows";
     homepage = "https://www.browseros.com/";

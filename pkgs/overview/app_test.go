@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,34 +17,339 @@ import (
 )
 
 func TestLayoutsAndNoHorizontalOverflow(t *testing.T) {
-	for _, tc := range []struct {
+	viewports := []struct {
 		name string
 		w, h int
 	}{
-		{"wide-1440", 1440, 960},
+		{"compact-320", 320, 640},
+		{"umbriel-487", 487, 900},
 		{"narrow-760", 760, 900},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+		{"wide-1440", 1440, 960},
+	}
+	views := []struct {
+		name string
+		mode activeView
+	}{
+		{"packages", viewOverview},
+		{"settings", viewSettings},
+	}
+	locales := []string{"en", "zh"}
+
+	assertNoRightOverflow := func(t *testing.T, label string, tt *ui.Tester, winW int) {
+		t.Helper()
+		for _, a := range tt.AccessAll() {
+			if a.Bounds.W <= 0 || a.Bounds.H <= 0 {
+				continue
+			}
+			if a.Bounds.X+a.Bounds.W > float32(winW)+2 {
+				t.Errorf("%s: element %q overflows right edge: x=%.1f w=%.1f (win=%d)",
+					label, a.Name, a.Bounds.X, a.Bounds.W, winW)
+			}
+		}
+	}
+
+	for _, vp := range viewports {
+		for _, v := range views {
+			for _, loc := range locales {
+				name := fmt.Sprintf("%s/%s/%s", vp.name, v.name, loc)
+				t.Run(name, func(t *testing.T) {
+					app := mustTestApp(t)
+					app.setLocale(loc)
+					app.viewMode = v.mode
+					tt := newReducedMotionTester(app, vp.w, vp.h)
+					if !tt.HasText(app.snap.Meta.Hostname) {
+						t.Fatalf("missing hostname %q", app.snap.Meta.Hostname)
+					}
+					if v.mode == viewOverview {
+						_, shown := app.filteredSections()
+						if shown != app.snap.Total {
+							t.Fatalf("expected %d packages shown, got %d", app.snap.Total, shown)
+						}
+					}
+					assertNoRightOverflow(t, name+"-default", tt, vp.w)
+
+					// Also verify with active refreshing label and active filter chips.
+					app.refreshing = true
+					app.sectionID = "dev"
+					app.query = "git"
+					if v.mode == viewOverview {
+						app.localOnly = true
+					}
+					tt.Frame()
+					assertNoRightOverflow(t, name+"-refreshing-filtered", tt, vp.w)
+				})
+			}
+		}
+	}
+}
+
+func TestSettingsChipReflowAndRawCopyAt320px(t *testing.T) {
+	const wantRaw = "immutable_heads()=untracked_remote_bookmarks()"
+	for _, loc := range []string{"en", "zh"} {
+		t.Run(loc, func(t *testing.T) {
 			app := mustTestApp(t)
-			tt := newReducedMotionTester(app, tc.w, tc.h)
-			if !tt.HasText(app.snap.Meta.Hostname) {
-				t.Fatalf("missing hostname %q", app.snap.Meta.Hostname)
+			app.setLocale(loc)
+			app.viewMode = viewSettings
+			app.query = "immutable_heads"
+			tt := newReducedMotionTester(app, 320, 640)
+
+			info, ok := tt.Access(wantRaw)
+			if !ok {
+				t.Fatalf("expected accessible chip labeled %q without zero-width spaces", wantRaw)
 			}
-			_, shown := app.filteredSections()
-			if shown != app.snap.Total {
-				t.Fatalf("expected %d packages shown, got %d", app.snap.Total, shown)
+			if strings.ContainsRune(info.Name, '\u200b') {
+				t.Fatalf("accessible label must not contain zero-width spaces: %q", info.Name)
 			}
-			for _, a := range tt.AccessAll() {
-				if a.Bounds.W <= 0 || a.Bounds.H <= 0 {
-					continue
-				}
-				if a.Bounds.X+a.Bounds.W > float32(tc.w)+2 {
-					t.Errorf("%s: element %q overflows right edge: x=%.1f w=%.1f (win=%d)",
-						tc.name, a.Name, a.Bounds.X, a.Bounds.W, tc.w)
-				}
+			if info.Bounds.X+info.Bounds.W > 322 {
+				t.Fatalf("chip %q overflows 320px viewport: x=%.1f w=%.1f", wantRaw, info.Bounds.X, info.Bounds.W)
+			}
+			// Scroll the chip into the 640px tall viewport before clicking.
+			if info.Bounds.Y+info.Bounds.H > 620 {
+				app.mainScroll.Y = info.Bounds.Y - 400
+				tt.Frame()
+			}
+			if err := tt.Click(wantRaw); err != nil {
+				t.Fatalf("click chip %q: %v", wantRaw, err)
+			}
+			if got := tt.Clipboard(); got != wantRaw {
+				t.Fatalf("clipboard = %q, want exact raw %q", got, wantRaw)
 			}
 		})
 	}
+}
+
+func TestTopBarFiltersLiveScenarioCountsAndScrollReset(t *testing.T) {
+	t.Run("topbar-local-toggle-live-counts-and-empty-state", func(t *testing.T) {
+		app := mustTestApp(t)
+		app.setLocale("en")
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		app.mainScroll.Y = 320
+		localLabel := app.t("toolbar.localOnly", nil)
+		if err := tt.Click(localLabel); err != nil {
+			t.Fatalf("click topbar local-only toggle %q: %v", localLabel, err)
+		}
+		if !app.localOnly {
+			t.Fatalf("expected localOnly=true after clicking top bar toggle")
+		}
+		if app.mainScroll.Y != 0 {
+			t.Fatalf("expected mainScroll.Y reset to 0 on localOnly toggle, got %.1f", app.mainScroll.Y)
+		}
+		tt.Frame()
+		info, ok := tt.Access(localLabel)
+		if !ok || !info.Checked {
+			t.Fatalf("expected top bar local-only toggle Checked=true, got ok=%v checked=%v selected=%v", ok, info.Checked, info.Selected)
+		}
+
+		total, counts := app.scenarioPkgCounts()
+		if total != app.snap.Meta.LocalCount {
+			t.Fatalf("scenarioPkgCounts total = %d, want %d", total, app.snap.Meta.LocalCount)
+		}
+		for _, emptySec := range []string{"shell", "gaming", "core"} {
+			if counts[emptySec] != 0 {
+				t.Errorf("expected 0 local packages in %q, got %d", emptySec, counts[emptySec])
+			}
+		}
+
+		// Selecting an empty scenario under localOnly with empty query shows local-specific empty state.
+		if err := tt.Click(app.t("sections.shell", nil)); err != nil {
+			t.Fatalf("click shell scenario: %v", err)
+		}
+		wantEmpty := app.t("empty.localInSection", map[string]any{"section": app.t("sections.shell", nil)})
+		if !tt.HasText(wantEmpty) {
+			t.Fatalf("expected local-in-section empty message %q", wantEmpty)
+		}
+		if tt.HasText(app.t("empty.packages", nil)) {
+			t.Fatalf("must not blame search when query is empty")
+		}
+	})
+
+	t.Run("query-change-resets-scroll", func(t *testing.T) {
+		app := mustTestApp(t)
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		app.mainScroll.Y = 420
+		app.query = "git"
+		tt.Frame()
+		if app.mainScroll.Y != 0 {
+			t.Fatalf("expected mainScroll.Y=0 after query change, got %.1f", app.mainScroll.Y)
+		}
+	})
+
+	t.Run("island-shows-settings-panel-counts", func(t *testing.T) {
+		app := mustTestApp(t)
+		app.setLocale("en")
+		app.viewMode = viewSettings
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		allPanels, _ := app.cachedSettingsPanels()
+		wantTotal := app.t("island.panels", map[string]any{"count": len(allPanels)})
+		if !tt.HasText(wantTotal) {
+			t.Fatalf("expected Caramel Island to display %q in Settings view", wantTotal)
+		}
+
+		app.sectionID = "gaming"
+		tt.Frame()
+		wantFiltered := app.t("island.filtered", map[string]any{"shown": 1, "count": len(allPanels)})
+		if !tt.HasText(wantFiltered) {
+			t.Fatalf("expected Caramel Island to display %q when Settings filtered", wantFiltered)
+		}
+	})
+}
+
+func TestStickySortAndActiveFilterChips(t *testing.T) {
+	t.Run("sort-cycling-order-and-non-mutation", func(t *testing.T) {
+		app := mustTestApp(t)
+		app.setLocale("en")
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		// Snapshot order backup to verify a.snap is never mutated.
+		origFirstSec := make([]string, len(app.snap.Sections[0].Items))
+		for i, p := range app.snap.Sections[0].Items {
+			origFirstSec[i] = p.Pname
+		}
+
+		// Default -> Name A-Z
+		if err := tt.Click(app.sortLabel()); err != nil {
+			t.Fatalf("click sort 1: %v", err)
+		}
+		if app.sortMode != SortNameAsc {
+			t.Fatalf("sortMode = %q, want %q", app.sortMode, SortNameAsc)
+		}
+		secs, _ := app.filteredSections()
+		for _, sec := range secs {
+			for i := 1; i < len(sec.Items); i++ {
+				if strings.ToLower(sec.Items[i-1].Pname) > strings.ToLower(sec.Items[i].Pname) {
+					t.Fatalf("SortNameAsc out of order in %s: %q before %q", sec.ID, sec.Items[i-1].Pname, sec.Items[i].Pname)
+				}
+			}
+		}
+
+		// Name A-Z -> Name Z-A
+		if err := tt.Click(app.sortLabel()); err != nil {
+			t.Fatalf("click sort 2: %v", err)
+		}
+		if app.sortMode != SortNameDesc {
+			t.Fatalf("sortMode = %q, want %q", app.sortMode, SortNameDesc)
+		}
+		secs, _ = app.filteredSections()
+		for _, sec := range secs {
+			for i := 1; i < len(sec.Items); i++ {
+				if strings.ToLower(sec.Items[i-1].Pname) < strings.ToLower(sec.Items[i].Pname) {
+					t.Fatalf("SortNameDesc out of order in %s: %q before %q", sec.ID, sec.Items[i-1].Pname, sec.Items[i].Pname)
+				}
+			}
+		}
+
+		// Name Z-A -> Local first
+		if err := tt.Click(app.sortLabel()); err != nil {
+			t.Fatalf("click sort 3: %v", err)
+		}
+		if app.sortMode != SortLocalFirst {
+			t.Fatalf("sortMode = %q, want %q", app.sortMode, SortLocalFirst)
+		}
+		secs, _ = app.filteredSections()
+		for _, sec := range secs {
+			seenNonLocal := false
+			for _, p := range sec.Items {
+				if !p.Local {
+					seenNonLocal = true
+				} else if seenNonLocal {
+					t.Fatalf("SortLocalFirst placed local package %q after non-local in %s", p.Pname, sec.ID)
+				}
+			}
+		}
+
+		// Local first -> Default
+		if err := tt.Click(app.sortLabel()); err != nil {
+			t.Fatalf("click sort 4: %v", err)
+		}
+		if app.sortMode != SortDefault {
+			t.Fatalf("sortMode = %q, want %q", app.sortMode, SortDefault)
+		}
+
+		// Underlying snapshot must be completely unchanged.
+		for i, p := range app.snap.Sections[0].Items {
+			if p.Pname != origFirstSec[i] {
+				t.Fatalf("a.snap mutated at index %d: got %q, want %q", i, p.Pname, origFirstSec[i])
+			}
+		}
+
+		// Sort chip must be hidden in Settings view.
+		app.viewMode = viewSettings
+		tt.Frame()
+		if _, ok := tt.Access(app.sortLabel()); ok {
+			t.Fatalf("sort chip should be hidden in Settings view")
+		}
+	})
+
+	t.Run("sort-persists-across-restart", func(t *testing.T) {
+		cfgDir := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", cfgDir)
+		t.Setenv("HOME", cfgDir)
+
+		tr, err := loadI18n()
+		if err != nil {
+			t.Fatalf("loadI18n: %v", err)
+		}
+		snap, err := parseSnapshot(embeddedSnapshot)
+		if err != nil {
+			t.Fatalf("parseSnapshot: %v", err)
+		}
+
+		app1 := newOverviewApp(snap, tr, "", time.Time{}, false, true)
+		t.Cleanup(app1.icons.Close)
+		app1.cycleSortMode() // SortNameAsc
+		app1.cycleSortMode() // SortNameDesc
+
+		app2 := newOverviewApp(snap, tr, "", time.Time{}, false, true)
+		t.Cleanup(app2.icons.Close)
+		if app2.sortMode != SortNameDesc {
+			t.Fatalf("restarted app sortMode = %q, want %q", app2.sortMode, SortNameDesc)
+		}
+	})
+
+	t.Run("active-filter-chips-dismiss-and-clear-all", func(t *testing.T) {
+		app := mustTestApp(t)
+		app.setLocale("en")
+		app.localOnly = true
+		app.sectionID = "dev"
+		app.query = "git"
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		// All three chips and Clear all should be present.
+		removeLocal := app.t("toolbar.removeFilter", map[string]any{"filter": app.t("toolbar.localOnly", nil)})
+		removeSection := app.t("toolbar.removeFilter", map[string]any{"filter": app.t("sections.dev", nil)})
+		removeQuery := app.t("toolbar.removeFilter", map[string]any{"filter": "git"})
+		clearAll := app.t("toolbar.clearAll", nil)
+
+		for _, lbl := range []string{removeLocal, removeSection, removeQuery, clearAll} {
+			if _, ok := tt.Access(lbl); !ok {
+				t.Fatalf("expected active filter control %q to be rendered", lbl)
+			}
+		}
+
+		// Dismissing local-only chip clears only localOnly.
+		if err := tt.Click(removeLocal); err != nil {
+			t.Fatalf("click remove local chip: %v", err)
+		}
+		if app.localOnly || app.sectionID != "dev" || app.query != "git" {
+			t.Fatalf("unexpected state after removing local chip: localOnly=%v sectionID=%q query=%q",
+				app.localOnly, app.sectionID, app.query)
+		}
+
+		// Clicking Clear all resets remaining filters and hides the chip row.
+		if err := tt.Click(clearAll); err != nil {
+			t.Fatalf("click clear all: %v", err)
+		}
+		if app.localOnly || app.sectionID != "" || app.query != "" {
+			t.Fatalf("expected all filters cleared, got localOnly=%v sectionID=%q query=%q",
+				app.localOnly, app.sectionID, app.query)
+		}
+		if _, ok := tt.Access(clearAll); ok {
+			t.Fatalf("expected Clear all chip hidden after resetting filters")
+		}
+	})
 }
 
 func TestSearchFilterSettingsAndLanguageSwitch(t *testing.T) {
@@ -198,39 +506,174 @@ func TestSearchFilterSettingsAndLanguageSwitch(t *testing.T) {
 }
 
 func TestDetailSheet(t *testing.T) {
-	app := mustTestApp(t)
-	tt := ui.NewTester(app.view, 1280, 900)
+	strPtr := func(s string) *string { return &s }
 
-	// Open a package detail sheet directly and verify pop animation settles.
-	pkg := app.snap.Sections[0].Items[0]
-	app.selectedPkg = &pkg
-	app.sheetOpenAt = tt.Now()
-	tt.Frame()
-	tt.Advance(800 * time.Millisecond)
+	t.Run("nixpkgs-package-actions-and-snippets", func(t *testing.T) {
+		app := mustTestApp(t)
+		tt := ui.NewTester(app.view, 1280, 900)
 
-	if !tt.HasText(pkg.Pname) {
-		t.Fatalf("detail sheet missing package name %q", pkg.Pname)
-	}
-	if err := tt.Click(app.t("detail.copyName", nil)); err != nil {
-		t.Fatalf("click copy name: %v", err)
-	}
-	if got := tt.Clipboard(); got != pkg.Pname {
-		t.Fatalf("clipboard expected %q, got %q", pkg.Pname, got)
-	}
-	if hp := strVal(pkg.Homepage); hp != "" {
-		if err := tt.Click(app.t("detail.openHomepage", nil)); err != nil {
-			t.Fatalf("click open homepage: %v", err)
+		// Find a nixpkgs package with a non-empty version and section.
+		var pkg Package
+		found := false
+		for _, sec := range app.snap.Sections {
+			for _, p := range sec.Items {
+				if !p.Local && strVal(p.Version) != "" && p.Section != "" {
+					pkg = p
+					found = true
+					break
+				}
+			}
+			if found {
+				break
+			}
 		}
-		if !slices.Contains(tt.OpenedURLs(), hp) {
-			t.Fatalf("expected opened URL %q, got %v", hp, tt.OpenedURLs())
+		if !found {
+			t.Fatalf("no nixpkgs package with version and section found in snapshot")
 		}
-	}
 
-	// Escape closes the detail sheet.
-	tt.Key(0, ui.KeyEscape)
-	if app.selectedPkg != nil {
-		t.Fatalf("expected Escape to close detail sheet")
-	}
+		app.selectedPkg = &pkg
+		app.sheetOpenAt = tt.Now()
+		app.mainScroll.Y = 240
+		tt.Frame()
+		tt.Advance(800 * time.Millisecond)
+
+		if !tt.HasText(pkg.Pname) {
+			t.Fatalf("detail sheet missing package name %q", pkg.Pname)
+		}
+		if err := tt.Click(app.t("detail.copyName", nil)); err != nil {
+			t.Fatalf("click copy name: %v", err)
+		}
+		if got := tt.Clipboard(); got != pkg.Pname {
+			t.Fatalf("clipboard expected %q, got %q", pkg.Pname, got)
+		}
+		if err := tt.Click(app.t("detail.copyVersion", nil)); err != nil {
+			t.Fatalf("click copy version: %v", err)
+		}
+		wantVer := pkg.Pname + " " + strVal(pkg.Version)
+		if got := tt.Clipboard(); got != wantVer {
+			t.Fatalf("copyVersion clipboard expected %q, got %q", wantVer, got)
+		}
+
+		// Nixpkgs snippets: nix-shell -p <pname> and pkgs.<pname>.
+		wantShell := "nix-shell -p " + pkg.Pname
+		wantAttr := "pkgs." + pkg.Pname
+		if !tt.HasText(wantShell) || !tt.HasText(wantAttr) {
+			t.Fatalf("expected nixpkgs snippets %q and %q in detail sheet", wantShell, wantAttr)
+		}
+		if err := tt.Click(app.t("detail.copyNixShell", nil)); err != nil {
+			t.Fatalf("click copyNixShell: %v", err)
+		}
+		if got := tt.Clipboard(); got != wantShell {
+			t.Fatalf("copyNixShell clipboard expected %q, got %q", wantShell, got)
+		}
+		if err := tt.Click(app.t("detail.copyNixAttr", nil)); err != nil {
+			t.Fatalf("click copyNixAttr: %v", err)
+		}
+		if got := tt.Clipboard(); got != wantAttr {
+			t.Fatalf("copyNixAttr clipboard expected %q, got %q", wantAttr, got)
+		}
+
+		if hp := strVal(pkg.Homepage); hp != "" {
+			if err := tt.Click(app.t("detail.openHomepage", nil)); err != nil {
+				t.Fatalf("click open homepage: %v", err)
+			}
+			if !slices.Contains(tt.OpenedURLs(), hp) {
+				t.Fatalf("expected opened URL %q, got %v", hp, tt.OpenedURLs())
+			}
+		}
+
+		// Filter section switches to overview, sets sectionID, resets scroll, and closes sheet.
+		app.viewMode = viewSettings
+		tt.Frame()
+		if err := tt.Click(app.t("detail.filterSection", nil)); err != nil {
+			t.Fatalf("click filterSection: %v", err)
+		}
+		if app.selectedPkg != nil {
+			t.Fatalf("expected filterSection to close detail sheet")
+		}
+		if app.viewMode != viewOverview || app.sectionID != pkg.Section || app.mainScroll.Y != 0 {
+			t.Fatalf("expected viewOverview, sectionID=%q, mainScroll.Y=0; got view=%v section=%q scroll=%.1f",
+				pkg.Section, app.viewMode, app.sectionID, app.mainScroll.Y)
+		}
+
+		// Escape closes the detail sheet.
+		app.selectedPkg = &pkg
+		app.sheetOpenAt = tt.Now()
+		tt.Frame()
+		tt.Key(0, ui.KeyEscape)
+		if app.selectedPkg != nil {
+			t.Fatalf("expected Escape to close detail sheet")
+		}
+	})
+
+	t.Run("local-package-and-empty-fields", func(t *testing.T) {
+		app := mustTestApp(t)
+		tt := newReducedMotionTester(app, 760, 900)
+
+		// Local package with module path and empty version.
+		localWithMod := Package{
+			Pname:       "local-tool",
+			Description: strPtr("Local repo tool"),
+			Local:       true,
+			Section:     "dev",
+			Module:      strPtr("modules/dev/local-tool.nix"),
+		}
+		app.selectedPkg = &localWithMod
+		app.sheetOpenAt = tt.Now()
+		tt.Frame()
+
+		// Empty version must omit detail.copyVersion.
+		if _, ok := tt.Access(app.t("detail.copyVersion", nil)); ok {
+			t.Fatalf("expected detail.copyVersion to be omitted when Version is nil/empty")
+		}
+		// Local package must not render nix-shell snippet.
+		if _, ok := tt.Access(app.t("detail.copyNixShell", nil)); ok {
+			t.Fatalf("expected copyNixShell to be omitted for local packages")
+		}
+		// Module path and pkgs.<pname> snippets copy cleanly.
+		if err := tt.Click(app.t("detail.copyModulePath", nil)); err != nil {
+			t.Fatalf("click copyModulePath: %v", err)
+		}
+		if got := tt.Clipboard(); got != "modules/dev/local-tool.nix" {
+			t.Fatalf("copyModulePath clipboard expected %q, got %q", "modules/dev/local-tool.nix", got)
+		}
+		if err := tt.Click(app.t("detail.copyNixAttr", nil)); err != nil {
+			t.Fatalf("click copyNixAttr: %v", err)
+		}
+		if got := tt.Clipboard(); got != "pkgs.local-tool" {
+			t.Fatalf("copyNixAttr clipboard expected %q, got %q", "pkgs.local-tool", got)
+		}
+
+		// Narrow 760px viewport must have zero horizontal overflow.
+		for _, a := range tt.AccessAll() {
+			if a.Bounds.W <= 0 || a.Bounds.H <= 0 {
+				continue
+			}
+			if a.Bounds.X+a.Bounds.W > 760+2 {
+				t.Errorf("narrow detail sheet element %q overflows right edge: x=%.1f w=%.1f (win=760)",
+					a.Name, a.Bounds.X, a.Bounds.W)
+			}
+		}
+
+		// Local package without module omits copyModulePath.
+		localNoMod := Package{
+			Pname:       "local-no-mod",
+			Description: strPtr("Local tool without module"),
+			Local:       true,
+			Section:     "dev",
+		}
+		app.selectedPkg = &localNoMod
+		tt.Frame()
+		if _, ok := tt.Access(app.t("detail.copyModulePath", nil)); ok {
+			t.Fatalf("expected copyModulePath to be omitted when Module is nil/empty")
+		}
+		if err := tt.Click(app.t("detail.copyNixAttr", nil)); err != nil {
+			t.Fatalf("click copyNixAttr on local-no-mod: %v", err)
+		}
+		if got := tt.Clipboard(); got != "pkgs.local-no-mod" {
+			t.Fatalf("copyNixAttr clipboard expected %q, got %q", "pkgs.local-no-mod", got)
+		}
+	})
 }
 
 func TestThemeContextMenuAndFishCodeBlock(t *testing.T) {
@@ -553,6 +996,17 @@ func TestCacheInvalidation(t *testing.T) {
 		}
 		app.localOnly = false
 
+		// SortMode change invalidates filteredSections cache.
+		app.sortMode = SortNameAsc
+		ascSecs, _ := app.filteredSections()
+		app.sortMode = SortNameDesc
+		descSecs, _ := app.filteredSections()
+		if len(ascSecs) > 0 && len(ascSecs[0].Items) > 1 &&
+			ascSecs[0].Items[0].Pname == descSecs[0].Items[0].Pname {
+			t.Fatalf("expected filteredSections cache to invalidate on sortMode change")
+		}
+		app.sortMode = SortDefault
+
 		// Locale switch invalidates package index & search haystacks.
 		app.query = "文件管理器"
 		_, zhHits := app.filteredSections()
@@ -650,6 +1104,221 @@ func TestCacheInvalidation(t *testing.T) {
 			t.Fatalf("expected 0 en settings matches for Chinese title '系统与启动', got %d", got)
 		}
 	})
+
+	t.Run("overview-rows-and-pkg-index", func(t *testing.T) {
+		app := mustTestApp(t)
+
+		// Precomputed pkgIndexEntry carries trimmedHomepage and licenseText.
+		idx := app.ensurePkgIndex()
+		var checkedFooter int
+		for _, sec := range app.snap.Sections {
+			for _, pkg := range sec.Items {
+				entry, ok := idx.entryByKey[pkgKey{section: pkg.Section, pname: pkg.Pname}]
+				if !ok {
+					t.Fatalf("missing pkgIndexEntry for %s/%s", pkg.Section, pkg.Pname)
+				}
+				wantHP := ""
+				if hp := strVal(pkg.Homepage); hp != "" {
+					wantHP = trimHomepage(hp)
+				}
+				if entry.trimmedHomepage != wantHP {
+					t.Fatalf("%s trimmedHomepage = %q, want %q", pkg.Pname, entry.trimmedHomepage, wantHP)
+				}
+				wantLic := ""
+				if len(pkg.License) > 0 {
+					for i, l := range pkg.License {
+						if i > 0 {
+							wantLic += ", "
+						}
+						wantLic += l
+					}
+				}
+				if entry.licenseText != wantLic {
+					t.Fatalf("%s licenseText = %q, want %q", pkg.Pname, entry.licenseText, wantLic)
+				}
+				if wantHP != "" || wantLic != "" {
+					checkedFooter++
+				}
+			}
+		}
+		if checkedFooter == 0 {
+			t.Fatalf("expected at least one package with homepage or license in snapshot")
+		}
+
+		// overviewRowsCache reuses slice for identical inputs and invalidates on cols or filter changes.
+		rows3 := app.overviewRows(3)
+		rows3Again := app.overviewRows(3)
+		if len(rows3) == 0 || &rows3[0] != &rows3Again[0] {
+			t.Fatalf("expected overviewRows(3) to reuse cached slice on unchanged inputs")
+		}
+		rows2 := app.overviewRows(2)
+		if len(rows2) <= len(rows3) {
+			t.Fatalf("expected 2-column layout to have more rows than 3-column layout (%d vs %d)", len(rows2), len(rows3))
+		}
+		rows1 := app.overviewRows(1)
+		if len(rows1) <= len(rows2) {
+			t.Fatalf("expected 1-column layout to have more rows than 2-column layout (%d vs %d)", len(rows1), len(rows2))
+		}
+
+		app.query = "zzzz-no-match"
+		emptyRows := app.overviewRows(3)
+		if len(emptyRows) != 3 || emptyRows[2].kind != overviewRowEmpty {
+			t.Fatalf("expected 3 rows ending in overviewRowEmpty for empty query, got %d", len(emptyRows))
+		}
+	})
+}
+
+func TestOverviewPackageGridVirtualization(t *testing.T) {
+	app := mustTestApp(t)
+	tt := newReducedMotionTester(app, 1280, 900)
+	// Second frame settles ui.List measured row heights so only visible + overscan rows remain mounted.
+	tt.Frame()
+
+	allPkgs := make(map[string]bool, app.snap.Total)
+	for _, sec := range app.snap.Sections {
+		for _, pkg := range sec.Items {
+			allPkgs[pkg.Pname] = true
+		}
+	}
+
+	mountedCards := func() map[string]ui.AccessInfo {
+		found := make(map[string]ui.AccessInfo)
+		for _, a := range tt.AccessAll() {
+			if a.Role == ui.RoleButton && allPkgs[a.Name] {
+				found[a.Name] = a
+			}
+		}
+		return found
+	}
+
+	// 1. At 1280x900, only visible rows + listOverscan=2 should be mounted, far fewer than all 114 packages.
+	initial := mountedCards()
+	if len(initial) == 0 {
+		t.Fatalf("expected visible package cards at top of overview, got 0")
+	}
+	if len(initial) >= app.snap.Total/2 {
+		t.Fatalf("expected virtualized overview to mount far fewer than %d cards, got %d", app.snap.Total, len(initial))
+	}
+
+	lastSec := app.snap.Sections[len(app.snap.Sections)-1]
+	lastPkg := lastSec.Items[len(lastSec.Items)-1]
+	if _, mounted := initial[lastPkg.Pname]; mounted {
+		t.Fatalf("expected last-section package %q not to be mounted at scroll top", lastPkg.Pname)
+	}
+
+	// 2. Scroll to reveal the last section, verify card click opens detail sheet and Escape restores focus.
+	rows := app.overviewRows(3)
+	lastRowIdx := -1
+	for i, r := range rows {
+		if r.kind == overviewRowPackageChunk && r.sectionID == lastSec.ID {
+			lastRowIdx = i
+		}
+	}
+	if lastRowIdx < 0 {
+		t.Fatalf("could not find package row for last section %q", lastSec.ID)
+	}
+	app.overviewList.ScrollTo(lastRowIdx, ui.End)
+	tt.Frame()
+	tt.Frame()
+
+	scrolled := mountedCards()
+	if _, mounted := scrolled[lastPkg.Pname]; !mounted {
+		t.Fatalf("expected last-section package %q to be mounted after scrolling to row %d", lastPkg.Pname, lastRowIdx)
+	}
+	firstPkg := app.snap.Sections[0].Items[0]
+	if _, mounted := scrolled[firstPkg.Pname]; mounted {
+		t.Fatalf("expected first-section package %q to be unmounted after scrolling to bottom", firstPkg.Pname)
+	}
+
+	if err := tt.Click(lastPkg.Pname); err != nil {
+		t.Fatalf("click revealed package card %q: %v", lastPkg.Pname, err)
+	}
+	if app.selectedPkg == nil || app.selectedPkg.Pname != lastPkg.Pname {
+		t.Fatalf("expected detail sheet for %q after click, got %+v", lastPkg.Pname, app.selectedPkg)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if app.selectedPkg != nil {
+		t.Fatalf("expected Escape to close detail sheet")
+	}
+	if !tt.Focused(lastPkg.Pname) {
+		t.Fatalf("expected focus restored to %q after closing detail sheet", lastPkg.Pname)
+	}
+
+	// 3. Clicking a shelf filter resets scroll back to the top.
+	if err := tt.Click(app.t("sections."+app.snap.Sections[0].ID, nil)); err != nil {
+		t.Fatalf("click first section shelf: %v", err)
+	}
+	tt.Frame()
+	afterSection := mountedCards()
+	if _, mounted := afterSection[firstPkg.Pname]; !mounted {
+		t.Fatalf("expected first-section package %q visible after shelf switch and scroll reset", firstPkg.Pname)
+	}
+	// Reset back to All sections.
+	if err := tt.Click(app.t("nav.allSections", nil)); err != nil {
+		t.Fatalf("click all sections: %v", err)
+	}
+	tt.Frame()
+
+	// 4. Viewport resizes across column breakpoints update cols with no horizontal overflow
+	// and preserve exact card widths on partial trailing rows.
+	for _, vp := range []struct {
+		w, h     int
+		wantCols int
+	}{
+		{1280, 900, 3},
+		{800, 900, 2},
+		{520, 900, 1},
+		{1280, 900, 3},
+	} {
+		tt.SetSize(vp.w, vp.h)
+		tt.Frame()
+		tt.Frame()
+		if app.overviewRowCache.cols != vp.wantCols {
+			t.Fatalf("viewport %dx%d: overviewRowCache.cols = %d, want %d", vp.w, vp.h, app.overviewRowCache.cols, vp.wantCols)
+		}
+		for _, a := range tt.AccessAll() {
+			if a.Bounds.W <= 0 || a.Bounds.H <= 0 {
+				continue
+			}
+			if a.Bounds.X+a.Bounds.W > float32(vp.w)+2 {
+				t.Errorf("viewport %dx%d: element %q overflows right edge: x=%.1f w=%.1f",
+					vp.w, vp.h, a.Name, a.Bounds.X, a.Bounds.W)
+			}
+		}
+	}
+
+	// Verify partial trailing row card width matches full row card width in 3-column layout.
+	// Find a section whose item count is not a multiple of 3.
+	for _, sec := range app.snap.Sections {
+		if len(sec.Items) > 3 && len(sec.Items)%3 != 0 {
+			app.sectionID = sec.ID
+			app.resetMainScroll()
+			tt.Frame()
+			tt.Frame()
+			// Scroll to bottom of this section so the partial trailing row is visible.
+			secRows := app.overviewRows(3)
+			app.overviewList.ScrollTo(len(secRows)-2, ui.End)
+			tt.Frame()
+			tt.Frame()
+			cards := mountedCards()
+			fullPkg := sec.Items[len(sec.Items)-len(sec.Items)%3-1]
+			partialPkg := sec.Items[len(sec.Items)-1]
+			fullInfo, okFull := cards[fullPkg.Pname]
+			partialInfo, okPartial := cards[partialPkg.Pname]
+			if okFull && okPartial {
+				diff := fullInfo.Bounds.W - partialInfo.Bounds.W
+				if diff < 0 {
+					diff = -diff
+				}
+				if diff > 1.5 {
+					t.Fatalf("partial row card %q width %.1f differs from full row card %q width %.1f",
+						partialPkg.Pname, partialInfo.Bounds.W, fullPkg.Pname, fullInfo.Bounds.W)
+				}
+			}
+			break
+		}
+	}
 }
 
 func TestResolveRepoRoot(t *testing.T) {
@@ -807,5 +1476,1244 @@ func TestEvalFlakeSnapshotCachePermissions(t *testing.T) {
 	}
 	if got := fileInfo.Mode().Perm(); got != 0o600 {
 		t.Fatalf("cache file mode after refresh = %04o, want 0600", got)
+	}
+}
+
+func TestBuildShelfItems(t *testing.T) {
+	t.Run("overview-mode", func(t *testing.T) {
+		app := mustTestApp(t)
+		app.viewMode = viewOverview
+		app.sectionID = ""
+
+		shelves, activeIdx := app.buildShelfItems()
+		if len(shelves) != len(app.snap.Sections)+1 {
+			t.Fatalf("expected %d shelves, got %d", len(app.snap.Sections)+1, len(shelves))
+		}
+		if activeIdx != 0 {
+			t.Fatalf("expected activeIdx 0 for all sections, got %d", activeIdx)
+		}
+		if shelves[0].id != "" || shelves[0].label != app.t("nav.allSections", nil) || shelves[0].count != app.snap.Meta.PackageCount {
+			t.Fatalf("unexpected all-sections item: %+v", shelves[0])
+		}
+		for i, sec := range app.snap.Sections {
+			got := shelves[i+1]
+			if got.id != sec.ID || got.label != app.t("sections."+sec.ID, nil) || got.count != len(sec.Items) {
+				t.Fatalf("shelf[%d] = %+v, want id=%q count=%d", i+1, got, sec.ID, len(sec.Items))
+			}
+		}
+
+		targetIdx := len(app.snap.Sections) - 1
+		app.sectionID = app.snap.Sections[targetIdx].ID
+		_, activeIdx = app.buildShelfItems()
+		if activeIdx != targetIdx+1 {
+			t.Fatalf("expected activeIdx %d for section %q, got %d", targetIdx+1, app.sectionID, activeIdx)
+		}
+	})
+
+	t.Run("settings-mode", func(t *testing.T) {
+		app := mustTestApp(t)
+		app.viewMode = viewSettings
+		app.sectionID = "gaming"
+
+		allPanels, counts := app.cachedSettingsPanels()
+		shelves, activeIdx := app.buildShelfItems()
+		if len(shelves) != len(app.snap.Sections)+1 {
+			t.Fatalf("expected %d shelves, got %d", len(app.snap.Sections)+1, len(shelves))
+		}
+		if shelves[0].id != "" || shelves[0].count != len(allPanels) {
+			t.Fatalf("unexpected settings all-sections item: %+v (want count=%d)", shelves[0], len(allPanels))
+		}
+		wantActive := 0
+		for i, sec := range app.snap.Sections {
+			got := shelves[i+1]
+			if got.id != sec.ID || got.count != counts[sec.ID] {
+				t.Fatalf("settings shelf[%d] = %+v, want id=%q count=%d", i+1, got, sec.ID, counts[sec.ID])
+			}
+			if sec.ID == "gaming" {
+				wantActive = i + 1
+			}
+		}
+		if activeIdx != wantActive {
+			t.Fatalf("expected activeIdx %d for gaming, got %d", wantActive, activeIdx)
+		}
+	})
+
+	t.Run("unknown-section-falls-back-to-zero", func(t *testing.T) {
+		app := mustTestApp(t)
+		app.sectionID = "does-not-exist"
+
+		_, activeIdx := app.buildShelfItems()
+		if activeIdx != 0 {
+			t.Fatalf("expected activeIdx 0 for unknown sectionID, got %d", activeIdx)
+		}
+	})
+
+	t.Run("empty-sections", func(t *testing.T) {
+		for _, mode := range []activeView{viewOverview, viewSettings} {
+			app := mustTestApp(t)
+			app.viewMode = mode
+			app.sectionID = "missing"
+			app.snap = &Snapshot{Meta: Meta{Hostname: "test", PackageCount: 0}}
+
+			shelves, activeIdx := app.buildShelfItems()
+			if len(shelves) != 1 {
+				t.Fatalf("mode %v: expected 1 leading shelf item, got %d", mode, len(shelves))
+			}
+			if shelves[0].id != "" || shelves[0].label != app.t("nav.allSections", nil) {
+				t.Fatalf("mode %v: unexpected leading shelf item %+v", mode, shelves[0])
+			}
+			if activeIdx != 0 {
+				t.Fatalf("mode %v: expected activeIdx 0, got %d", mode, activeIdx)
+			}
+		}
+	})
+}
+
+func TestShelfSelectionWideAndNarrow(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		w, h int
+	}{
+		{"wide-1440", 1440, 960},
+		{"narrow-760", 760, 900},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := mustTestApp(t)
+			tt := newReducedMotionTester(app, tc.w, tc.h)
+
+			target := app.snap.Sections[0]
+			targetLabel := app.t("sections."+target.ID, nil)
+
+			app.mainScroll.Y = 120
+			tt.Frame()
+			if err := tt.Click(targetLabel); err != nil {
+				t.Fatalf("%s: click shelf %q: %v", tc.name, targetLabel, err)
+			}
+			if app.sectionID != target.ID {
+				t.Fatalf("%s: expected sectionID %q, got %q", tc.name, target.ID, app.sectionID)
+			}
+			if app.mainScroll.Y != 0 {
+				t.Fatalf("%s: expected mainScroll.Y reset to 0, got %v", tc.name, app.mainScroll.Y)
+			}
+
+			app.mainScroll.Y = 85
+			tt.Frame()
+			allLabel := app.t("nav.allSections", nil)
+			if err := tt.Click(allLabel); err != nil {
+				t.Fatalf("%s: click all sections %q: %v", tc.name, allLabel, err)
+			}
+			if app.sectionID != "" {
+				t.Fatalf("%s: expected sectionID cleared, got %q", tc.name, app.sectionID)
+			}
+			if app.mainScroll.Y != 0 {
+				t.Fatalf("%s: expected mainScroll.Y reset to 0 after clicking all sections, got %v", tc.name, app.mainScroll.Y)
+			}
+		})
+	}
+}
+
+func newTextScaleTester(app *OverviewApp, w, h int, scale float32) *ui.Tester {
+	return ui.NewTesterWith(app.view, w, h, ui.TesterOptions{
+		Preferences: ui.Preferences{
+			ReduceMotion: true,
+			TextScale:    scale,
+		},
+	})
+}
+
+func mustFindBounds(t *testing.T, tt *ui.Tester, label string) ui.Rect {
+	t.Helper()
+	if r, ok := tt.Find(label); ok && r.W > 0 && r.H > 0 {
+		return r
+	}
+	for _, a := range tt.AccessAll() {
+		if a.Name == label && a.Bounds.W > 0 && a.Bounds.H > 0 {
+			return a.Bounds
+		}
+	}
+	t.Fatalf("element %q not found with positive bounds", label)
+	return ui.Rect{}
+}
+
+func assertNoHorizontalOverflow(t *testing.T, tt *ui.Tester, winW int, contextLabel string) {
+	t.Helper()
+	for _, a := range tt.AccessAll() {
+		if a.Bounds.W <= 0 || a.Bounds.H <= 0 {
+			continue
+		}
+		if a.Bounds.X+a.Bounds.W > float32(winW)+2 {
+			t.Errorf("%s: element %q overflows right edge: x=%.1f w=%.1f (win=%d)",
+				contextLabel, a.Name, a.Bounds.X, a.Bounds.W, winW)
+		}
+	}
+}
+
+func TestTextScaleThemeAndControls(t *testing.T) {
+	t.Run("non-positive-text-scale-normalizes-to-1", func(t *testing.T) {
+		for _, scale := range []float32{0, -1.5} {
+			app := mustTestApp(t)
+			_ = newTextScaleTester(app, 1280, 900, scale)
+			if app.cachedTheme == nil {
+				t.Fatalf("scale=%.1f: expected cachedTheme to be populated", scale)
+			}
+			if app.cachedTextScale != 1 {
+				t.Fatalf("scale=%.1f: expected normalized cachedTextScale=1, got %.2f", scale, app.cachedTextScale)
+			}
+			if math.Abs(float64(app.cachedTheme.FontSize-14.0)) > 0.01 {
+				t.Fatalf("scale=%.1f: expected FontSize=14.0, got %.2f", scale, app.cachedTheme.FontSize)
+			}
+		}
+	})
+
+	type metrics struct {
+		fontSize    float32
+		searchH     float32
+		viewTabH    float32
+		langTabH    float32
+		shelfH      float32
+		chipH       float32
+		pkgCardH    float32
+		resetBtnH   float32
+		detailBtnH  float32
+		menuItemH   float32
+		narrowChipH float32
+	}
+
+	measure := func(t *testing.T, scale float32) metrics {
+		t.Helper()
+		app := mustTestApp(t)
+		tt := newTextScaleTester(app, 1280, 900, scale)
+		assertNoHorizontalOverflow(t, tt, 1280, fmt.Sprintf("wide-overview-%.1fx", scale))
+
+		pkg := app.snap.Sections[0].Items[0]
+		m := metrics{
+			fontSize: app.cachedTheme.FontSize,
+			searchH:  mustFindBounds(t, tt, app.t("search.placeholder", nil)).H,
+			viewTabH: mustFindBounds(t, tt, app.t("nav.installed", nil)).H,
+			langTabH: mustFindBounds(t, tt, "English").H,
+			shelfH:   mustFindBounds(t, tt, app.t("nav.allSections", nil)).H,
+			chipH:    mustFindBounds(t, tt, app.t("toolbar.refresh", nil)).H,
+			pkgCardH: mustFindBounds(t, tt, pkg.Pname).H,
+		}
+
+		// Empty-state reset button.
+		app.query = "zzzz-nothing-matches"
+		tt.Frame()
+		m.resetBtnH = mustFindBounds(t, tt, app.t("empty.reset", nil)).H
+		app.query = ""
+		tt.Frame()
+
+		// Settings view overflow check.
+		app.viewMode = viewSettings
+		tt.Frame()
+		assertNoHorizontalOverflow(t, tt, 1280, fmt.Sprintf("wide-settings-%.1fx", scale))
+		app.viewMode = viewOverview
+		tt.Frame()
+
+		// Detail sheet action buttons.
+		app.selectedPkg = &pkg
+		app.sheetOpenAt = tt.Now()
+		tt.Frame()
+		assertNoHorizontalOverflow(t, tt, 1280, fmt.Sprintf("wide-detail-%.1fx", scale))
+		m.detailBtnH = mustFindBounds(t, tt, app.t("detail.copyName", nil)).H
+		app.selectedPkg = nil
+		tt.Frame()
+
+		// Context menu items.
+		app.menuPkg = &pkg
+		app.menuX, app.menuY = 400, 300
+		app.menuOpenAt = tt.Now()
+		tt.Frame()
+		assertNoHorizontalOverflow(t, tt, 1280, fmt.Sprintf("wide-menu-%.1fx", scale))
+		m.menuItemH = mustFindBounds(t, tt, app.t("menu.copyName", nil)).H
+		app.menuPkg = nil
+		tt.Frame()
+
+		// Narrow viewport (<860px) overview + settings overflow and horizontal shelf chips.
+		narrowApp := mustTestApp(t)
+		ntt := newTextScaleTester(narrowApp, 760, 900, scale)
+		assertNoHorizontalOverflow(t, ntt, 760, fmt.Sprintf("narrow-overview-%.1fx", scale))
+		m.narrowChipH = mustFindBounds(t, ntt, narrowApp.t("nav.allSections", nil)).H
+
+		narrowApp.viewMode = viewSettings
+		ntt.Frame()
+		assertNoHorizontalOverflow(t, ntt, 760, fmt.Sprintf("narrow-settings-%.1fx", scale))
+
+		return m
+	}
+
+	m1 := measure(t, 1.0)
+	m15 := measure(t, 1.5)
+	m2 := measure(t, 2.0)
+
+	if math.Abs(float64(m1.fontSize-14.0)) > 0.01 {
+		t.Fatalf("1.0x FontSize = %.2f, want 14.0", m1.fontSize)
+	}
+	if math.Abs(float64(m15.fontSize-21.0)) > 0.01 {
+		t.Fatalf("1.5x FontSize = %.2f, want 21.0", m15.fontSize)
+	}
+	if math.Abs(float64(m2.fontSize-28.0)) > 0.01 {
+		t.Fatalf("2.0x FontSize = %.2f, want 28.0", m2.fontSize)
+	}
+
+	checkGrowth := func(name string, v1, v15, v2 float32) {
+		t.Helper()
+		if !(v15 > v1 && v2 > v15) {
+			t.Errorf("%s did not grow monotonically with TextScale: 1.0x=%.1f 1.5x=%.1f 2.0x=%.1f", name, v1, v15, v2)
+		}
+	}
+	checkGrowth("SearchField height", m1.searchH, m15.searchH, m2.searchH)
+	checkGrowth("view tab height", m1.viewTabH, m15.viewTabH, m2.viewTabH)
+	checkGrowth("lang tab height", m1.langTabH, m15.langTabH, m2.langTabH)
+	checkGrowth("vertical shelf height", m1.shelfH, m15.shelfH, m2.shelfH)
+	checkGrowth("horizontal shelf chip height", m1.narrowChipH, m15.narrowChipH, m2.narrowChipH)
+	checkGrowth("chip button height", m1.chipH, m15.chipH, m2.chipH)
+	checkGrowth("package card height", m1.pkgCardH, m15.pkgCardH, m2.pkgCardH)
+	checkGrowth("empty reset button height", m1.resetBtnH, m15.resetBtnH, m2.resetBtnH)
+	checkGrowth("detail sheet button height", m1.detailBtnH, m15.detailBtnH, m2.detailBtnH)
+	checkGrowth("context menu item height", m1.menuItemH, m15.menuItemH, m2.menuItemH)
+}
+
+func TestTextScaleCaramelIslandAndTopBarClearance(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		w, h int
+	}{
+		{"wide-1280", 1280, 900},
+		{"narrow-760", 760, 900},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var prevCompactH, prevExpandedH float32
+			for _, scale := range []float32{1.0, 1.5, 2.0} {
+				app := mustTestApp(t)
+				tt := newTextScaleTester(app, tc.w, tc.h, scale)
+
+				compactH := app.island.Height()
+				compactW := app.island.Width()
+				if compactW > float32(tc.w)-18 {
+					t.Fatalf("scale=%.1f: compact island width %.1f exceeds window %d", scale, compactW, tc.w)
+				}
+				if prevCompactH > 0 && compactH <= prevCompactH {
+					t.Fatalf("scale=%.1f: compact island height %.1f did not grow past %.1f", scale, compactH, prevCompactH)
+				}
+				prevCompactH = compactH
+
+				// SearchField top edge must clear the compact CaramelIsland bottom (Top=10 + compactH).
+				searchBounds := mustFindBounds(t, tt, app.t("search.placeholder", nil))
+				islandBottom := float32(10) + compactH
+				if searchBounds.Y < islandBottom+4 {
+					t.Fatalf("scale=%.1f: search field top %.1f overlaps compact island bottom %.1f",
+						scale, searchBounds.Y, islandBottom)
+				}
+
+				// Expand CaramelIsland and confirm action buttons fit cleanly inside clipped container.
+				if err := tt.Click(app.t("island.label", map[string]any{"host": app.snap.Meta.Hostname})); err != nil {
+					t.Fatalf("scale=%.1f: click island: %v", scale, err)
+				}
+				if !app.island.expanded {
+					t.Fatalf("scale=%.1f: expected island to expand", scale)
+				}
+				expandedH := app.island.Height()
+				expandedW := app.island.Width()
+				if expandedW > float32(tc.w)-18 {
+					t.Fatalf("scale=%.1f: expanded island width %.1f exceeds window %d", scale, expandedW, tc.w)
+				}
+				if prevExpandedH > 0 && expandedH <= prevExpandedH {
+					t.Fatalf("scale=%.1f: expanded island height %.1f did not grow past %.1f", scale, expandedH, prevExpandedH)
+				}
+				prevExpandedH = expandedH
+
+				islandLeft := max(float32(10), (float32(tc.w)-expandedW)*0.5)
+				islandRight := islandLeft + expandedW
+				expBottom := float32(10) + expandedH
+				for _, btnLabel := range []string{app.t("island.refreshNow", nil), app.t("island.close", nil)} {
+					b := mustFindBounds(t, tt, btnLabel)
+					if b.X < islandLeft-1 || b.X+b.W > islandRight+1 || b.Y < 10 || b.Y+b.H > expBottom+1 {
+						t.Errorf("scale=%.1f: expanded island button %q bounds %+v clipped outside [%.1f..%.1f, 10..%.1f]",
+							scale, btnLabel, b, islandLeft, islandRight, expBottom)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestTextScaleDynamicPreferenceUpdate(t *testing.T) {
+	app := mustTestApp(t)
+	tt := newTextScaleTester(app, 1280, 900, 1.0)
+
+	theme1 := app.cachedTheme
+	if math.Abs(float64(theme1.FontSize-14.0)) > 0.01 {
+		t.Fatalf("initial FontSize = %.2f, want 14.0", theme1.FontSize)
+	}
+	compactH1 := app.island.Height()
+	searchH1 := mustFindBounds(t, tt, app.t("search.placeholder", nil)).H
+
+	// Dynamically switch to 2.0x without restarting the app.
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2.0})
+	if app.cachedTheme == theme1 {
+		t.Fatalf("expected cachedTheme to rebuild on TextScale change")
+	}
+	if math.Abs(float64(app.cachedTheme.FontSize-28.0)) > 0.01 {
+		t.Fatalf("2.0x FontSize = %.2f, want 28.0", app.cachedTheme.FontSize)
+	}
+	if app.island.Height() <= compactH1 {
+		t.Fatalf("expected compact island height to grow after dynamic TextScale=2.0: before=%.1f after=%.1f",
+			compactH1, app.island.Height())
+	}
+	searchH2 := mustFindBounds(t, tt, app.t("search.placeholder", nil)).H
+	if searchH2 <= searchH1 {
+		t.Fatalf("expected SearchField height to grow after dynamic TextScale=2.0: before=%.1f after=%.1f",
+			searchH1, searchH2)
+	}
+
+	// Expand island at 2.0x, then dynamically scale down to 1.5x while expanded.
+	if err := tt.Click(app.t("island.label", map[string]any{"host": app.snap.Meta.Hostname})); err != nil {
+		t.Fatalf("click island: %v", err)
+	}
+	expH2 := app.island.Height()
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1.5})
+	if !app.island.expanded {
+		t.Fatalf("expected island to stay expanded across TextScale change")
+	}
+	if math.Abs(float64(app.cachedTheme.FontSize-21.0)) > 0.01 {
+		t.Fatalf("1.5x FontSize = %.2f, want 21.0", app.cachedTheme.FontSize)
+	}
+	if app.island.Height() >= expH2 || math.Abs(float64(app.island.Height()-252)) > 2 {
+		t.Fatalf("expected expanded island height ~252 at 1.5x (was %.1f at 2.0x), got %.1f",
+			expH2, app.island.Height())
+	}
+}
+
+func TestRefreshErrorBannerIslandRecoveryAndAsyncNotices(t *testing.T) {
+	t.Run("startup-failure-banner-dismiss-copy-and-retry", func(t *testing.T) {
+		app := mustTestApp(t)
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		fullErr := "exit status 1: error: syntax error, unexpected ';'\n  at /etc/nixos/flake.nix:42:10\n  line 3 detail\n  line 4 detail"
+		done := make(chan struct{}, 2)
+		shouldFail := true
+		updated := *app.snap
+		updated.Meta.PackageCount = app.snap.Meta.PackageCount + 1
+
+		app.refreshFunc = func(ctx context.Context) (*Snapshot, error) {
+			if shouldFail {
+				return nil, fmt.Errorf("%s", fullErr)
+			}
+			return &updated, nil
+		}
+		app.onRefreshDone = func() {
+			done <- struct{}{}
+		}
+
+		// Silent startup refresh fails: inline banner appears, collapsed pill stays quiet (no notice),
+		// but island exposes error state in its accessible label.
+		app.triggerRefresh(nil, true)
+		waitDone(t, done, 2*time.Second, "startup refresh failure")
+		tt.Frame()
+
+		if app.refreshErr != fullErr {
+			t.Fatalf("expected refreshErr=%q, got %q", fullErr, app.refreshErr)
+		}
+		if app.island.noticeText != "" {
+			t.Fatalf("silent startup failure should not flash collapsed pill, got noticeText=%q", app.island.noticeText)
+		}
+		if !tt.HasText(app.t("error.refreshTitle", nil)) {
+			t.Fatalf("expected inline error banner title on startup failure")
+		}
+		if !tt.HasText(app.t("error.staleSnapshot", nil)) {
+			t.Fatalf("expected stale snapshot note in inline error banner")
+		}
+
+		// Error state must not block browsing or switching to Settings; banner stays visible in Settings too.
+		if err := tt.Click(app.t("nav.settings", nil)); err != nil {
+			t.Fatalf("click settings tab while error active: %v", err)
+		}
+		if !tt.HasText(app.t("error.refreshTitle", nil)) {
+			t.Fatalf("expected inline error banner visible in Settings view")
+		}
+		if err := tt.Click(app.t("nav.installed", nil)); err != nil {
+			t.Fatalf("click installed tab while error active: %v", err)
+		}
+
+		// Copy error copies the full untruncated error text.
+		if err := tt.Click(app.t("error.copy", nil)); err != nil {
+			t.Fatalf("click banner copy error: %v", err)
+		}
+		if got := tt.Clipboard(); got != fullErr {
+			t.Fatalf("clipboard = %q, want full error %q", got, fullErr)
+		}
+		// Let copy notice expire before checking island error label.
+		tt.Advance(2500 * time.Millisecond)
+
+		// Dismiss inline banner: banner hides while island retains error state.
+		if err := tt.Click(app.t("error.dismiss", nil)); err != nil {
+			t.Fatalf("click banner dismiss: %v", err)
+		}
+		if !app.refreshErrDismissed {
+			t.Fatalf("expected refreshErrDismissed=true after clicking Dismiss")
+		}
+		if tt.HasText(app.t("error.refreshTitle", nil)) {
+			t.Fatalf("expected inline error banner hidden after Dismiss")
+		}
+
+		// Expand Caramel Island via its error-state label and verify error details + retry.
+		errIslandLabel := app.t("island.label", map[string]any{"host": app.snap.Meta.Hostname}) + " — " + app.t("island.refreshFailed", nil)
+		if err := tt.Click(errIslandLabel); err != nil {
+			t.Fatalf("click island with error indicator %q: %v", errIslandLabel, err)
+		}
+		if !app.island.expanded {
+			t.Fatalf("expected island expanded")
+		}
+		if !tt.HasText(app.t("island.refreshErrorTitle", nil)) {
+			t.Fatalf("expected error title inside expanded Caramel Island")
+		}
+		if app.island.Height() <= 168 {
+			t.Fatalf("expected expanded Caramel Island height > 168 when showing error, got %.1f", app.island.Height())
+		}
+
+		// Retry from expanded island succeeds and clears all error indicators.
+		shouldFail = false
+		if err := tt.Click(app.t("island.retryRefresh", nil)); err != nil {
+			t.Fatalf("click island retry: %v", err)
+		}
+		waitDone(t, done, 2*time.Second, "retry refresh success")
+		tt.Frame()
+
+		if app.refreshErr != "" || app.refreshErrDismissed {
+			t.Fatalf("expected refreshErr cleared after retry, got err=%q dismissed=%v", app.refreshErr, app.refreshErrDismissed)
+		}
+		if app.snap.Meta.PackageCount != updated.Meta.PackageCount {
+			t.Fatalf("expected snapshot updated after retry, got count=%d", app.snap.Meta.PackageCount)
+		}
+		if tt.HasText(app.t("island.refreshErrorTitle", nil)) {
+			t.Fatalf("expected island error card cleared after successful retry")
+		}
+	})
+
+	t.Run("async-manual-refresh-queues-notice-resizes-and-auto-dismisses", func(t *testing.T) {
+		app := mustTestApp(t)
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		gate := make(chan struct{})
+		done := make(chan struct{}, 1)
+		updated := *app.snap
+		updated.Meta.PackageCount = app.snap.Meta.PackageCount + 2
+
+		app.refreshFunc = func(ctx context.Context) (*Snapshot, error) {
+			<-gate
+			return &updated, nil
+		}
+		app.onRefreshDone = func() {
+			done <- struct{}{}
+		}
+
+		// Trigger manual refresh via toolbar button.
+		if err := tt.Click(app.t("toolbar.refresh", nil)); err != nil {
+			t.Fatalf("click toolbar refresh: %v", err)
+		}
+		if !app.refreshing {
+			t.Fatalf("expected app.refreshing=true while in flight")
+		}
+
+		// Open island while refreshing and verify busy label is shown.
+		busyLabel := app.t("island.label", map[string]any{"host": app.snap.Meta.Hostname}) + " — " + app.t("toolbar.refreshing", nil)
+		if err := tt.Click(busyLabel); err != nil {
+			t.Fatalf("click busy island: %v", err)
+		}
+		if !tt.HasText(app.t("toolbar.refreshing", nil)) {
+			t.Fatalf("expected expanded island to display toolbar.refreshing while busy")
+		}
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+		// Move focus away from the collapsed island pill (Escape restores focus to it,
+		// which intentionally pauses timed notices under WCAG 2.2 Technique G4).
+		tt.ClickAt(20, 400)
+
+		// Complete refresh and verify queued notice resizes pill and expires automatically.
+		close(gate)
+		waitDone(t, done, 2*time.Second, "manual refresh completion")
+		tt.Frame()
+
+		wantNotice := app.t("island.refreshDone", map[string]any{"count": updated.Meta.PackageCount})
+		if app.island.noticeText != wantNotice {
+			t.Fatalf("expected drained notice %q, got %q", wantNotice, app.island.noticeText)
+		}
+		if app.island.Width() < 190 {
+			t.Fatalf("expected collapsed pill resized to fit notice, got width=%.1f", app.island.Width())
+		}
+
+		// Advance past 2200ms timeout without extra user input: notice clears automatically.
+		tt.Advance(2600 * time.Millisecond)
+		if app.island.noticeText != "" {
+			t.Fatalf("expected refreshDone notice to auto-dismiss after timeout, got %q", app.island.noticeText)
+		}
+	})
+
+	t.Run("error-banner-and-island-no-overflow-narrow-and-dark", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			w, h int
+			dark ThemeMode
+		}{
+			{"narrow-light", 760, 900, ThemeLight},
+			{"wide-dark", 1440, 960, ThemeDark},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				app := mustTestApp(t)
+				app.themeMode = tc.dark
+				app.refreshErr = "nix eval failed: attribute 'foo' missing in /etc/nixos/flake.nix"
+				tt := newReducedMotionTester(app, tc.w, tc.h)
+
+				if !tt.HasText(app.t("error.refreshTitle", nil)) {
+					t.Fatalf("%s: missing inline error banner", tc.name)
+				}
+				for _, a := range tt.AccessAll() {
+					if a.Bounds.W <= 0 || a.Bounds.H <= 0 {
+						continue
+					}
+					if a.Bounds.X+a.Bounds.W > float32(tc.w)+2 {
+						t.Errorf("%s: element %q overflows right edge: x=%.1f w=%.1f (win=%d)",
+							tc.name, a.Name, a.Bounds.X, a.Bounds.W, tc.w)
+					}
+				}
+			})
+		}
+	})
+}
+
+func TestSearchByProvidedPrograms(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
+	const fullRev = "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6"
+
+	items := []Package{
+		{
+			Pname:       "ripgrep",
+			Version:     strPtr("16.0.0"),
+			Description: strPtr("Utility that combines the usability of The Silver Searcher with the raw speed of grep"),
+			Section:     "shell",
+			MainProgram: strPtr("rg"),
+			Programs:    []string{"rg"},
+			Position:    strPtr("pkgs/by-name/ri/ripgrep/package.nix:45"),
+		},
+		{
+			Pname:       "helix-wrapped-25.07.1",
+			Description: strPtr("A post-modern modal text editor"),
+			Section:     "dev",
+			MainProgram: strPtr("hx"),
+			Programs:    []string{"hx"},
+			Position:    strPtr("pkgs/by-name/he/helix/package.nix:60"),
+		},
+		{
+			Pname:       "jujutsu",
+			Version:     strPtr("0.48.0"),
+			Description: strPtr("Git-compatible DVCS that is both simple and powerful"),
+			Section:     "dev",
+			MainProgram: strPtr("jj"),
+			Programs:    []string{"jj"},
+			Position:    strPtr("pkgs/by-name/ju/jujutsu/package.nix:55"),
+		},
+		{
+			Pname:       "bind",
+			Version:     strPtr("9.20.31"),
+			Description: strPtr("Domain name server"),
+			Section:     "network",
+			MainProgram: strPtr("dig"),
+			Programs:    []string{"delv", "dig", "host", "mdig", "named", "nslookup", "nsupdate", "rndc"},
+			Position:    strPtr("pkgs/servers/dns/bind/default.nix:142"),
+		},
+		{
+			Pname:       "android-tools",
+			Version:     strPtr("37.0.0p1"),
+			Description: strPtr("Android SDK platform tools"),
+			Section:     "dev",
+			MainProgram: strPtr("adb"),
+			Programs:    []string{"adb", "fastboot", "mke2fs.android"},
+			Position:    strPtr("pkgs/by-name/an/android-tools/package.nix:88"),
+		},
+		{
+			Pname:       "wl-clipboard",
+			Version:     strPtr("2.3.0"),
+			Description: strPtr("Command-line copy/paste utilities for Wayland"),
+			Section:     "desktop",
+			MainProgram: strPtr("wl-copy"),
+			Programs:    []string{"wl-copy", "wl-paste"},
+			Position:    strPtr("pkgs/by-name/wl/wl-clipboard/package.nix:31"),
+		},
+	}
+
+	app := mustTestApp(t)
+	app.setLocale("en")
+	app.snap = &Snapshot{
+		Meta: Meta{
+			Hostname:       "nixos",
+			System:         "x86_64-linux",
+			NixpkgsRev:     fullRev[:7],
+			NixpkgsFullRev: fullRev,
+			PackageCount:   len(items),
+		},
+		Total: len(items),
+		Sections: []Section{
+			{ID: "shell", Label: "Shell & CLI", Items: []Package{items[0]}},
+			{ID: "dev", Label: "Development", Items: []Package{items[1], items[2], items[4]}},
+			{ID: "network", Label: "Network", Items: []Package{items[3]}},
+			{ID: "desktop", Label: "Desktop", Items: []Package{items[5]}},
+		},
+	}
+
+	cases := []struct {
+		query string
+		want  string
+	}{
+		{"rg", "ripgrep"},
+		{"hx", "helix-wrapped-25.07.1"},
+		{"jj", "jujutsu"},
+		{"dig", "bind"},
+		{"adb", "android-tools"},
+		{"wl-copy", "wl-clipboard"},
+		{"wl-paste", "wl-clipboard"},
+		{"fastboot android", "android-tools"},
+		{"DIG network", "bind"},
+	}
+
+	for _, tc := range cases {
+		app.query = tc.query
+		secs, _ := app.filteredSections()
+		var got []string
+		for _, sec := range secs {
+			for _, p := range sec.Items {
+				got = append(got, p.Pname)
+				if !app.matchesPkg(p) {
+					t.Errorf("query %q: matchesPkg(%q) = false, want true", tc.query, p.Pname)
+				}
+			}
+		}
+		if !slices.Contains(got, tc.want) {
+			t.Errorf("query %q: filteredSections returned %v, want %q", tc.query, got, tc.want)
+		}
+	}
+
+	// Backward compatibility: older snapshots lacking new fields still parse cleanly.
+	legacyJSON := `{"meta":{"hostname":"old-host","nixpkgsRev":"a349d4b"},"sections":[{"id":"shell","label":"Shell","items":[{"pname":"ripgrep","section":"shell"}]}],"total":1}`
+	legacySnap, err := parseSnapshot([]byte(legacyJSON))
+	if err != nil {
+		t.Fatalf("parseSnapshot legacy JSON: %v", err)
+	}
+	if legacySnap.Meta.NixpkgsFullRev != "" {
+		t.Fatalf("expected empty NixpkgsFullRev on legacy snapshot, got %q", legacySnap.Meta.NixpkgsFullRev)
+	}
+	pkg0 := legacySnap.Sections[0].Items[0]
+	if pkg0.Position != nil || pkg0.MainProgram != nil || len(pkg0.Programs) != 0 {
+		t.Fatalf("expected zero optional fields on legacy package, got %+v", pkg0)
+	}
+}
+
+func TestSourceURLAndLocalPathResolution(t *testing.T) {
+	const fullRev = "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6"
+	const shortRev = "23bf328"
+
+	if got, want := upstreamSourceURL("pkgs/servers/dns/bind/default.nix:142", fullRev, shortRev),
+		"https://github.com/NixOS/nixpkgs/blob/"+fullRev+"/pkgs/servers/dns/bind/default.nix#L142"; got != want {
+		t.Fatalf("upstreamSourceURL fullRev = %q, want %q", got, want)
+	}
+	if got, want := upstreamSourceURL("pkgs/by-name/ri/ripgrep/package.nix:45", "", shortRev),
+		"https://github.com/NixOS/nixpkgs/blob/"+shortRev+"/pkgs/by-name/ri/ripgrep/package.nix#L45"; got != want {
+		t.Fatalf("upstreamSourceURL shortRev fallback = %q, want %q", got, want)
+	}
+	if got, want := upstreamSourceURL("pkgs/by-name/ri/ripgrep/package.nix", fullRev, shortRev),
+		"https://github.com/NixOS/nixpkgs/blob/"+fullRev+"/pkgs/by-name/ri/ripgrep/package.nix"; got != want {
+		t.Fatalf("upstreamSourceURL without line = %q, want %q", got, want)
+	}
+	for _, bad := range []string{
+		"",
+		"/etc/passwd:1",
+		"../outside.nix:10",
+		"pkgs/../../etc/passwd:1",
+		"pkgs/bad\nline.nix:1",
+	} {
+		if got := upstreamSourceURL(bad, fullRev, shortRev); got != "" {
+			t.Errorf("upstreamSourceURL(%q) = %q, want empty", bad, got)
+		}
+	}
+	if got := upstreamSourceURL("pkgs/servers/dns/bind/default.nix:142", "unknown", "unknown"); got != "" {
+		t.Errorf("upstreamSourceURL with unknown rev = %q, want empty", got)
+	}
+
+	repoDir := filepath.Join(t.TempDir(), "dotfiles")
+	absPath, ok := localSourcePath(repoDir, "pkgs/overview.nix:12")
+	wantAbs := filepath.Join(repoDir, "pkgs", "overview.nix")
+	if !ok || absPath != wantAbs {
+		t.Fatalf("localSourcePath = (%q, %v), want (%q, true)", absPath, ok, wantAbs)
+	}
+	if _, ok := localSourcePath("", "pkgs/overview.nix:12"); ok {
+		t.Fatalf("localSourcePath with empty repoRoot should return false")
+	}
+	if _, ok := localSourcePath(repoDir, "../escape.nix:1"); ok {
+		t.Fatalf("localSourcePath with path traversal should return false")
+	}
+}
+
+func TestDetailSheetProgramsAndSourceLinks(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
+	const fullRev = "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6"
+
+	bindPkg := Package{
+		Pname:       "bind",
+		Version:     strPtr("9.20.31"),
+		Description: strPtr("Domain name server"),
+		Homepage:    strPtr("https://www.isc.org/bind/"),
+		License:     []string{"mpl20"},
+		Section:     "network",
+		Module:      strPtr("modules/network/base.nix"),
+		Position:    strPtr("pkgs/servers/dns/bind/default.nix:142"),
+		MainProgram: strPtr("dig"),
+		Programs: []string{
+			"arpaname", "delv", "dig", "dnssec-keygen", "host",
+			"mdig", "named", "nslookup", "nsupdate", "rndc", "tsig-keygen",
+		},
+	}
+	localPkg := Package{
+		Pname:       "overview",
+		Version:     strPtr("0.1.0"),
+		Description: strPtr("Native MyGo desktop app"),
+		Local:       true,
+		Section:     "desktop",
+		Module:      strPtr("modules/desktop/apps.nix"),
+		Position:    strPtr("pkgs/overview.nix:12"),
+		MainProgram: strPtr("overview"),
+		Programs:    []string{"overview"},
+	}
+
+	makeApp := func(repoRoot, locale string) *OverviewApp {
+		app := mustTestApp(t)
+		app.repoRoot = repoRoot
+		app.setLocale(locale)
+		app.snap = &Snapshot{
+			Meta: Meta{
+				Hostname:       "nixos",
+				System:         "x86_64-linux",
+				NixpkgsRev:     fullRev[:7],
+				NixpkgsFullRev: fullRev,
+				PackageCount:   2,
+				LocalCount:     1,
+			},
+			Total: 2,
+			Sections: []Section{
+				{ID: "network", Label: "Network", Items: []Package{bindPkg}},
+				{ID: "desktop", Label: "Desktop", Items: []Package{localPkg}},
+			},
+		}
+		return app
+	}
+
+	t.Run("programs-chips-collapse-and-upstream-source", func(t *testing.T) {
+		app := makeApp("", "en")
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		pkg := bindPkg
+		app.selectedPkg = &pkg
+		app.sheetOpenAt = tt.Now()
+		tt.Frame()
+
+		// Main program chip "dig" is rendered and appears before secondary chips.
+		digInfo, okDig := tt.Access("dig")
+		arpanameInfo, okArp := tt.Access("arpaname")
+		if !okDig || !okArp {
+			t.Fatalf("expected dig (ok=%v) and arpaname (ok=%v) chips in detail sheet", okDig, okArp)
+		}
+		if digInfo.Bounds.X >= arpanameInfo.Bounds.X && digInfo.Bounds.Y <= arpanameInfo.Bounds.Y {
+			t.Fatalf("expected mainProgram 'dig' before 'arpaname': dig=%+v arpaname=%+v", digInfo.Bounds, arpanameInfo.Bounds)
+		}
+
+		// Collapsed after 8 chips: 9th+ programs ("nsupdate", "rndc", "tsig-keygen") hidden until expanded.
+		if _, ok := tt.Access("tsig-keygen"); ok {
+			t.Fatalf("expected tsig-keygen to be hidden while collapsed")
+		}
+		moreLabel := app.t("detail.showMorePrograms", map[string]any{"count": 3})
+		if !tt.HasText(moreLabel) {
+			t.Fatalf("expected expand toggle %q", moreLabel)
+		}
+
+		// Clicking a chip copies the command name.
+		if err := tt.Click("dig"); err != nil {
+			t.Fatalf("click dig chip: %v", err)
+		}
+		if got := tt.Clipboard(); got != "dig" {
+			t.Fatalf("clipboard after clicking dig chip = %q, want %q", got, "dig")
+		}
+
+		// Expanding reveals remaining programs and Show less toggle.
+		if err := tt.Click(moreLabel); err != nil {
+			t.Fatalf("click expand toggle %q: %v", moreLabel, err)
+		}
+		if !app.sheetProgramsExpanded {
+			t.Fatalf("expected sheetProgramsExpanded=true")
+		}
+		if _, ok := tt.Access("tsig-keygen"); !ok {
+			t.Fatalf("expected tsig-keygen chip visible after expanding")
+		}
+		if err := tt.Click("tsig-keygen"); err != nil {
+			t.Fatalf("click tsig-keygen chip: %v", err)
+		}
+		if got := tt.Clipboard(); got != "tsig-keygen" {
+			t.Fatalf("clipboard after clicking tsig-keygen = %q, want %q", got, "tsig-keygen")
+		}
+
+		// Clicking Source row link and Open source button both open pinned GitHub URL.
+		wantURL := "https://github.com/NixOS/nixpkgs/blob/" + fullRev + "/pkgs/servers/dns/bind/default.nix#L142"
+		if err := tt.Click("pkgs/servers/dns/bind/default.nix:142"); err != nil {
+			t.Fatalf("click source row link: %v", err)
+		}
+		if !slices.Contains(tt.OpenedURLs(), wantURL) {
+			t.Fatalf("after source row click OpenedURLs = %v, want %q", tt.OpenedURLs(), wantURL)
+		}
+		if err := tt.Click(app.t("detail.openSource", nil)); err != nil {
+			t.Fatalf("click Open source button: %v", err)
+		}
+		if len(tt.OpenedURLs()) < 2 {
+			t.Fatalf("expected Open source button to open URL again, got %v", tt.OpenedURLs())
+		}
+
+		// Verify no horizontal overflow and all interactive controls focusable.
+		for _, a := range tt.AccessAll() {
+			if a.Bounds.W <= 0 || a.Bounds.H <= 0 {
+				continue
+			}
+			if a.Bounds.X+a.Bounds.W > 1282 {
+				t.Errorf("element %q overflows right edge: x=%.1f w=%.1f", a.Name, a.Bounds.X, a.Bounds.W)
+			}
+			if isInteractiveRole(a.Role) && !a.Focusable {
+				t.Errorf("interactive element %q (role=%v) missing Focusable=true", a.Name, a.Role)
+			}
+		}
+
+		// Context menu Open source action.
+		app.selectedPkg = nil
+		app.menuPkg = &pkg
+		app.menuOpenAt = tt.Now()
+		app.menuX, app.menuY = 400, 300
+		tt.Frame()
+		if err := tt.Click(app.t("menu.openSource", nil)); err != nil {
+			t.Fatalf("click context menu openSource: %v", err)
+		}
+		if len(tt.OpenedURLs()) < 3 {
+			t.Fatalf("expected context menu openSource to open %q, got %v", wantURL, tt.OpenedURLs())
+		}
+	})
+
+	t.Run("local-source-open-and-copy-fallback", func(t *testing.T) {
+		repoDir := filepath.Join(t.TempDir(), "dotfiles")
+		app := makeApp(repoDir, "en")
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		pkg := localPkg
+		app.selectedPkg = &pkg
+		app.sheetOpenAt = tt.Now()
+		tt.Frame()
+
+		if err := tt.Click(app.t("detail.openSource", nil)); err != nil {
+			t.Fatalf("click local Open source: %v", err)
+		}
+		wantURI := "file://" + filepath.Join(repoDir, "pkgs", "overview.nix")
+		if !slices.Contains(tt.OpenedURLs(), wantURI) {
+			t.Fatalf("local Open source OpenedURLs = %v, want %q", tt.OpenedURLs(), wantURI)
+		}
+
+		// When repoRoot is empty, clicking Open source copies relative path:line.
+		appNoRepo := makeApp("", "en")
+		ttNoRepo := newReducedMotionTester(appNoRepo, 1280, 900)
+		appNoRepo.selectedPkg = &pkg
+		appNoRepo.sheetOpenAt = ttNoRepo.Now()
+		ttNoRepo.Frame()
+		if err := ttNoRepo.Click(appNoRepo.t("detail.openSource", nil)); err != nil {
+			t.Fatalf("click local Open source without repoRoot: %v", err)
+		}
+		if got := ttNoRepo.Clipboard(); got != "pkgs/overview.nix:12" {
+			t.Fatalf("clipboard fallback without repoRoot = %q, want %q", got, "pkgs/overview.nix:12")
+		}
+	})
+
+	t.Run("localized-labels-en-and-zh", func(t *testing.T) {
+		for _, loc := range []string{"en", "zh"} {
+			app := makeApp("", loc)
+			for _, key := range []string{
+				"detail.programs",
+				"detail.showMorePrograms",
+				"detail.showLessPrograms",
+				"detail.source",
+				"detail.openSource",
+				"menu.openSource",
+			} {
+				val := app.t(key, map[string]any{"count": 3})
+				if val == "" || val == key || strings.Contains(val, "{count}") {
+					t.Errorf("locale %s: bad translation for %q -> %q", loc, key, val)
+				}
+			}
+		}
+	})
+}
+
+func TestIsSafeDesktopID(t *testing.T) {
+	tests := []struct {
+		raw  string
+		want bool
+	}{
+		{raw: "librewolf.desktop", want: true},
+		{raw: "org.pwmt.zathura.desktop", want: true},
+		{raw: "com.mitchellh.ghostty.desktop", want: true},
+		{raw: "  librewolf.desktop  ", want: true},
+		{raw: "librewolf", want: true},
+		{raw: "", want: false},
+		{raw: "   ", want: false},
+		{raw: ".", want: false},
+		{raw: "..", want: false},
+		{raw: "../librewolf.desktop", want: false},
+		{raw: "foo..bar.desktop", want: false},
+		{raw: "share/applications/librewolf.desktop", want: false},
+		{raw: "/usr/share/applications/librewolf.desktop", want: false},
+		{raw: `foo\bar.desktop`, want: false},
+		{raw: "--version", want: false},
+		{raw: "-h", want: false},
+		{raw: "app\nname.desktop", want: false},
+		{raw: "app\x00.desktop", want: false},
+		{raw: "app\x7f.desktop", want: false},
+	}
+
+	for _, tc := range tests {
+		if got := isSafeDesktopID(tc.raw); got != tc.want {
+			t.Errorf("isSafeDesktopID(%q) = %v, want %v", tc.raw, got, tc.want)
+		}
+	}
+}
+
+func TestDesktopEntryLaunchDetailSheetAndContextMenu(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
+
+	launchablePkg := Package{
+		Pname:       "librewolf",
+		Version:     strPtr("162.0-1"),
+		Description: strPtr("Fork of Firefox, focused on privacy, security and freedom"),
+		Homepage:    strPtr("https://librewolf.net/"),
+		License:     []string{"mpl20"},
+		Section:     "desktop",
+		Module:      strPtr("modules/desktop/apps.nix"),
+		DesktopID:   strPtr("librewolf.desktop"),
+	}
+	nonDesktopPkg := Package{
+		Pname:       "ripgrep",
+		Version:     strPtr("14.1.1"),
+		Description: strPtr("Fast line-oriented search tool"),
+		Homepage:    strPtr("https://github.com/BurntSushi/ripgrep"),
+		Section:     "shell",
+	}
+	invalidDesktopPkg := Package{
+		Pname:       "malformed-app",
+		Version:     strPtr("1.0.0"),
+		Description: strPtr("Package with invalid desktop ID"),
+		Homepage:    strPtr("https://example.com"),
+		Section:     "desktop",
+		DesktopID:   strPtr("../evil.desktop"),
+	}
+
+	t.Run("detail-sheet-launch-and-failure", func(t *testing.T) {
+		app := mustTestApp(t)
+		app.setLocale("en")
+		var launched []string
+		var launchErr error
+		app.launchFunc = func(id string) error {
+			launched = append(launched, id)
+			return launchErr
+		}
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		pkg := launchablePkg
+		app.selectedPkg = &pkg
+		app.sheetOpenAt = tt.Now()
+		tt.Frame()
+
+		openAppLabel := app.t("detail.openApp", nil)
+		openHPLabel := app.t("detail.openHomepage", nil)
+		if !tt.HasText(openAppLabel) || !tt.HasText(openHPLabel) {
+			t.Fatalf("expected both %q and %q in detail sheet", openAppLabel, openHPLabel)
+		}
+		cur, ok := focusedAccessNode(tt)
+		if !ok || cur.Name != openAppLabel {
+			t.Fatalf("expected detail sheet AutoFocus on %q, got ok=%v name=%q", openAppLabel, ok, cur.Name)
+		}
+
+		// Successful launch invokes launchFunc and flashes island.launched.
+		if err := tt.Click(openAppLabel); err != nil {
+			t.Fatalf("click %q: %v", openAppLabel, err)
+		}
+		if len(launched) != 1 || launched[0] != "librewolf.desktop" {
+			t.Fatalf("expected launchFunc called with librewolf.desktop, got %v", launched)
+		}
+		wantSuccess := app.t("island.launched", map[string]any{"text": pkg.Pname})
+		if app.island.noticeText != wantSuccess {
+			t.Fatalf("expected island notice %q, got %q", wantSuccess, app.island.noticeText)
+		}
+
+		// Launch failure flashes island.launchFailed.
+		launchErr = errors.New("gtk-launch not found")
+		if err := tt.Click(openAppLabel); err != nil {
+			t.Fatalf("click %q on error: %v", openAppLabel, err)
+		}
+		wantFail := app.t("island.launchFailed", map[string]any{"text": pkg.Pname})
+		if app.island.noticeText != wantFail {
+			t.Fatalf("expected island error notice %q, got %q", wantFail, app.island.noticeText)
+		}
+	})
+
+	t.Run("detail-sheet-hidden-for-non-desktop-and-invalid-id", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			pkg  Package
+		}{
+			{"nil-desktop-id", nonDesktopPkg},
+			{"invalid-desktop-id", invalidDesktopPkg},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				app := mustTestApp(t)
+				app.setLocale("en")
+				called := false
+				app.launchFunc = func(string) error {
+					called = true
+					return nil
+				}
+				tt := newReducedMotionTester(app, 1280, 900)
+
+				pkg := tc.pkg
+				app.selectedPkg = &pkg
+				app.sheetOpenAt = tt.Now()
+				tt.Frame()
+
+				openAppLabel := app.t("detail.openApp", nil)
+				openHPLabel := app.t("detail.openHomepage", nil)
+				if tt.HasText(openAppLabel) {
+					t.Fatalf("unexpected %q button for %s", openAppLabel, tc.name)
+				}
+				cur, ok := focusedAccessNode(tt)
+				if !ok || cur.Name != openHPLabel {
+					t.Fatalf("expected AutoFocus on %q, got ok=%v name=%q", openHPLabel, ok, cur.Name)
+				}
+				if called {
+					t.Fatalf("launchFunc should not be called for %s", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("context-menu-launch-visibility-and-invocation", func(t *testing.T) {
+		app := mustTestApp(t)
+		app.setLocale("en")
+		var launched []string
+		app.launchFunc = func(id string) error {
+			launched = append(launched, id)
+			return nil
+		}
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		// Launchable package shows leading Open app item.
+		pkg := launchablePkg
+		app.menuPkg = &pkg
+		app.menuOpenAt = tt.Now()
+		app.menuX, app.menuY = 400, 300
+		tt.Frame()
+
+		menuOpenApp := app.t("menu.openApp", nil)
+		cur, ok := focusedAccessNode(tt)
+		if !ok || cur.Name != menuOpenApp {
+			t.Fatalf("expected initial context menu focus on %q, got ok=%v name=%q", menuOpenApp, ok, cur.Name)
+		}
+		if err := tt.Click(menuOpenApp); err != nil {
+			t.Fatalf("click context menu %q: %v", menuOpenApp, err)
+		}
+		if app.menuPkg != nil {
+			t.Fatalf("expected context menu closed after launch click")
+		}
+		if len(launched) != 1 || launched[0] != "librewolf.desktop" {
+			t.Fatalf("expected launchFunc called with librewolf.desktop, got %v", launched)
+		}
+
+		// Non-desktop and invalid-ID packages omit Open app in context menu.
+		for _, p := range []Package{nonDesktopPkg, invalidDesktopPkg} {
+			curPkg := p
+			app.menuPkg = &curPkg
+			app.menuOpenAt = tt.Now()
+			app.menuX, app.menuY = 400, 300
+			tt.Frame()
+			if tt.HasText(menuOpenApp) {
+				t.Fatalf("unexpected %q context menu item for %q", menuOpenApp, curPkg.Pname)
+			}
+			cur, ok = focusedAccessNode(tt)
+			copyLabel := app.t("menu.copyName", nil)
+			if !ok || cur.Name != copyLabel {
+				t.Fatalf("expected initial focus on %q for %q, got ok=%v name=%q", copyLabel, curPkg.Pname, ok, cur.Name)
+			}
+		}
+	})
+
+	t.Run("detail-sheet-zero-horizontal-overflow-narrow-widths", func(t *testing.T) {
+		for _, locale := range []string{"en", "zh"} {
+			for _, w := range []int{760, 480} {
+				name := fmt.Sprintf("%s-%d", locale, w)
+				t.Run(name, func(t *testing.T) {
+					app := mustTestApp(t)
+					app.setLocale(locale)
+					tt := newReducedMotionTester(app, w, 900)
+
+					pkg := launchablePkg
+					app.selectedPkg = &pkg
+					app.sheetOpenAt = tt.Now()
+					tt.Frame()
+
+					for _, a := range tt.AccessAll() {
+						if a.Bounds.W <= 0 || a.Bounds.H <= 0 {
+							continue
+						}
+						if a.Bounds.X+a.Bounds.W > float32(w)+2 {
+							t.Errorf("%s: element %q overflows right edge: x=%.1f w=%.1f (win=%d)",
+								name, a.Name, a.Bounds.X, a.Bounds.W, w)
+						}
+					}
+				})
+			}
+		}
+	})
+}
+
+func TestLaunchDesktopAppExec(t *testing.T) {
+	base := t.TempDir()
+	fakeBin := filepath.Join(base, "bin")
+	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+		t.Fatalf("mkdir fake bin: %v", err)
+	}
+	marker := filepath.Join(base, "launched-id.txt")
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s' \"$1\" > %q\n", marker)
+	if err := os.WriteFile(filepath.Join(fakeBin, "gtk-launch"), []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake gtk-launch: %v", err)
+	}
+
+	t.Setenv("PATH", fakeBin)
+	if err := launchDesktopApp("librewolf.desktop"); err != nil {
+		t.Fatalf("launchDesktopApp: %v", err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		raw, err := os.ReadFile(marker)
+		if err == nil && string(raw) == "librewolf.desktop" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("fake gtk-launch did not record desktop ID (err=%v content=%q)", err, string(raw))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Missing gtk-launch binary returns an error.
+	t.Setenv("PATH", t.TempDir())
+	if err := launchDesktopApp("librewolf.desktop"); err == nil {
+		t.Fatalf("expected error when gtk-launch is missing from PATH")
 	}
 }

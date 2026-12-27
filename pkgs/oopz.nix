@@ -88,7 +88,7 @@ stdenvNoCC.mkDerivation {
     runHook postInstallCheck
   '';
 
-  passthru.bump = [ ];
+  passthru.bump = [ "--build" ];
 
   meta = {
     description = "Electron shell for the OOPZ voice chat web client";

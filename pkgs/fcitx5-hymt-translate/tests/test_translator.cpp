@@ -9,12 +9,15 @@
 #include <unistd.h>
 
 #include <atomic>
+#undef NDEBUG
 #include <cassert>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -123,6 +126,59 @@ void drainUntilStopped(int clientFd, const std::atomic<bool> &stop) {
     }
 }
 
+std::string readHttpRequest(int clientFd) {
+    std::string req;
+    char buf[1024];
+    pollfd pfd{};
+    pfd.fd = clientFd;
+    pfd.events = POLLIN;
+    size_t headerEnd = std::string::npos;
+    size_t contentLength = 0;
+
+    while (::poll(&pfd, 1, 2000) > 0 && (pfd.revents & POLLIN)) {
+        const ssize_t n = ::recv(clientFd, buf, sizeof(buf), 0);
+        if (n <= 0) {
+            break;
+        }
+        req.append(buf, static_cast<size_t>(n));
+        if (headerEnd == std::string::npos) {
+            headerEnd = req.find("\r\n\r\n");
+            if (headerEnd != std::string::npos) {
+                const std::string headers = req.substr(0, headerEnd);
+                const std::string needle = "Content-Length:";
+                size_t pos = headers.find(needle);
+                if (pos == std::string::npos) {
+                    pos = headers.find("content-length:");
+                }
+                if (pos != std::string::npos) {
+                    pos += needle.size();
+                    const size_t eol = headers.find("\r\n", pos);
+                    const std::string lenStr =
+                        hymt::trimWhitespace(headers.substr(pos, eol - pos));
+                    contentLength = static_cast<size_t>(std::stoul(lenStr));
+                }
+            }
+        }
+        if (headerEnd != std::string::npos &&
+            req.size() >= headerEnd + 4 + contentLength) {
+            break;
+        }
+    }
+    return req;
+}
+
+void sendAll(int clientFd, std::string_view data) {
+    size_t sent = 0;
+    while (sent < data.size()) {
+        const ssize_t n = ::send(clientFd, data.data() + sent,
+                                 data.size() - sent, MSG_NOSIGNAL);
+        if (n <= 0) {
+            break;
+        }
+        sent += static_cast<size_t>(n);
+    }
+}
+
 void testHttpPreCancelledRequest(hymt::HttpTranslator &http) {
     using namespace hymt;
 
@@ -205,12 +261,11 @@ void testHttpReuseAfterCancellation(hymt::HttpTranslator &http) {
         (void)::recv(clientFd.get(), buf, sizeof(buf), 0);
         const std::string body =
             R"({"choices":[{"message":{"content":"Hello"}}]})";
-        const std::string resp =
-            "HTTP/1.1 200 OK\r\n"
-            "Content-Type: application/json\r\n"
-            "Content-Length: " +
-            std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" +
-            body;
+        const std::string resp = "HTTP/1.1 200 OK\r\n"
+                                 "Content-Type: application/json\r\n"
+                                 "Content-Length: " +
+                                 std::to_string(body.size()) +
+                                 "\r\nConnection: close\r\n\r\n" + body;
         (void)::send(clientFd.get(), resp.data(), resp.size(), 0);
         ::shutdown(clientFd.get(), SHUT_WR);
     });
@@ -232,6 +287,328 @@ void testHttpCancellation() {
     hymt::HttpTranslator http;
     testHttpPreCancelledRequest(http);
     testHttpInFlightCancellation(http);
+    testHttpReuseAfterCancellation(http);
+}
+
+void testResolveApiKey() {
+    using namespace hymt;
+
+    constexpr char kEnvName[] = "HYMT_TEST_API_KEY_VAR";
+    ::unsetenv(kEnvName);
+
+    assert(resolveApiKey("", "").empty());
+    assert(resolveApiKey("  ", kEnvName).empty());
+    assert(resolveApiKey("  sk-direct-123  ", kEnvName) == "sk-direct-123");
+
+    ::setenv(kEnvName, "  sk-from-env-456\n", 1);
+    assert(resolveApiKey("", kEnvName) == "sk-from-env-456");
+    assert(resolveApiKey("sk-direct-123", kEnvName) == "sk-direct-123");
+    ::unsetenv(kEnvName);
+}
+
+void testHttpAuthHeadersAndStatus() {
+    using namespace hymt;
+
+    HttpTranslator http;
+
+    // 1. With API key set: Authorization: Bearer <key> header is sent.
+    {
+        LoopbackListener listener;
+        std::string capturedRequest;
+        std::thread serverThread([&]() {
+            ScopedFd clientFd = listener.accept();
+            if (!clientFd.valid()) {
+                return;
+            }
+            capturedRequest = readHttpRequest(clientFd.get());
+            const std::string body =
+                R"({"choices":[{"message":{"content":"Authenticated"}}]})";
+            const std::string resp = "HTTP/1.1 200 OK\r\n"
+                                     "Content-Type: application/json\r\n"
+                                     "Content-Length: " +
+                                     std::to_string(body.size()) +
+                                     "\r\nConnection: close\r\n\r\n" + body;
+            sendAll(clientFd.get(), resp);
+            ::shutdown(clientFd.get(), SHUT_WR);
+        });
+
+        RequestConfig cfg;
+        cfg.endpoint = listener.endpointUrl();
+        cfg.apiKey = "sk-secret-token";
+        cfg.stream = false;
+        cfg.connectTimeoutMs = 1000;
+        cfg.timeoutMs = 5000;
+
+        const auto res = http.translate(cfg, "你好");
+        serverThread.join();
+
+        assert(res.ok);
+        assert(res.httpStatus == 200);
+        assert(res.text == "Authenticated");
+        assert(
+            capturedRequest.find("Authorization: Bearer sk-secret-token\r\n") !=
+            std::string::npos);
+        assert(capturedRequest.find("Accept: text/event-stream") ==
+               std::string::npos);
+    }
+
+    // 2. With empty API key: Authorization header is omitted.
+    {
+        LoopbackListener listener;
+        std::string capturedRequest;
+        std::thread serverThread([&]() {
+            ScopedFd clientFd = listener.accept();
+            if (!clientFd.valid()) {
+                return;
+            }
+            capturedRequest = readHttpRequest(clientFd.get());
+            const std::string body =
+                R"({"choices":[{"message":{"content":"Local OK"}}]})";
+            const std::string resp = "HTTP/1.1 200 OK\r\n"
+                                     "Content-Type: application/json\r\n"
+                                     "Content-Length: " +
+                                     std::to_string(body.size()) +
+                                     "\r\nConnection: close\r\n\r\n" + body;
+            sendAll(clientFd.get(), resp);
+            ::shutdown(clientFd.get(), SHUT_WR);
+        });
+
+        RequestConfig cfg;
+        cfg.endpoint = listener.endpointUrl();
+        cfg.apiKey.clear();
+        cfg.stream = false;
+        cfg.connectTimeoutMs = 1000;
+        cfg.timeoutMs = 5000;
+
+        const auto res = http.translate(cfg, "你好");
+        serverThread.join();
+
+        assert(res.ok);
+        assert(res.httpStatus == 200);
+        assert(res.text == "Local OK");
+        assert(capturedRequest.find("Authorization:") == std::string::npos);
+    }
+
+    // 3. HTTP 401/403 sets httpStatus and does not leak API key in error
+    // string.
+    for (const int code : {401, 403}) {
+        LoopbackListener listener;
+        std::thread serverThread([&listener, code]() {
+            ScopedFd clientFd = listener.accept();
+            if (!clientFd.valid()) {
+                return;
+            }
+            (void)readHttpRequest(clientFd.get());
+            const std::string body = R"({"error":"invalid_api_key"})";
+            const std::string resp = "HTTP/1.1 " + std::to_string(code) +
+                                     " Error\r\n"
+                                     "Content-Type: application/json\r\n"
+                                     "Content-Length: " +
+                                     std::to_string(body.size()) +
+                                     "\r\nConnection: close\r\n\r\n" + body;
+            sendAll(clientFd.get(), resp);
+            ::shutdown(clientFd.get(), SHUT_WR);
+        });
+
+        RequestConfig cfg;
+        cfg.endpoint = listener.endpointUrl();
+        cfg.apiKey = "sk-do-not-leak";
+        cfg.stream = true;
+        cfg.connectTimeoutMs = 1000;
+        cfg.timeoutMs = 5000;
+
+        bool sawPartial = false;
+        const auto res = http.translate(
+            cfg, "你好", {}, [&](std::string_view) { sawPartial = true; });
+        serverThread.join();
+
+        assert(!res.ok);
+        assert(!res.cancelled);
+        assert(res.httpStatus == code);
+        assert(!sawPartial);
+        assert(res.error.find("sk-do-not-leak") == std::string::npos);
+    }
+}
+
+void testHttpSseStreamingAndJsonFallback() {
+    using namespace hymt;
+
+    HttpTranslator http;
+
+    // 1. Chunked SSE frames split across multiple send() calls.
+    {
+        LoopbackListener listener;
+        std::string capturedRequest;
+        std::thread serverThread([&]() {
+            ScopedFd clientFd = listener.accept();
+            if (!clientFd.valid()) {
+                return;
+            }
+            capturedRequest = readHttpRequest(clientFd.get());
+            sendAll(clientFd.get(), "HTTP/1.1 200 OK\r\n"
+                                    "Content-Type: text/event-stream\r\n"
+                                    "Connection: close\r\n\r\n");
+
+            // Role-only frame and SSE comment should be ignored.
+            sendAll(clientFd.get(),
+                    ": keep-alive\n"
+                    "data: "
+                    "{\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n");
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+
+            // Split a single data: JSON line across three separate send()
+            // calls.
+            sendAll(clientFd.get(), "data: {\"choices\":[");
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            sendAll(clientFd.get(), "{\"delta\":{\"con");
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            sendAll(clientFd.get(), "tent\":\"  Hello\"}}]}\n\n");
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+
+            // Null content frame should be ignored; next delta appends text.
+            sendAll(clientFd.get(),
+                    "data: {\"choices\":[{\"delta\":{\"content\":null}}]}\r\n"
+                    "data: {\"choices\":[{\"delta\":{\"content\":\" "
+                    "world!\\n\"}}]}\r\n\r\n");
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+
+            // Final [DONE] sentinel.
+            sendAll(clientFd.get(), "data: [DONE]\n\n");
+            ::shutdown(clientFd.get(), SHUT_WR);
+        });
+
+        RequestConfig cfg;
+        cfg.endpoint = listener.endpointUrl();
+        cfg.apiKey = "sk-stream-key";
+        cfg.stream = true;
+        cfg.connectTimeoutMs = 1000;
+        cfg.timeoutMs = 5000;
+
+        std::vector<std::string> partials;
+        const auto res =
+            http.translate(cfg, "你好世界", {}, [&](std::string_view partial) {
+                partials.emplace_back(partial);
+            });
+        serverThread.join();
+
+        assert(res.ok);
+        assert(!res.cancelled);
+        assert(res.httpStatus == 200);
+        assert(res.text == "Hello world!");
+        assert(partials.size() == 2);
+        assert(partials[0] == "  Hello");
+        assert(partials[1] == "  Hello world!\n");
+        assert(capturedRequest.find("Accept: text/event-stream\r\n") !=
+               std::string::npos);
+        assert(
+            capturedRequest.find("Authorization: Bearer sk-stream-key\r\n") !=
+            std::string::npos);
+        assert(capturedRequest.find("\"stream\":true") != std::string::npos);
+    }
+
+    // 2. Fallback to JSON parsing when stream=true but server replies with
+    // application/json.
+    {
+        LoopbackListener listener;
+        std::thread serverThread([&]() {
+            ScopedFd clientFd = listener.accept();
+            if (!clientFd.valid()) {
+                return;
+            }
+            (void)readHttpRequest(clientFd.get());
+            const std::string body =
+                R"({"choices":[{"message":{"content":"  Fallback JSON  "}}]})";
+            const std::string resp = "HTTP/1.1 200 OK\r\n"
+                                     "Content-Type: application/json\r\n"
+                                     "Content-Length: " +
+                                     std::to_string(body.size()) +
+                                     "\r\nConnection: close\r\n\r\n" + body;
+            sendAll(clientFd.get(), resp);
+            ::shutdown(clientFd.get(), SHUT_WR);
+        });
+
+        RequestConfig cfg;
+        cfg.endpoint = listener.endpointUrl();
+        cfg.stream = true;
+        cfg.connectTimeoutMs = 1000;
+        cfg.timeoutMs = 5000;
+
+        bool sawPartial = false;
+        const auto res = http.translate(
+            cfg, "你好", {}, [&](std::string_view) { sawPartial = true; });
+        serverThread.join();
+
+        assert(res.ok);
+        assert(!res.cancelled);
+        assert(res.httpStatus == 200);
+        assert(res.text == "Fallback JSON");
+        assert(!sawPartial);
+    }
+}
+
+void testHttpSseCancellationAndReuse() {
+    using namespace hymt;
+
+    HttpTranslator http;
+    LoopbackListener listener;
+    std::atomic<bool> stopServer{false};
+    std::atomic<bool> cancelFlag{false};
+
+    std::thread serverThread([&]() {
+        ScopedFd clientFd = acceptUntilStopped(listener.fd(), stopServer);
+        if (!clientFd.valid()) {
+            return;
+        }
+        (void)readHttpRequest(clientFd.get());
+        sendAll(clientFd.get(), "HTTP/1.1 200 OK\r\n"
+                                "Content-Type: text/event-stream\r\n"
+                                "Connection: close\r\n\r\n");
+
+        for (int i = 0; i < 50 && !stopServer.load(std::memory_order_acquire);
+             ++i) {
+            const std::string frame =
+                "data: {\"choices\":[{\"delta\":{\"content\":\"tok\"}}]}\n\n";
+            const ssize_t n = ::send(clientFd.get(), frame.data(), frame.size(),
+                                     MSG_NOSIGNAL);
+            if (n <= 0) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        }
+    });
+
+    RequestConfig cfg;
+    cfg.endpoint = listener.endpointUrl();
+    cfg.stream = true;
+    cfg.connectTimeoutMs = 1000;
+    cfg.timeoutMs = 5000;
+
+    int partialCount = 0;
+    const auto start = std::chrono::steady_clock::now();
+    const auto res = http.translate(
+        cfg, "你好",
+        [&]() { return cancelFlag.load(std::memory_order_acquire); },
+        [&](std::string_view) {
+            ++partialCount;
+            if (partialCount >= 2) {
+                cancelFlag.store(true, std::memory_order_release);
+            }
+        });
+    const auto elapsedMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - start)
+            .count();
+
+    stopServer.store(true, std::memory_order_release);
+    serverThread.join();
+
+    assert(!res.ok);
+    assert(res.cancelled);
+    assert(partialCount >= 2);
+    assert(elapsedMs < 2000);
+
+    // Persistent CURL handle must remain reusable after cancelling an SSE
+    // stream.
     testHttpReuseAfterCancellation(http);
 }
 
@@ -281,6 +658,12 @@ void testPromptAndJsonHelpers() {
     assert(reqJson["messages"].size() == 1);
     assert(reqJson["messages"][0]["role"] == "user");
 
+    RequestConfig streamCfg = cfg;
+    streamCfg.stream = true;
+    const auto streamReqJson =
+        nlohmann::json::parse(buildChatRequestJson(streamCfg, "你好"));
+    assert(streamReqJson["stream"] == true);
+
     const auto okRes = parseChatResponseJson(
         R"({"choices":[{"message":{"content":"  Hello there!\n"}}]})");
     assert(okRes.ok);
@@ -299,8 +682,7 @@ void testAuxFormatting() {
     assert(formatAuxWithPreview("Page 1\nEN: Old", "") == "Page 1");
 
     assert(formatAuxUpWithBuffer("", "今天天气") == "[ZH] 今天天气");
-    assert(formatAuxUpWithBuffer("[ZH] 今天", "今天天气") ==
-           "[ZH] 今天天气");
+    assert(formatAuxUpWithBuffer("[ZH] 今天", "今天天气") == "[ZH] 今天天气");
     assert(formatAuxUpWithBuffer("jin tian", "今天") == "[ZH] 今天\njin tian");
     assert(formatAuxUpWithBuffer("[ZH] 今天\njin tian", "") == "jin tian");
 }
@@ -441,6 +823,344 @@ void testSchedulerSkipsPromotionOnConfigChangeAndDropsFailedPreview() {
     auto third = sched.beginNext();
     assert(third.has_value());
     assert(third->reqCfg.endpoint == otherEndpointCfg.endpoint);
+    assert(sched.finishActive(true).has_value());
+
+    // Stream mode change prevents promotion.
+    assert(sched.enqueue(1, "你好", cfg, false));
+    assert(sched.beginNext().has_value());
+    RequestConfig otherStreamCfg = cfg;
+    otherStreamCfg.stream = !cfg.stream;
+    assert(sched.enqueue(1, "你好", otherStreamCfg, true));
+    assert(sched.hasPending());
+    assert(!sched.activeIsCommit());
+    assert(sched.finishActive(true).has_value());
+    auto fourth = sched.beginNext();
+    assert(fourth.has_value());
+    assert(fourth->reqCfg.stream == otherStreamCfg.stream);
+    assert(sched.finishActive(true).has_value());
+
+    // API key change prevents promotion.
+    assert(sched.enqueue(1, "你好", cfg, false));
+    assert(sched.beginNext().has_value());
+    RequestConfig otherKeyCfg = cfg;
+    otherKeyCfg.apiKey = "sk-new-key";
+    assert(sched.enqueue(1, "你好", otherKeyCfg, true));
+    assert(sched.hasPending());
+    assert(!sched.activeIsCommit());
+    assert(sched.finishActive(true).has_value());
+    auto fifth = sched.beginNext();
+    assert(fifth.has_value());
+    assert(fifth->reqCfg.apiKey == otherKeyCfg.apiKey);
+}
+
+void testTargetLanguagesAndPrompts() {
+    using namespace hymt;
+
+    const auto en = resolveTargetLanguage("English");
+    assert(en.id == "English");
+    assert(en.code == "EN");
+    assert(en.promptName == "English");
+    assert(en.usesSpaces);
+
+    const auto ja = resolveTargetLanguage("JA");
+    assert(ja.id == "Japanese");
+    assert(ja.code == "JA");
+    assert(ja.promptName == "Japanese");
+    assert(!ja.usesSpaces);
+
+    const auto fallback = resolveTargetLanguage("unknown-lang");
+    assert(fallback.id == "English");
+    assert(fallback.code == "EN");
+
+    assert(nextTargetLanguageId("English") == "Japanese");
+    assert(nextTargetLanguageId("Japanese") == "Korean");
+    assert(nextTargetLanguageId("Russian") == "English");
+
+    assert(buildTranslationPrompt("你好", "Japanese") ==
+           "Translate the following text into Japanese. Note that you should "
+           "only output the translated result without any additional "
+           "explanation: 你好");
+
+    RequestConfig jaCfg;
+    jaCfg.targetLanguage = "Japanese";
+    const auto reqJson =
+        nlohmann::json::parse(buildChatRequestJson(jaCfg, "你好"));
+    assert(reqJson["messages"][0]["content"] ==
+           buildTranslationPrompt("你好", "Japanese"));
+
+    assert(makeCacheKey("English", "你好") != makeCacheKey("Japanese", "你好"));
+    TranslationCache cache(4);
+    cache.put(makeCacheKey("English", "你好"), "Hello");
+    cache.put(makeCacheKey("Japanese", "你好"), "こんにちは");
+    assert(cache.get(makeCacheKey("English", "你好")) == "Hello");
+    assert(cache.get(makeCacheKey("Japanese", "你好")) == "こんにちは");
+}
+
+void testSchedulerTargetLanguageIsolation() {
+    using namespace hymt;
+
+    RequestConfig enCfg;
+    enCfg.targetLanguage = "English";
+    RequestConfig jaCfg = enCfg;
+    jaCfg.targetLanguage = "Japanese";
+
+    TranslationScheduler<int> sched;
+    assert(sched.enqueue(1, "你好", enCfg, false));
+    assert(sched.beginNext().has_value());
+
+    // Different target language must not promote an in-flight English preview.
+    assert(sched.enqueue(1, "你好", jaCfg, true));
+    assert(sched.hasPending());
+    assert(!sched.activeIsCommit());
+
+    auto firstDone = sched.finishActive(true);
+    assert(firstDone.has_value());
+    assert(!firstDone->commitOnDone);
+    assert(firstDone->reqCfg.targetLanguage == "English");
+
+    auto second = sched.beginNext();
+    assert(second.has_value());
+    assert(second->commitOnDone);
+    assert(second->reqCfg.targetLanguage == "Japanese");
+    assert(sched.finishActive(true).has_value());
+}
+
+void testDynamicAuxAndBufferHints() {
+    using namespace hymt;
+
+    assert(formatBufferHintLegend("English") ==
+           "Enter: EN | Shift+Enter: ZH | Esc: Clear");
+    assert(formatBufferHintLegend("Japanese") ==
+           "Enter: JA | Shift+Enter: ZH | Esc: Clear");
+
+    const std::string withHints =
+        formatAuxWithPreview("Page 1", "Hello", "English", true);
+    assert(withHints ==
+           "Page 1\nEN: Hello\nEnter: EN | Shift+Enter: ZH | Esc: Clear");
+
+    // Switching language replaces previous language prefix and hint legend.
+    const std::string switched =
+        formatAuxWithPreview(withHints, "こんにちは", "Japanese", true);
+    assert(switched ==
+           "Page 1\nJA: こんにちは\nEnter: JA | Shift+Enter: ZH | Esc: Clear");
+
+    // Clearing preview and hints restores Rime's original auxDown text.
+    assert(formatAuxWithPreview(switched, "", "Japanese", false) == "Page 1");
+    assert(stripAuxPreview(switched) == "Page 1");
+}
+
+void testChineseInputMethodDetection() {
+    using namespace hymt;
+
+    assert(isChineseInputMethod("zh_CN", "pinyin"));
+    assert(isChineseInputMethod("zh-Hans", "rime"));
+    assert(isChineseInputMethod("ZH", "shuangpin"));
+    assert(isChineseInputMethod("", "rime"));
+    assert(!isChineseInputMethod("en", "keyboard-us"));
+    assert(!isChineseInputMethod("ja", "mozc"));
+    assert(!isChineseInputMethod("", "keyboard-us"));
+}
+
+void testPanelStateLifecycle() {
+    using namespace hymt;
+
+    // 1. Focus loss and input reset clear all state and strip plugin panel
+    // text.
+    PanelState state;
+    state.sentenceBuffer = "今天天气";
+    state.beginPreview("今天天气", "...");
+    auto rendered = state.renderPanel("jin tian", "Page 1", "English", true);
+    assert(rendered.auxUp == "[ZH] 今天天气\njin tian");
+    assert(rendered.auxDown ==
+           "Page 1\nEN: ...\nEnter: EN | Shift+Enter: ZH | Esc: Clear");
+
+    // Rime repaint during in-flight or offline preview preserves buffer and
+    // status.
+    state.setPreviewResult("今天天气", "(offline - Shift+Enter: raw)");
+    auto repainted = state.renderPanel("jin tian", "Page 2", "English", true);
+    assert(repainted.auxUp == "[ZH] 今天天气\njin tian");
+    assert(repainted.auxDown ==
+           "Page 2\nEN: (offline - Shift+Enter: raw)\nEnter: EN | Shift+Enter: "
+           "ZH | Esc: Clear");
+
+    state.onFocusOut();
+    assert(state.sentenceBuffer.empty());
+    assert(state.activePreviewSource.empty());
+    assert(state.pendingCommitSource.empty());
+    assert(state.statusText.empty());
+    auto clearedFocus =
+        state.renderPanel(repainted.auxUp, repainted.auxDown, "English", true);
+    assert(clearedFocus.auxUp == "jin tian");
+    assert(clearedFocus.auxDown == "Page 2");
+
+    state.sentenceBuffer = "你好";
+    state.beginCommit("你好");
+    state.onReset();
+    assert(state.sentenceBuffer.empty());
+    assert(state.pendingCommitSource.empty());
+    assert(state.statusText.empty());
+
+    // 2. Manual Ctrl+T when AutoTranslate is off: keeps "translating..." while
+    //    in flight, then clears on cancel or subsequent repaint after failure.
+    PanelState manual;
+    manual.beginCommit("你好");
+    auto inFlight = manual.renderPanel("", "Page 1", "English", false);
+    assert(inFlight.auxUp.empty());
+    assert(inFlight.auxDown == "Page 1\nEN: translating...");
+
+    assert(manual.cancelCommit());
+    assert(!manual.cancelCommit());
+    auto afterCancel =
+        manual.renderPanel("", inFlight.auxDown, "English", false);
+    assert(afterCancel.auxDown == "Page 1");
+
+    manual.beginCommit("你好");
+    manual.setCommitFailure("(offline)");
+    // On subsequent UI update with AutoTranslate off and no commit in flight,
+    // stale EN: status is stripped.
+    auto afterFailureRepaint =
+        manual.renderPanel("", "Page 1\nEN: (offline)", "English", false);
+    assert(afterFailureRepaint.auxDown == "Page 1");
+
+    // 3. Commit failure with active buffer suppresses duplicate hint legend.
+    PanelState bufferedErr;
+    bufferedErr.sentenceBuffer = "你好";
+    bufferedErr.beginCommit("你好");
+    TranslationResult timeoutRes;
+    timeoutRes.errorKind = TranslationErrorKind::Timeout;
+    bufferedErr.setCommitFailure(formatCommitError(timeoutRes, true));
+    assert(!bufferedErr.shouldShowBufferHints());
+    auto errPanel = bufferedErr.renderPanel("", "", "English", true);
+    assert(errPanel.auxUp == "[ZH] 你好");
+    assert(errPanel.auxDown ==
+           "EN: (timeout; Enter: retry, Shift+Enter: raw, Esc: clear)");
+}
+
+void testErrorClassificationAndFormatting() {
+    using namespace hymt;
+
+    // parseChatResponseJson sets InvalidResponse on all malformed inputs.
+    for (std::string_view bad : {
+             std::string_view("not-json"),
+             std::string_view(R"({"choices":[]})"),
+             std::string_view(R"({"choices":[{"message":{}}]})"),
+             std::string_view(R"({"choices":[{"message":{"content":"   "}}]})"),
+         }) {
+        const auto res = parseChatResponseJson(bad);
+        assert(!res.ok);
+        assert(res.errorKind == TranslationErrorKind::InvalidResponse);
+    }
+
+    HttpTranslator http;
+
+    // 1. Unreachable (closed loopback port).
+    {
+        uint16_t closedPort = 0;
+        {
+            LoopbackListener tmp;
+            closedPort = tmp.port();
+        }
+        RequestConfig cfg;
+        cfg.endpoint = "http://127.0.0.1:" + std::to_string(closedPort) +
+                       "/v1/chat/completions";
+        cfg.connectTimeoutMs = 500;
+        cfg.timeoutMs = 1000;
+        const auto res = http.translate(cfg, "你好");
+        assert(!res.ok);
+        assert(res.errorKind == TranslationErrorKind::Unreachable);
+        assert(formatPreviewError(res, false) == "(offline)");
+        assert(formatPreviewError(res, true) == "(offline - Shift+Enter: raw)");
+        assert(formatCommitError(res, true) ==
+               "(offline; Enter: retry, Shift+Enter: raw, Esc: clear)");
+        assert(formatCommitError(res, true).size() < 60);
+    }
+
+    // 2. Timeout.
+    {
+        LoopbackListener listener;
+        std::atomic<bool> stopServer{false};
+        std::thread serverThread([&]() {
+            ScopedFd clientFd = acceptUntilStopped(listener.fd(), stopServer);
+            if (clientFd.valid()) {
+                drainUntilStopped(clientFd.get(), stopServer);
+            }
+        });
+        RequestConfig cfg;
+        cfg.endpoint = listener.endpointUrl();
+        cfg.connectTimeoutMs = 500;
+        cfg.timeoutMs = 150;
+        const auto res = http.translate(cfg, "你好");
+        stopServer.store(true, std::memory_order_release);
+        serverThread.join();
+        assert(!res.ok);
+        assert(res.errorKind == TranslationErrorKind::Timeout);
+        assert(formatPreviewError(res, false) == "(timeout)");
+        assert(formatCommitError(res, true) ==
+               "(timeout; Enter: retry, Shift+Enter: raw, Esc: clear)");
+        assert(formatCommitError(res, true).size() < 60);
+    }
+
+    // 3. HTTP 503 (ServerLoading), HTTP 404 (HttpError), and HTTP 200 bad JSON.
+    auto runStaticResponse = [&](const std::string &statusLine,
+                                 const std::string &body) {
+        LoopbackListener listener;
+        std::thread serverThread([&]() {
+            ScopedFd clientFd = listener.accept();
+            if (!clientFd.valid()) {
+                return;
+            }
+            char buf[1024];
+            (void)::recv(clientFd.get(), buf, sizeof(buf), 0);
+            const std::string resp =
+                statusLine +
+                "\r\nContent-Type: application/json\r\nContent-Length: " +
+                std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" +
+                body;
+            (void)::send(clientFd.get(), resp.data(), resp.size(), 0);
+            ::shutdown(clientFd.get(), SHUT_WR);
+        });
+        RequestConfig cfg;
+        cfg.endpoint = listener.endpointUrl();
+        cfg.connectTimeoutMs = 1000;
+        cfg.timeoutMs = 3000;
+        const auto res = http.translate(cfg, "你好");
+        serverThread.join();
+        return res;
+    };
+
+    {
+        const auto res = runStaticResponse("HTTP/1.1 503 Service Unavailable",
+                                           R"({"error":"loading model"})");
+        assert(!res.ok);
+        assert(res.errorKind == TranslationErrorKind::ServerLoading);
+        assert(res.httpStatus == 503);
+        assert(formatPreviewError(res, false) == "(model loading)");
+        assert(formatPreviewError(res, true) ==
+               "(model loading - Shift+Enter: raw)");
+        assert(formatCommitError(res, true) ==
+               "(model loading; Enter: retry, Shift+Enter: raw, Esc: clear)");
+        assert(formatCommitError(res, true).size() < 60);
+    }
+    {
+        const auto res = runStaticResponse("HTTP/1.1 404 Not Found",
+                                           R"({"error":"not found"})");
+        assert(!res.ok);
+        assert(res.errorKind == TranslationErrorKind::HttpError);
+        assert(res.httpStatus == 404);
+        assert(formatPreviewError(res, false) == "(HTTP 404)");
+        assert(formatCommitError(res, true) ==
+               "(HTTP 404; Enter: retry, Shift+Enter: raw, Esc: clear)");
+        assert(formatCommitError(res, true).size() < 60);
+    }
+    {
+        const auto res = runStaticResponse("HTTP/1.1 200 OK", "{bad json");
+        assert(!res.ok);
+        assert(res.errorKind == TranslationErrorKind::InvalidResponse);
+        assert(formatPreviewError(res, false) == "(bad response)");
+        assert(formatCommitError(res, true) ==
+               "(bad response; Enter: retry, Shift+Enter: raw, Esc: clear)");
+        assert(formatCommitError(res, true).size() < 60);
+    }
 }
 
 } // namespace
@@ -448,12 +1168,22 @@ void testSchedulerSkipsPromotionOnConfigChangeAndDropsFailedPreview() {
 int main() {
     testTextHelpers();
     testPromptAndJsonHelpers();
+    testResolveApiKey();
     testAuxFormatting();
     testTranslationCache();
     testHttpCancellation();
+    testHttpAuthHeadersAndStatus();
+    testHttpSseStreamingAndJsonFallback();
+    testHttpSseCancellationAndReuse();
     testSchedulerPromotesMatchingPreviewOnCommit();
     testSchedulerDeliversFailedPromotedPreviewAsCommit();
     testSchedulerQueuesDifferentSourceWithoutPromoting();
     testSchedulerSkipsPromotionOnConfigChangeAndDropsFailedPreview();
+    testTargetLanguagesAndPrompts();
+    testSchedulerTargetLanguageIsolation();
+    testDynamicAuxAndBufferHints();
+    testChineseInputMethodDetection();
+    testPanelStateLifecycle();
+    testErrorClassificationAndFormatting();
     return 0;
 }

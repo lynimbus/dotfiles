@@ -1,0 +1,239 @@
+name: Automated Update
+
+on:
+  schedule:
+    # Run daily at 02:00 UTC
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: "Update scope (all, flake inputs only, or rolling packages only)"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - flake
+          - packages
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: automated-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Update flake inputs and rolling packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@08dcb3a5e62fa31e2da3d490afc4176ef55ecd72 # v30
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Cache Nix store
+        uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+
+      - name: Update flake inputs
+        if: ${{ (inputs.scope || 'all') == 'all' || (inputs.scope || 'all') == 'flake' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/update-flake.sh
+
+      - name: Bump rolling packages
+        id: bump
+        if: ${{ (inputs.scope || 'all') == 'all' || (inputs.scope || 'all') == 'packages' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          bump_log="/tmp/bump-packages.log"
+          set +e
+          nix shell nixpkgs#nix-update --command scripts/bump-packages.sh 2>&1 | tee "$bump_log"
+          rc=${PIPESTATUS[0]}
+          set -e
+
+          failed_packages=""
+          failed_count=0
+          if [ "$rc" -ne 0 ]; then
+            failed_line="$(grep -E '^\[bump\] failed: ' "$bump_log" | tail -n1 || true)"
+            if [ -z "$failed_line" ]; then
+              echo "scripts/bump-packages.sh exited $rc without per-package failure summary" >&2
+              exit "$rc"
+            fi
+            failed_packages="${failed_line#\[bump\] failed: }"
+            # Restore any half-updated package file so no partial rewrite enters the PR.
+            while IFS= read -r pkg; do
+              [ -n "$pkg" ] || continue
+              if [ -f "pkgs/${pkg}.nix" ]; then
+                git checkout -- "pkgs/${pkg}.nix"
+              fi
+            done < <(sed -nE 's/^\[bump\] ([^ ]+) failed after writing a package file;.*/\1/p' "$bump_log")
+            # shellcheck disable=SC2086
+            set -- $failed_packages
+            failed_count=$#
+          fi
+
+          echo "failed_packages=$failed_packages" >> "$GITHUB_OUTPUT"
+          echo "failed_count=$failed_count" >> "$GITHUB_OUTPUT"
+
+      - name: Refresh overview snapshot
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/snapshot-overview.sh
+
+      - name: Run flake checks
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: nix flake check -L
+
+      - name: Summarize changes
+        id: summary
+        env:
+          UPDATE_SCOPE: ${{ inputs.scope || 'all' }}
+          FAILED_PACKAGES: ${{ steps.bump.outputs.failed_packages || '' }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+            echo "No changes detected." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          echo "has_changes=true" >> "$GITHUB_OUTPUT"
+
+          python3 - <<'PY' > /tmp/pr-body.md
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          scope = os.environ.get("UPDATE_SCOPE", "all")
+          failed_raw = os.environ.get("FAILED_PACKAGES", "").strip()
+          failed_pkgs = failed_raw.split() if failed_raw else []
+
+          def git_show(ref_path: str) -> str:
+              return subprocess.check_output(["git", "show", ref_path], text=True)
+
+          # 1. Changed flake inputs
+          flake_changes = []
+          old_lock = json.loads(git_show("HEAD:flake.lock"))
+          new_lock = json.loads(Path("flake.lock").read_text())
+          old_nodes = old_lock.get("nodes", {})
+          new_nodes = new_lock.get("nodes", {})
+          root_inputs = new_nodes.get(new_lock.get("root", "root"), {}).get("inputs", {})
+          for name, target in sorted(root_inputs.items()):
+              node_id = target if isinstance(target, str) else None
+              if not node_id:
+                  continue
+              old_rev = (old_nodes.get(node_id, {}).get("locked") or {}).get("rev")
+              new_rev = (new_nodes.get(node_id, {}).get("locked") or {}).get("rev")
+              if old_rev != new_rev:
+                  old_s = (old_rev or "none")[:7]
+                  new_s = (new_rev or "none")[:7]
+                  flake_changes.append(f"- `{name}`: `{old_s}` -> `{new_s}`")
+
+          # 2. Bumped packages
+          pkg_changes = []
+          changed_files = subprocess.check_output(
+              ["git", "diff", "--name-only", "--", "pkgs/"], text=True
+          ).splitlines()
+          version_re = re.compile(r'^[ \t]*version\s*=\s*"([^"]+)"', re.MULTILINE)
+          for rel in sorted(changed_files):
+              if not rel.endswith(".nix"):
+                  continue
+              pkg_name = Path(rel).stem
+              try:
+                  old_text = git_show(f"HEAD:{rel}")
+              except subprocess.CalledProcessError:
+                  old_text = ""
+              new_text = Path(rel).read_text()
+              old_m = version_re.search(old_text)
+              new_m = version_re.search(new_text)
+              old_v = old_m.group(1) if old_m else "unknown"
+              new_v = new_m.group(1) if new_m else "unknown"
+              if old_v != new_v:
+                  pkg_changes.append(f"- `{pkg_name}`: `{old_v}` -> `{new_v}`")
+              else:
+                  pkg_changes.append(f"- `{pkg_name}`: updated (`{new_v}`)")
+
+          snapshot_changed = bool(
+              subprocess.check_output(
+                  ["git", "diff", "--name-only", "--", "pkgs/overview/snapshot.json"],
+                  text=True,
+              ).strip()
+          )
+
+          lines = [
+              f"Automated update (scope: `{scope}`).",
+              "",
+          ]
+
+          if flake_changes:
+              lines.append("### Changed flake inputs")
+              lines.extend(flake_changes)
+              lines.append("")
+
+          if pkg_changes:
+              lines.append("### Bumped packages")
+              lines.extend(pkg_changes)
+              lines.append("")
+
+          if snapshot_changed:
+              lines.append("### Overview snapshot")
+              lines.append("- Refreshed `pkgs/overview/snapshot.json`")
+              lines.append("")
+
+          if failed_pkgs:
+              lines.append("### Failed packages")
+              lines.append(
+                  "The following package(s) failed to bump and were left unchanged:"
+              )
+              for pkg in failed_pkgs:
+                  lines.append(f"- `{pkg}`")
+              lines.append("")
+
+          lines.append("### Verification")
+          lines.append("- `nix flake check -L` passed")
+
+          print("\n".join(lines))
+          PY
+
+          cat /tmp/pr-body.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open or update pull request
+        if: steps.summary.outputs.has_changes == 'true'
+        uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          base: main
+          branch: chore/automated-update
+          delete-branch: true
+          committer: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
+          author: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
+          commit-message: "chore: automated flake and package update"
+          title: "chore: automated flake and package update"
+          body-path: /tmp/pr-body.md
+
+      - name: Fail if package bumps failed with no changes
+        if: steps.summary.outputs.has_changes != 'true' && (steps.bump.outputs.failed_count || '0') != '0'
+        env:
+          FAILED_PACKAGES: ${{ steps.bump.outputs.failed_packages || '' }}
+        run: |
+          echo "Package bump failed with no valid updates to open a PR: $FAILED_PACKAGES" >&2
+          exit 1

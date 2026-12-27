@@ -57,9 +57,9 @@ let
         )
       );
 
-  homeCfg = self.nixosConfigurations.${hostname}.config.home-manager.users.${username};
-  hmOpts =
-    self.nixosConfigurations.${hostname}.options.home-manager.users.valueMeta.attrs.${username}.configuration.options;
+  nixosCfg = self.nixosConfigurations.${hostname};
+  homeCfg = nixosCfg.config.home-manager.users.${username};
+  hmOpts = nixosCfg.options.home-manager.users.valueMeta.attrs.${username}.configuration.options;
   pkgDefs = hmOpts.home.packages.definitionsWithLocations;
   isRepoModule = filePath: lib.hasPrefix "${toString self}/modules/" (toString filePath);
   hmManagedPkgs = builtins.concatMap (
@@ -84,6 +84,28 @@ let
       [ ]
   ) pkgDefs;
 
+  system = pkgs.stdenv.hostPlatform.system;
+  nixosUsesSharedPkgs =
+    nixosCfg.options.nixpkgs.pkgs.isDefined
+    && builtins.any (
+      file: lib.hasSuffix "/flake.nix" (toString file)
+    ) nixosCfg.options.nixpkgs.pkgs.files;
+  sharedPkgsFailures =
+    lib.optional (!nixosUsesSharedPkgs)
+      "flake.nix: nixosConfigurations.${hostname} must set nixpkgs.pkgs to share the top-level pkgs instance"
+    ++ lib.optional (
+      nixosCfg.pkgs.stdenv.hostPlatform.system != system
+    ) "flake.nix: nixosConfigurations.${hostname}.pkgs system does not match top-level pkgs"
+    ++ lib.optional (
+      (nixosCfg.pkgs.config.allowUnfree or false) != (pkgs.config.allowUnfree or false)
+    ) "flake.nix: nixosConfigurations.${hostname}.pkgs.config.allowUnfree does not match top-level pkgs"
+    ++ lib.optional (
+      nixosCfg.pkgs.overview.drvPath != pkgs.overview.drvPath
+    ) "flake.nix: nixosConfigurations.${hostname}.pkgs.overview does not match top-level pkgs.overview"
+    ++ lib.optional (
+      self.formatter.${system}.drvPath != pkgs.nixfmt-tree.drvPath
+    ) "flake.nix: formatter.${system} must reuse top-level pkgs.nixfmt-tree";
+
   liveFilesForced = builtins.deepSeq (builtins.attrNames homeCfg.home.file) (
     builtins.deepSeq (builtins.attrNames homeCfg.xdg.configFile) (
       builtins.deepSeq (builtins.attrNames homeCfg.xdg.dataFile) true
@@ -91,6 +113,6 @@ let
   );
 in
 {
-  moduleFailures = wiringFailures ++ dupHomePkgFailures;
+  moduleFailures = wiringFailures ++ dupHomePkgFailures ++ sharedPkgsFailures;
   inherit liveFilesForced;
 }
