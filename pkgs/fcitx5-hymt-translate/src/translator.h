@@ -13,22 +13,56 @@
 
 namespace hymt {
 
+struct TargetLanguageInfo {
+    std::string_view id;
+    std::string_view code;
+    std::string_view promptName;
+    bool usesSpaces = true;
+};
+
+enum class TranslationErrorKind {
+    None,
+    Cancelled,
+    Unreachable,
+    Timeout,
+    ServerLoading,
+    HttpError,
+    InvalidResponse,
+};
+
 struct RequestConfig {
     std::string endpoint = "http://127.0.0.1:11435/v1/chat/completions";
     std::string model = "hy-mt2-1.8b";
-    long connectTimeoutMs = 300;
+    std::string targetLanguage = "English";
+    long connectTimeoutMs = 1000;
     long timeoutMs = 5000;
 };
 
 struct TranslationResult {
     bool ok = false;
     bool cancelled = false;
+    TranslationErrorKind errorKind = TranslationErrorKind::None;
+    long httpStatus = 0;
     std::string text;
     std::string error;
 };
 
+/// Resolve a target language identifier or code (defaults to English).
+TargetLanguageInfo resolveTargetLanguage(std::string_view lang);
+
+/// Return the next target language identifier in the rotation cycle.
+std::string_view nextTargetLanguageId(std::string_view current);
+
+/// Build a target-language-scoped cache key for a source string.
+std::string makeCacheKey(std::string_view targetLanguage,
+                         std::string_view sourceText);
+
 /// Return true if UTF-8 input contains at least one CJK ideograph.
 bool containsChinese(std::string_view text);
+
+/// Return true if an Fcitx5 input method entry represents a Chinese IM.
+bool isChineseInputMethod(std::string_view languageCode,
+                          std::string_view uniqueName);
 
 /// Return true if a committed string should be captured into the phrase buffer.
 bool shouldBufferCommit(std::string_view currentBuffer,
@@ -36,6 +70,10 @@ bool shouldBufferCommit(std::string_view currentBuffer,
 
 /// Remove the last UTF-8 codepoint from a string in place.
 void popLastUtf8Char(std::string &text);
+
+/// Build the Hy-MT2 translation user prompt for the given target language.
+std::string buildTranslationPrompt(std::string_view sourceText,
+                                   std::string_view targetLanguage = "English");
 
 /// Build the official Hy-MT2 English translation user prompt.
 std::string buildEnglishPrompt(std::string_view sourceText);
@@ -47,15 +85,31 @@ std::string buildChatRequestJson(const RequestConfig &cfg,
 /// Parse an OpenAI-compatible chat completion response and trim whitespace.
 TranslationResult parseChatResponseJson(std::string_view responseBody);
 
+/// Return a short user-facing label describing a translation failure.
+std::string formatErrorLabel(const TranslationResult &result);
+
+/// Format a concise auxDown error message for live preview failures.
+std::string formatPreviewError(const TranslationResult &result,
+                               bool hasBuffer = false);
+
+/// Format a concise auxDown error message with recovery hints for commit failures.
+std::string formatCommitError(const TranslationResult &result,
+                              bool hasBuffer = false);
+
 /// Trim leading and trailing ASCII whitespace.
 std::string trimWhitespace(std::string_view text);
 
-/// Strip any previously appended "EN: ..." preview from auxDown text.
+/// Build the inline shortcut legend for an active phrase buffer.
+std::string formatBufferHintLegend(std::string_view targetLanguage = "English");
+
+/// Strip any previously appended "<CODE>: ..." preview and buffer hints from auxDown text.
 std::string stripAuxPreview(std::string_view existingAux);
 
-/// Format auxDown text combining any existing Rime text with the EN preview.
+/// Format auxDown text combining any existing Rime text with the preview and optional hints.
 std::string formatAuxWithPreview(std::string_view existingAux,
-                                 std::string_view preview);
+                                 std::string_view preview,
+                                 std::string_view targetLanguage = "English",
+                                 bool showBufferHints = false);
 
 /// Strip any previously prepended "[ZH] ..." buffer line from auxUp text.
 std::string stripAuxBuffer(std::string_view existingAux);
@@ -63,6 +117,35 @@ std::string stripAuxBuffer(std::string_view existingAux);
 /// Format auxUp text combining the buffered Chinese sentence and existing auxUp.
 std::string formatAuxUpWithBuffer(std::string_view existingAux,
                                   std::string_view buffer);
+
+/// Pure, Fcitx5-independent panel and phrase-buffer state machine.
+struct PanelState {
+    struct RenderedPanel {
+        std::string auxUp;
+        std::string auxDown;
+    };
+
+    std::string sentenceBuffer;
+    std::string activePreviewSource;
+    std::string pendingCommitSource;
+    std::string statusText;
+
+    void beginPreview(std::string source, std::string initialStatus = "...");
+    void setPreviewResult(std::string_view source, std::string status);
+    void beginCommit(std::string source);
+    bool cancelCommit();
+    void setCommitFailure(std::string errorStatus);
+    void cancelPreview();
+    void clearAll();
+    void onFocusOut();
+    void onReset();
+
+    bool shouldShowBufferHints() const;
+    RenderedPanel renderPanel(std::string_view existingAuxUp,
+                              std::string_view existingAuxDown,
+                              std::string_view targetLanguage,
+                              bool autoTranslateEnabled) const;
+};
 
 /// Simple bounded LRU cache for translated sentences.
 class TranslationCache {
@@ -106,7 +189,8 @@ public:
         if (commitOnDone && activeTask_.has_value() &&
             activeTask_->source == source &&
             activeTask_->reqCfg.endpoint == reqCfg.endpoint &&
-            activeTask_->reqCfg.model == reqCfg.model) {
+            activeTask_->reqCfg.model == reqCfg.model &&
+            activeTask_->reqCfg.targetLanguage == reqCfg.targetLanguage) {
             activeTask_->commitOnDone = true;
             activeIsCommit_.store(true, std::memory_order_release);
             activeTask_->icRef = std::move(icRef);

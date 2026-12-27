@@ -3,12 +3,14 @@
 #include "translator.h"
 
 #include <fcitx-config/configuration.h>
+#include <fcitx-config/enum.h>
 #include <fcitx-config/option.h>
 #include <fcitx-utils/eventloopinterface.h>
 #include <fcitx-utils/handlertable.h>
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/signals.h>
 #include <fcitx-utils/trackableobject.h>
+#include <fcitx/action.h>
 #include <fcitx/addonfactory.h>
 #include <fcitx/addoninstance.h>
 #include <fcitx/addonmanager.h>
@@ -27,57 +29,73 @@
 
 namespace fcitx {
 
+FCITX_CONFIG_ENUM(TargetLanguage, English, Japanese, Korean, French, German,
+                  Spanish, Russian);
+
 FCITX_CONFIGURATION(
     HyMtTranslateConfig,
     Option<std::string> endpoint{
-        this, "Endpoint", "llama-server chat completions URL",
+        this, "Endpoint", "Translation server address",
         "http://127.0.0.1:11435/v1/chat/completions"};
-    Option<std::string> model{this, "Model", "Model name or alias",
+    Option<std::string> model{this, "Model", "Translation model name",
                               "hy-mt2-1.8b"};
+    Option<TargetLanguage> targetLanguage{
+        this, "TargetLanguage", "Target translation language",
+        TargetLanguage::English};
     Option<bool> autoTranslate{
-        this, "AutoTranslate",
-        "Enable Chinese phrase-buffer auto-translation mode", false};
-    Option<KeyList> toggleKey{this,
-                              "ToggleKey",
-                              "Toggle phrase-buffer English translation mode",
-                              {Key("Control+Alt+T")}};
+        this, "AutoTranslate", "Start with live sentence translation enabled",
+        false};
+    Option<bool> rememberMode{
+        this, "RememberMode",
+        "Remember live translation mode across restarts", false};
+    Option<KeyList> toggleKey{
+        this,
+        "ToggleKey",
+        "Toggle live translation (Enter: translate, Shift+Enter: raw, Esc: clear)",
+        {Key("Control+Alt+Shift+T")}};
+    Option<KeyList> cycleTargetKey{
+        this,
+        "CycleTargetKey",
+        "Switch target translation language",
+        {Key("Control+Alt+Shift+L")}};
     Option<KeyList> translateKey{
         this,
         "TranslateKey",
-        "Translate current buffer/candidate and commit English",
+        "Translate current text immediately",
         {Key("Control+T")}};
     Option<int, IntConstrain> debounceMs{
-        this, "DebounceMs", "Live preview debounce delay (ms)", 220,
+        this, "DebounceMs", "Live preview delay after typing (ms)", 220,
         IntConstrain(0, 2000)};
+    Option<int, IntConstrain> connectTimeoutMs{
+        this, "ConnectTimeoutMs", "Server connection wait time (ms)", 1000,
+        IntConstrain(100, 5000)};
     Option<int, IntConstrain> timeoutMs{
-        this, "TimeoutMs", "HTTP request timeout (ms)", 5000,
+        this, "TimeoutMs", "Maximum translation wait time (ms)", 5000,
         IntConstrain(500, 30000)};
     Option<bool> appendSpace{
         this, "AppendSpace",
-        "Append a trailing space after committed English text", false};);
+        "Add a space after translated text (for space-separated languages)",
+        false};);
 
 class HyMtContextState : public InputContextProperty {
 public:
-    std::string sentenceBuffer;
-    std::string activePreviewSource;
-    std::string pendingCommitSource;
+    hymt::PanelState panel;
     std::unique_ptr<EventSourceTime> debounceTimer;
 
-    void cancelPreview() {
-        activePreviewSource.clear();
+    void stopDebounce() {
         if (debounceTimer) {
             debounceTimer->setEnabled(false);
         }
     }
 
-    void cancelPending() {
-        cancelPreview();
-        pendingCommitSource.clear();
+    void cancelPreview() {
+        panel.cancelPreview();
+        stopDebounce();
     }
 
     void clearAll() {
-        sentenceBuffer.clear();
-        cancelPending();
+        panel.clearAll();
+        stopDebounce();
     }
 };
 
@@ -100,6 +118,7 @@ private:
     void handleTranslationDone(uint64_t generation,
                                TrackableObjectReference<InputContext> icRef,
                                const std::string &source,
+                               const std::string &targetLanguage,
                                hymt::TranslationResult result,
                                bool commitOnDone);
 
@@ -107,18 +126,28 @@ private:
     void onUpdateUI(InputContextUpdateUIEvent &event);
     void onCommitFilter(InputContext *ic, std::string &orig);
 
+    std::string currentTargetLanguage() const;
     hymt::RequestConfig currentRequestConfig() const;
+    bool isChineseInputMethod(InputContext *ic) const;
     static std::optional<std::string> currentCandidateText(InputContext *ic);
     static bool isImComposing(InputContext *ic);
     static std::string combinedSource(const HyMtContextState *state,
                                       InputContext *ic);
 
+    void attachStatusAction(InputContext *ic);
+    void syncStatusAction(InputContext *ic = nullptr);
+    void toggleAutoTranslate(InputContext *ic, bool showToast);
+    void cycleTargetLanguage(InputContext *ic);
+
     void updatePanelDisplay(InputContext *ic, std::string_view buffer,
-                            std::string_view preview, bool flushUi);
+                            std::string_view preview, bool showBufferHints,
+                            bool flushUi);
+    void applyPanelState(InputContext *ic, const HyMtContextState *state,
+                         bool flushUi);
     void refreshBufferPanel(InputContext *ic, HyMtContextState *state,
                             bool flushUi);
     void commitTextBypass(InputContext *ic, const std::string &text,
-                          bool isEnglish);
+                          bool isTranslated);
     void triggerCommitTranslation(InputContext *ic, HyMtContextState *state,
                                   const std::string &source);
     void scheduleDebounce(InputContext *ic, HyMtContextState *state,
@@ -129,10 +158,14 @@ private:
     FactoryFor<HyMtContextState> stateFactory_;
     hymt::TranslationCache cache_;
 
+    SimpleAction statusAction_;
+    ScopedConnection statusActionConn_;
+
     std::vector<std::unique_ptr<HandlerTableEntry<EventHandler>>> eventWatchers_;
     ScopedConnection commitFilterConn_;
 
     std::shared_ptr<std::atomic<bool>> alive_;
+    bool autoTranslateActive_ = false;
     bool updatingPanel_ = false;
     bool bypassCommitFilter_ = false;
 
