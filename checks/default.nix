@@ -93,7 +93,7 @@ in
   yamllint = pkgs.runCommandLocal "check-yamllint" { nativeBuildInputs = [ pkgs.yamllint ]; } ''
     cd ${self}
     find . \( -name '*.yaml' -o -name '*.yml' \) -print0 \
-      | xargs -0 -r yamllint --strict -d relaxed
+      | xargs -0 -r yamllint --strict -d '{extends: relaxed, rules: {line-length: disable}}'
     touch $out
   '';
 

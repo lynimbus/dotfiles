@@ -158,7 +158,7 @@ setup_shims() {
 
 	real_nix="$(command -v nix)" || die "nix is not on PATH"
 	{
-		printf '#!/usr/bin/env bash\nset -euo pipefail\nreal_nix=%q\n' "$real_nix"
+		printf '#!%s\nset -euo pipefail\nreal_nix=%q\n' "${BASH:-/usr/bin/env bash}" "$real_nix"
 		cat <<'EOF'
 if [ "${1:-}" = "flake" ] && [ "${2:-}" = "metadata" ]; then
 	is_json=0
@@ -193,7 +193,7 @@ EOF
 		has_git=1
 	fi
 	{
-		printf '#!/usr/bin/env bash\nmarker=%q\nreal_git=%q\nhas_git=%q\n' "$nix_update_noop_marker" "$real_git" "$has_git"
+		printf '#!%s\nmarker=%q\nreal_git=%q\nhas_git=%q\n' "${BASH:-/usr/bin/env bash}" "$nix_update_noop_marker" "$real_git" "$has_git"
 		cat <<'EOF'
 for arg in "$@"; do
 	if [ "$arg" = "--word-diff=porcelain" ]; then

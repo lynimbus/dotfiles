@@ -98,6 +98,7 @@ XML
 esac
 EOF
 chmod +x "$unit_bin/curl"
+sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$unit_bin/curl"
 
 # Source bump-packages.sh in a subshell with no nix/nix-update on PATH to confirm
 # sourcing does not execute main() or setup_shims().
@@ -199,6 +200,7 @@ echo "fatal: not a git repository" >&2
 exit 129
 EOF
 	chmod +x "$dir/bin/git"
+	sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$dir/bin/git"
 }
 
 # ---------------------------------------------------------------------------
@@ -235,6 +237,7 @@ fi
 exit 0
 EOF
 chmod +x "$hotfix_repo/bin/nix"
+sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$hotfix_repo/bin/nix"
 
 cat >"$hotfix_repo/bin/curl" <<'EOF'
 #!/usr/bin/env bash
@@ -245,6 +248,7 @@ files:
 YML
 EOF
 chmod +x "$hotfix_repo/bin/curl"
+sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$hotfix_repo/bin/curl"
 
 hotfix_args_log="$hotfix_repo/nix-update-args.log"
 cat >"$hotfix_repo/bin/nix-update" <<EOF
@@ -259,6 +263,7 @@ grep -q '2222222222' pkgs/antigravity-hub.nix
 perl -pi -e 's/sha256-oldhash=/sha256-newhash=/g' pkgs/antigravity-hub.nix
 EOF
 chmod +x "$hotfix_repo/bin/nix-update"
+sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$hotfix_repo/bin/nix-update"
 
 hotfix_out="$(PATH="$hotfix_repo/bin:$PATH" BUMP_RETRY_DELAY=0 bash "$hotfix_repo/scripts/bump-packages.sh" antigravity-hub 2>&1)" && hotfix_rc=0 || hotfix_rc=$?
 assert_eq "$hotfix_rc" "0" "same-version buildId hotfix exits 0"
@@ -302,6 +307,7 @@ fi
 exit 0
 EOF
 chmod +x "$skip_repo/bin/nix"
+sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$skip_repo/bin/nix"
 
 cat >"$skip_repo/bin/curl" <<'EOF'
 #!/usr/bin/env bash
@@ -312,6 +318,7 @@ files:
 YML
 EOF
 chmod +x "$skip_repo/bin/curl"
+sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$skip_repo/bin/curl"
 
 skip_called="$skip_repo/nix-update-called"
 cat >"$skip_repo/bin/nix-update" <<EOF
@@ -320,6 +327,7 @@ touch "$skip_called"
 exit 99
 EOF
 chmod +x "$skip_repo/bin/nix-update"
+sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$skip_repo/bin/nix-update"
 
 skip_out="$(PATH="$skip_repo/bin:$PATH" BUMP_RETRY_DELAY=0 bash "$skip_repo/scripts/bump-packages.sh" antigravity-hub 2>&1)" && skip_rc=0 || skip_rc=$?
 assert_eq "$skip_rc" "0" "same-version same-buildId exits 0"
@@ -359,12 +367,14 @@ fi
 exit 0
 EOF
 chmod +x "$noop_repo/bin/nix"
+sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$noop_repo/bin/nix"
 
 cat >"$noop_repo/bin/nix-update" <<'EOF'
 #!/usr/bin/env bash
 git diff --word-diff=porcelain pkgs/sing-box.nix
 EOF
 chmod +x "$noop_repo/bin/nix-update"
+sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$noop_repo/bin/nix-update"
 
 noop_out="$(PATH="$noop_repo/bin:$PATH" BUMP_RETRY_DELAY=0 bash "$noop_repo/scripts/bump-packages.sh" sing-box 2>&1)" && noop_rc=0 || noop_rc=$?
 assert_eq "$noop_rc" "0" "normal unchanged package exits 0 via git shim noop"
@@ -425,6 +435,7 @@ fi
 exit 0
 EOF
 chmod +x "$rb_repo/bin/nix"
+sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$rb_repo/bin/nix"
 
 cat >"$rb_repo/bin/curl" <<'EOF'
 #!/usr/bin/env bash
@@ -435,6 +446,7 @@ files:
 YML
 EOF
 chmod +x "$rb_repo/bin/curl"
+sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$rb_repo/bin/curl"
 
 cat >"$rb_repo/bin/nix-update" <<'EOF'
 #!/usr/bin/env bash
@@ -455,6 +467,7 @@ case "$*" in
 esac
 EOF
 chmod +x "$rb_repo/bin/nix-update"
+sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$rb_repo/bin/nix-update"
 
 rb_out="$(PATH="$rb_repo/bin:$PATH" BUMP_RETRY_DELAY=0 bash "$rb_repo/scripts/bump-packages.sh" alpha antigravity-hub omega 2>&1)" && rb_rc=0 || rb_rc=$?
 assert_eq "$rb_rc" "1" "batch with one failing package exits 1"
@@ -507,6 +520,7 @@ fi
 exit 0
 EOF
 chmod +x "$sig_repo/bin/nix"
+sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$sig_repo/bin/nix"
 
 sig_pid_file="$sig_repo/bump.pid"
 cat >"$sig_repo/bin/nix-update" <<EOF
@@ -524,6 +538,7 @@ case "\$*" in
 esac
 EOF
 chmod +x "$sig_repo/bin/nix-update"
+sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$sig_repo/bin/nix-update"
 
 sig_log="$sig_repo/out.log"
 (
@@ -573,6 +588,7 @@ fi
 exit 0
 EOF
 chmod +x "$fb_repo/bin/nix"
+sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$fb_repo/bin/nix"
 
 cat >"$fb_repo/bin/nix-update" <<'EOF'
 #!/usr/bin/env bash
@@ -580,6 +596,7 @@ perl -pi -e 's/1\.0\.0/1.0.1/g' pkgs/orphan.nix
 exit 1
 EOF
 chmod +x "$fb_repo/bin/nix-update"
+sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$fb_repo/bin/nix-update"
 
 fb_out="$(PATH="$fb_repo/bin:$PATH" BUMP_RETRY_DELAY=0 bash "$fb_repo/scripts/bump-packages.sh" orphan 2>&1)" && fb_rc=0 || fb_rc=$?
 assert_eq "$fb_rc" "1" "fallback unresolved package exits 1"
