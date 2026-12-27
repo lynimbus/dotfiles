@@ -170,8 +170,8 @@ std::string readHttpRequest(int clientFd) {
 void sendAll(int clientFd, std::string_view data) {
     size_t sent = 0;
     while (sent < data.size()) {
-        const ssize_t n =
-            ::send(clientFd, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
+        const ssize_t n = ::send(clientFd, data.data() + sent,
+                                 data.size() - sent, MSG_NOSIGNAL);
         if (n <= 0) {
             break;
         }
@@ -261,12 +261,11 @@ void testHttpReuseAfterCancellation(hymt::HttpTranslator &http) {
         (void)::recv(clientFd.get(), buf, sizeof(buf), 0);
         const std::string body =
             R"({"choices":[{"message":{"content":"Hello"}}]})";
-        const std::string resp =
-            "HTTP/1.1 200 OK\r\n"
-            "Content-Type: application/json\r\n"
-            "Content-Length: " +
-            std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" +
-            body;
+        const std::string resp = "HTTP/1.1 200 OK\r\n"
+                                 "Content-Type: application/json\r\n"
+                                 "Content-Length: " +
+                                 std::to_string(body.size()) +
+                                 "\r\nConnection: close\r\n\r\n" + body;
         (void)::send(clientFd.get(), resp.data(), resp.size(), 0);
         ::shutdown(clientFd.get(), SHUT_WR);
     });
@@ -324,12 +323,11 @@ void testHttpAuthHeadersAndStatus() {
             capturedRequest = readHttpRequest(clientFd.get());
             const std::string body =
                 R"({"choices":[{"message":{"content":"Authenticated"}}]})";
-            const std::string resp =
-                "HTTP/1.1 200 OK\r\n"
-                "Content-Type: application/json\r\n"
-                "Content-Length: " +
-                std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" +
-                body;
+            const std::string resp = "HTTP/1.1 200 OK\r\n"
+                                     "Content-Type: application/json\r\n"
+                                     "Content-Length: " +
+                                     std::to_string(body.size()) +
+                                     "\r\nConnection: close\r\n\r\n" + body;
             sendAll(clientFd.get(), resp);
             ::shutdown(clientFd.get(), SHUT_WR);
         });
@@ -347,8 +345,9 @@ void testHttpAuthHeadersAndStatus() {
         assert(res.ok);
         assert(res.httpStatus == 200);
         assert(res.text == "Authenticated");
-        assert(capturedRequest.find("Authorization: Bearer sk-secret-token\r\n") !=
-               std::string::npos);
+        assert(
+            capturedRequest.find("Authorization: Bearer sk-secret-token\r\n") !=
+            std::string::npos);
         assert(capturedRequest.find("Accept: text/event-stream") ==
                std::string::npos);
     }
@@ -365,12 +364,11 @@ void testHttpAuthHeadersAndStatus() {
             capturedRequest = readHttpRequest(clientFd.get());
             const std::string body =
                 R"({"choices":[{"message":{"content":"Local OK"}}]})";
-            const std::string resp =
-                "HTTP/1.1 200 OK\r\n"
-                "Content-Type: application/json\r\n"
-                "Content-Length: " +
-                std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" +
-                body;
+            const std::string resp = "HTTP/1.1 200 OK\r\n"
+                                     "Content-Type: application/json\r\n"
+                                     "Content-Length: " +
+                                     std::to_string(body.size()) +
+                                     "\r\nConnection: close\r\n\r\n" + body;
             sendAll(clientFd.get(), resp);
             ::shutdown(clientFd.get(), SHUT_WR);
         });
@@ -391,7 +389,8 @@ void testHttpAuthHeadersAndStatus() {
         assert(capturedRequest.find("Authorization:") == std::string::npos);
     }
 
-    // 3. HTTP 401/403 sets httpStatus and does not leak API key in error string.
+    // 3. HTTP 401/403 sets httpStatus and does not leak API key in error
+    // string.
     for (const int code : {401, 403}) {
         LoopbackListener listener;
         std::thread serverThread([&listener, code]() {
@@ -401,13 +400,12 @@ void testHttpAuthHeadersAndStatus() {
             }
             (void)readHttpRequest(clientFd.get());
             const std::string body = R"({"error":"invalid_api_key"})";
-            const std::string resp =
-                "HTTP/1.1 " + std::to_string(code) +
-                " Error\r\n"
-                "Content-Type: application/json\r\n"
-                "Content-Length: " +
-                std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" +
-                body;
+            const std::string resp = "HTTP/1.1 " + std::to_string(code) +
+                                     " Error\r\n"
+                                     "Content-Type: application/json\r\n"
+                                     "Content-Length: " +
+                                     std::to_string(body.size()) +
+                                     "\r\nConnection: close\r\n\r\n" + body;
             sendAll(clientFd.get(), resp);
             ::shutdown(clientFd.get(), SHUT_WR);
         });
@@ -447,18 +445,19 @@ void testHttpSseStreamingAndJsonFallback() {
                 return;
             }
             capturedRequest = readHttpRequest(clientFd.get());
-            sendAll(clientFd.get(),
-                    "HTTP/1.1 200 OK\r\n"
-                    "Content-Type: text/event-stream\r\n"
-                    "Connection: close\r\n\r\n");
+            sendAll(clientFd.get(), "HTTP/1.1 200 OK\r\n"
+                                    "Content-Type: text/event-stream\r\n"
+                                    "Connection: close\r\n\r\n");
 
             // Role-only frame and SSE comment should be ignored.
             sendAll(clientFd.get(),
                     ": keep-alive\n"
-                    "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n");
+                    "data: "
+                    "{\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n");
             std::this_thread::sleep_for(std::chrono::milliseconds(15));
 
-            // Split a single data: JSON line across three separate send() calls.
+            // Split a single data: JSON line across three separate send()
+            // calls.
             sendAll(clientFd.get(), "data: {\"choices\":[");
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
             sendAll(clientFd.get(), "{\"delta\":{\"con");
@@ -469,7 +468,8 @@ void testHttpSseStreamingAndJsonFallback() {
             // Null content frame should be ignored; next delta appends text.
             sendAll(clientFd.get(),
                     "data: {\"choices\":[{\"delta\":{\"content\":null}}]}\r\n"
-                    "data: {\"choices\":[{\"delta\":{\"content\":\" world!\\n\"}}]}\r\n\r\n");
+                    "data: {\"choices\":[{\"delta\":{\"content\":\" "
+                    "world!\\n\"}}]}\r\n\r\n");
             std::this_thread::sleep_for(std::chrono::milliseconds(15));
 
             // Final [DONE] sentinel.
@@ -485,8 +485,8 @@ void testHttpSseStreamingAndJsonFallback() {
         cfg.timeoutMs = 5000;
 
         std::vector<std::string> partials;
-        const auto res = http.translate(
-            cfg, "你好世界", {}, [&](std::string_view partial) {
+        const auto res =
+            http.translate(cfg, "你好世界", {}, [&](std::string_view partial) {
                 partials.emplace_back(partial);
             });
         serverThread.join();
@@ -500,12 +500,14 @@ void testHttpSseStreamingAndJsonFallback() {
         assert(partials[1] == "  Hello world!\n");
         assert(capturedRequest.find("Accept: text/event-stream\r\n") !=
                std::string::npos);
-        assert(capturedRequest.find("Authorization: Bearer sk-stream-key\r\n") !=
-               std::string::npos);
+        assert(
+            capturedRequest.find("Authorization: Bearer sk-stream-key\r\n") !=
+            std::string::npos);
         assert(capturedRequest.find("\"stream\":true") != std::string::npos);
     }
 
-    // 2. Fallback to JSON parsing when stream=true but server replies with application/json.
+    // 2. Fallback to JSON parsing when stream=true but server replies with
+    // application/json.
     {
         LoopbackListener listener;
         std::thread serverThread([&]() {
@@ -516,12 +518,11 @@ void testHttpSseStreamingAndJsonFallback() {
             (void)readHttpRequest(clientFd.get());
             const std::string body =
                 R"({"choices":[{"message":{"content":"  Fallback JSON  "}}]})";
-            const std::string resp =
-                "HTTP/1.1 200 OK\r\n"
-                "Content-Type: application/json\r\n"
-                "Content-Length: " +
-                std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" +
-                body;
+            const std::string resp = "HTTP/1.1 200 OK\r\n"
+                                     "Content-Type: application/json\r\n"
+                                     "Content-Length: " +
+                                     std::to_string(body.size()) +
+                                     "\r\nConnection: close\r\n\r\n" + body;
             sendAll(clientFd.get(), resp);
             ::shutdown(clientFd.get(), SHUT_WR);
         });
@@ -559,17 +560,16 @@ void testHttpSseCancellationAndReuse() {
             return;
         }
         (void)readHttpRequest(clientFd.get());
-        sendAll(clientFd.get(),
-                "HTTP/1.1 200 OK\r\n"
-                "Content-Type: text/event-stream\r\n"
-                "Connection: close\r\n\r\n");
+        sendAll(clientFd.get(), "HTTP/1.1 200 OK\r\n"
+                                "Content-Type: text/event-stream\r\n"
+                                "Connection: close\r\n\r\n");
 
         for (int i = 0; i < 50 && !stopServer.load(std::memory_order_acquire);
              ++i) {
             const std::string frame =
                 "data: {\"choices\":[{\"delta\":{\"content\":\"tok\"}}]}\n\n";
-            const ssize_t n =
-                ::send(clientFd.get(), frame.data(), frame.size(), MSG_NOSIGNAL);
+            const ssize_t n = ::send(clientFd.get(), frame.data(), frame.size(),
+                                     MSG_NOSIGNAL);
             if (n <= 0) {
                 break;
             }
@@ -607,7 +607,8 @@ void testHttpSseCancellationAndReuse() {
     assert(partialCount >= 2);
     assert(elapsedMs < 2000);
 
-    // Persistent CURL handle must remain reusable after cancelling an SSE stream.
+    // Persistent CURL handle must remain reusable after cancelling an SSE
+    // stream.
     testHttpReuseAfterCancellation(http);
 }
 
@@ -681,8 +682,7 @@ void testAuxFormatting() {
     assert(formatAuxWithPreview("Page 1\nEN: Old", "") == "Page 1");
 
     assert(formatAuxUpWithBuffer("", "今天天气") == "[ZH] 今天天气");
-    assert(formatAuxUpWithBuffer("[ZH] 今天", "今天天气") ==
-           "[ZH] 今天天气");
+    assert(formatAuxUpWithBuffer("[ZH] 今天", "今天天气") == "[ZH] 今天天气");
     assert(formatAuxUpWithBuffer("jin tian", "今天") == "[ZH] 今天\njin tian");
     assert(formatAuxUpWithBuffer("[ZH] 今天\njin tian", "") == "jin tian");
 }
@@ -964,7 +964,8 @@ void testChineseInputMethodDetection() {
 void testPanelStateLifecycle() {
     using namespace hymt;
 
-    // 1. Focus loss and input reset clear all state and strip plugin panel text.
+    // 1. Focus loss and input reset clear all state and strip plugin panel
+    // text.
     PanelState state;
     state.sentenceBuffer = "今天天气";
     state.beginPreview("今天天气", "...");
@@ -973,20 +974,22 @@ void testPanelStateLifecycle() {
     assert(rendered.auxDown ==
            "Page 1\nEN: ...\nEnter: EN | Shift+Enter: ZH | Esc: Clear");
 
-    // Rime repaint during in-flight or offline preview preserves buffer and status.
+    // Rime repaint during in-flight or offline preview preserves buffer and
+    // status.
     state.setPreviewResult("今天天气", "(offline - Shift+Enter: raw)");
     auto repainted = state.renderPanel("jin tian", "Page 2", "English", true);
     assert(repainted.auxUp == "[ZH] 今天天气\njin tian");
     assert(repainted.auxDown ==
-           "Page 2\nEN: (offline - Shift+Enter: raw)\nEnter: EN | Shift+Enter: ZH | Esc: Clear");
+           "Page 2\nEN: (offline - Shift+Enter: raw)\nEnter: EN | Shift+Enter: "
+           "ZH | Esc: Clear");
 
     state.onFocusOut();
     assert(state.sentenceBuffer.empty());
     assert(state.activePreviewSource.empty());
     assert(state.pendingCommitSource.empty());
     assert(state.statusText.empty());
-    auto clearedFocus = state.renderPanel(repainted.auxUp, repainted.auxDown,
-                                          "English", true);
+    auto clearedFocus =
+        state.renderPanel(repainted.auxUp, repainted.auxDown, "English", true);
     assert(clearedFocus.auxUp == "jin tian");
     assert(clearedFocus.auxDown == "Page 2");
 
@@ -1111,8 +1114,8 @@ void testErrorClassificationAndFormatting() {
             const std::string resp =
                 statusLine +
                 "\r\nContent-Type: application/json\r\nContent-Length: " +
-                std::to_string(body.size()) +
-                "\r\nConnection: close\r\n\r\n" + body;
+                std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" +
+                body;
             (void)::send(clientFd.get(), resp.data(), resp.size(), 0);
             ::shutdown(clientFd.get(), SHUT_WR);
         });

@@ -59,7 +59,8 @@ std::string_view nextTargetLanguageId(std::string_view current);
 std::string makeCacheKey(std::string_view targetLanguage,
                          std::string_view sourceText);
 
-/// Resolve Bearer API key from explicit config first, then environment variable.
+/// Resolve Bearer API key from explicit config first, then environment
+/// variable.
 std::string resolveApiKey(std::string_view apiKey,
                           std::string_view apiKeyEnvVar);
 
@@ -98,7 +99,8 @@ std::string formatErrorLabel(const TranslationResult &result);
 std::string formatPreviewError(const TranslationResult &result,
                                bool hasBuffer = false);
 
-/// Format a concise auxDown error message with recovery hints for commit failures.
+/// Format a concise auxDown error message with recovery hints for commit
+/// failures.
 std::string formatCommitError(const TranslationResult &result,
                               bool hasBuffer = false);
 
@@ -108,10 +110,12 @@ std::string trimWhitespace(std::string_view text);
 /// Build the inline shortcut legend for an active phrase buffer.
 std::string formatBufferHintLegend(std::string_view targetLanguage = "English");
 
-/// Strip any previously appended "<CODE>: ..." preview and buffer hints from auxDown text.
+/// Strip any previously appended "<CODE>: ..." preview and buffer hints from
+/// auxDown text.
 std::string stripAuxPreview(std::string_view existingAux);
 
-/// Format auxDown text combining any existing Rime text with the preview and optional hints.
+/// Format auxDown text combining any existing Rime text with the preview and
+/// optional hints.
 std::string formatAuxWithPreview(std::string_view existingAux,
                                  std::string_view preview,
                                  std::string_view targetLanguage = "English",
@@ -120,7 +124,8 @@ std::string formatAuxWithPreview(std::string_view existingAux,
 /// Strip any previously prepended "[ZH] ..." buffer line from auxUp text.
 std::string stripAuxBuffer(std::string_view existingAux);
 
-/// Format auxUp text combining the buffered Chinese sentence and existing auxUp.
+/// Format auxUp text combining the buffered Chinese sentence and existing
+/// auxUp.
 std::string formatAuxUpWithBuffer(std::string_view existingAux,
                                   std::string_view buffer);
 
@@ -170,8 +175,7 @@ private:
 };
 
 /// Translation work item tracked by TranslationScheduler.
-template <typename ContextRef>
-struct TranslationTask {
+template <typename ContextRef> struct TranslationTask {
     uint64_t generation = 0;
     ContextRef icRef{};
     std::string source;
@@ -181,8 +185,7 @@ struct TranslationTask {
 
 /// Single-worker translation scheduler supporting in-flight preview promotion.
 /// Callers must synchronize mutating calls externally (e.g. with a mutex).
-template <typename ContextRef>
-class TranslationScheduler {
+template <typename ContextRef> class TranslationScheduler {
 public:
     using Task = TranslationTask<ContextRef>;
 

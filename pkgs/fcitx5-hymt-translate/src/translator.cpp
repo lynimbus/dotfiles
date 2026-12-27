@@ -184,10 +184,9 @@ size_t writeCurlCallback(char *ptr, size_t size, size_t nmemb,
                 ctx->cancelled = true;
                 return 0;
             }
-            processSseLine(
-                std::string_view(ctx->lineBuffer.data() + lineStart,
-                                 nl - lineStart),
-                *ctx);
+            processSseLine(std::string_view(ctx->lineBuffer.data() + lineStart,
+                                            nl - lineStart),
+                           *ctx);
             lineStart = nl + 1;
             if (ctx->streamDone) {
                 lineStart = ctx->lineBuffer.size();
@@ -223,10 +222,10 @@ void ensureCurlGlobalInit() {
 }
 
 bool isCjkIdeograph(uint32_t cp) {
-    return (cp >= 0x4E00 && cp <= 0x9FFF) ||   // CJK Unified Ideographs
-           (cp >= 0x3400 && cp <= 0x4DBF) ||   // Extension A
-           (cp >= 0xF900 && cp <= 0xFAFF) ||   // Compatibility Ideographs
-           (cp >= 0x20000 && cp <= 0x2EBEF);   // Extensions B-F
+    return (cp >= 0x4E00 && cp <= 0x9FFF) || // CJK Unified Ideographs
+           (cp >= 0x3400 && cp <= 0x4DBF) || // Extension A
+           (cp >= 0xF900 && cp <= 0xFAFF) || // Compatibility Ideographs
+           (cp >= 0x20000 && cp <= 0x2EBEF); // Extensions B-F
 }
 
 bool decodeNextUtf8(std::string_view s, size_t &i, uint32_t &cp) {
@@ -389,11 +388,11 @@ std::string buildChatRequestJson(const RequestConfig &cfg,
                                  std::string_view sourceText) {
     nlohmann::json body = {
         {"model", cfg.model},
-        {"messages",
-         nlohmann::json::array({{
-             {"role", "user"},
-             {"content", buildTranslationPrompt(sourceText, cfg.targetLanguage)},
-         }})},
+        {"messages", nlohmann::json::array({{
+                         {"role", "user"},
+                         {"content", buildTranslationPrompt(
+                                         sourceText, cfg.targetLanguage)},
+                     }})},
         {"temperature", 0.7},
         {"top_p", 0.6},
         {"top_k", 20},
@@ -645,11 +644,9 @@ bool PanelState::shouldShowBufferHints() const {
     return true;
 }
 
-PanelState::RenderedPanel
-PanelState::renderPanel(std::string_view existingAuxUp,
-                        std::string_view existingAuxDown,
-                        std::string_view targetLanguage,
-                        bool autoTranslateEnabled) const {
+PanelState::RenderedPanel PanelState::renderPanel(
+    std::string_view existingAuxUp, std::string_view existingAuxDown,
+    std::string_view targetLanguage, bool autoTranslateEnabled) const {
     RenderedPanel out;
     if (!autoTranslateEnabled) {
         out.auxUp = formatAuxUpWithBuffer(existingAuxUp, "");
@@ -774,8 +771,8 @@ TranslationResult HttpTranslator::translate(const RequestConfig &cfg,
     if (rc == CURLE_OK) {
         curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &httpStatus);
     }
-    // Clear stack-pointing callbacks/buffers before freeing headers or returning
-    // (preserves libcurl's keep-alive connection cache).
+    // Clear stack-pointing callbacks/buffers before freeing headers or
+    // returning (preserves libcurl's keep-alive connection cache).
     curl_easy_reset(handle);
     curl_slist_free_all(headers);
 

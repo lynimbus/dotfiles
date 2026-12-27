@@ -34,53 +34,50 @@ FCITX_CONFIG_ENUM(TargetLanguage, English, Japanese, Korean, French, German,
 
 FCITX_CONFIGURATION(
     HyMtTranslateConfig,
-    Option<std::string> endpoint{
-        this, "Endpoint", "Translation server address",
-        "http://127.0.0.1:11435/v1/chat/completions"};
+    Option<std::string> endpoint{this, "Endpoint", "Translation server address",
+                                 "http://127.0.0.1:11435/v1/chat/completions"};
     Option<std::string> model{this, "Model", "Translation model name",
                               "hy-mt2-1.8b"};
-    Option<TargetLanguage> targetLanguage{
-        this, "TargetLanguage", "Target translation language",
-        TargetLanguage::English};
+    Option<TargetLanguage> targetLanguage{this, "TargetLanguage",
+                                          "Target translation language",
+                                          TargetLanguage::English};
     Option<std::string> apiKey{
         this, "ApiKey", "API key for Bearer authentication (optional)", ""};
-    Option<std::string> apiKeyEnvVar{
-        this, "ApiKeyEnvVar",
-        "Environment variable name containing API key (used when ApiKey is empty)",
-        ""};
+    Option<std::string> apiKeyEnvVar{this, "ApiKeyEnvVar",
+                                     "Environment variable name containing API "
+                                     "key (used when ApiKey is empty)",
+                                     ""};
     Option<bool> stream{
         this, "Stream",
         "Stream partial translations via Server-Sent Events (SSE)", true};
-    Option<bool> autoTranslate{
-        this, "AutoTranslate", "Start with live sentence translation enabled",
-        false};
-    Option<bool> rememberMode{
-        this, "RememberMode",
-        "Remember live translation mode across restarts", false};
-    Option<KeyList> toggleKey{
-        this,
-        "ToggleKey",
-        "Toggle live translation (Enter: translate, Shift+Enter: raw, Esc: clear)",
-        {Key("Control+Alt+Shift+T")}};
-    Option<KeyList> cycleTargetKey{
-        this,
-        "CycleTargetKey",
-        "Switch target translation language",
-        {Key("Control+Alt+Shift+L")}};
-    Option<KeyList> translateKey{
-        this,
-        "TranslateKey",
-        "Translate current text immediately",
-        {Key("Control+T")}};
-    Option<int, IntConstrain> debounceMs{
-        this, "DebounceMs", "Live preview delay after typing (ms)", 220,
-        IntConstrain(0, 2000)};
+    Option<bool> autoTranslate{this, "AutoTranslate",
+                               "Start with live sentence translation enabled",
+                               false};
+    Option<bool> rememberMode{this, "RememberMode",
+                              "Remember live translation mode across restarts",
+                              false};
+    Option<KeyList> toggleKey{this,
+                              "ToggleKey",
+                              "Toggle live translation (Enter: translate, "
+                              "Shift+Enter: raw, Esc: clear)",
+                              {Key("Control+Alt+Shift+T")}};
+    Option<KeyList> cycleTargetKey{this,
+                                   "CycleTargetKey",
+                                   "Switch target translation language",
+                                   {Key("Control+Alt+Shift+L")}};
+    Option<KeyList> translateKey{this,
+                                 "TranslateKey",
+                                 "Translate current text immediately",
+                                 {Key("Control+T")}};
+    Option<int, IntConstrain> debounceMs{this, "DebounceMs",
+                                         "Live preview delay after typing (ms)",
+                                         220, IntConstrain(0, 2000)};
     Option<int, IntConstrain> connectTimeoutMs{
         this, "ConnectTimeoutMs", "Server connection wait time (ms)", 1000,
         IntConstrain(100, 5000)};
-    Option<int, IntConstrain> timeoutMs{
-        this, "TimeoutMs", "Maximum translation wait time (ms)", 5000,
-        IntConstrain(500, 30000)};
+    Option<int, IntConstrain> timeoutMs{this, "TimeoutMs",
+                                        "Maximum translation wait time (ms)",
+                                        5000, IntConstrain(500, 30000)};
     Option<bool> appendSpace{
         this, "AppendSpace",
         "Add a space after translated text (for space-separated languages)",
@@ -174,7 +171,8 @@ private:
     SimpleAction statusAction_;
     ScopedConnection statusActionConn_;
 
-    std::vector<std::unique_ptr<HandlerTableEntry<EventHandler>>> eventWatchers_;
+    std::vector<std::unique_ptr<HandlerTableEntry<EventHandler>>>
+        eventWatchers_;
     ScopedConnection commitFilterConn_;
 
     std::shared_ptr<std::atomic<bool>> alive_;

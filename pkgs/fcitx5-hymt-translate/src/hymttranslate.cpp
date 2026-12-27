@@ -42,8 +42,7 @@ bool matchesKeyList(const KeyEvent &event, const KeyList &keys) {
 HyMtTranslateEngine::HyMtTranslateEngine(Instance *instance)
     : instance_(instance),
       stateFactory_([](InputContext &) { return new HyMtContextState(); }),
-      cache_(256),
-      alive_(std::make_shared<std::atomic<bool>>(true)) {
+      cache_(256), alive_(std::make_shared<std::atomic<bool>>(true)) {
     instance_->inputContextManager().registerProperty("hymtTranslateState",
                                                       &stateFactory_);
     reloadConfig();
@@ -54,7 +53,7 @@ HyMtTranslateEngine::HyMtTranslateEngine(Instance *instance)
                                                      &statusAction_);
     statusActionConn_ = statusAction_.connect<SimpleAction::Activated>(
         [this](InputContext *ic) { toggleAutoTranslate(ic, true); });
-    instance_->inputContextManager().foreach([this](InputContext *ic) {
+    instance_->inputContextManager().foreach ([this](InputContext *ic) {
         attachStatusAction(ic);
         return true;
     });
@@ -62,9 +61,7 @@ HyMtTranslateEngine::HyMtTranslateEngine(Instance *instance)
 
     eventWatchers_.push_back(instance_->watchEvent(
         EventType::InputContextKeyEvent, EventWatcherPhase::PreInputMethod,
-        [this](Event &event) {
-            onKeyEvent(static_cast<KeyEvent &>(event));
-        }));
+        [this](Event &event) { onKeyEvent(static_cast<KeyEvent &>(event)); }));
 
     eventWatchers_.push_back(instance_->watchEvent(
         EventType::InputContextUpdateUI, EventWatcherPhase::PreInputMethod,
@@ -205,8 +202,10 @@ bool HyMtTranslateEngine::isImComposing(InputContext *ic) {
         return false;
     }
     const auto &panel = ic->inputPanel();
-    const bool hasCands = panel.candidateList() && !panel.candidateList()->empty();
-    return hasCands || !panel.preedit().empty() || !panel.clientPreedit().empty();
+    const bool hasCands =
+        panel.candidateList() && !panel.candidateList()->empty();
+    return hasCands || !panel.preedit().empty() ||
+           !panel.clientPreedit().empty();
 }
 
 std::string HyMtTranslateEngine::combinedSource(const HyMtContextState *state,
@@ -230,14 +229,15 @@ void HyMtTranslateEngine::syncStatusAction(InputContext *ic) {
     const std::string code(info.code);
     const std::string name(info.promptName);
     statusAction_.setChecked(autoTranslateActive_);
-    statusAction_.setShortText(code + (autoTranslateActive_ ? ": ON" : ": OFF"));
-    statusAction_.setLongText("Hy-MT2 Translate (" + name + "): " +
-                              (autoTranslateActive_ ? "ON" : "OFF"));
+    statusAction_.setShortText(code +
+                               (autoTranslateActive_ ? ": ON" : ": OFF"));
+    statusAction_.setLongText("Hy-MT2 Translate (" + name +
+                              "): " + (autoTranslateActive_ ? "ON" : "OFF"));
     if (ic) {
         statusAction_.update(ic);
         return;
     }
-    instance_->inputContextManager().foreach([this](InputContext *ctx) {
+    instance_->inputContextManager().foreach ([this](InputContext *ctx) {
         statusAction_.update(ctx);
         return true;
     });
@@ -256,10 +256,9 @@ void HyMtTranslateEngine::toggleAutoTranslate(InputContext *ic,
         const auto info = hymt::resolveTargetLanguage(currentTargetLanguage());
         const std::string code(info.code);
         const std::string msg =
-            autoTranslateActive_
-                ? ("Hy-MT2 " + code + ": ON (Enter: " + code +
-                   ", Shift+Enter: ZH, Esc: Clear)")
-                : ("Hy-MT2 " + code + ": OFF");
+            autoTranslateActive_ ? ("Hy-MT2 " + code + ": ON (Enter: " + code +
+                                    ", Shift+Enter: ZH, Esc: Clear)")
+                                 : ("Hy-MT2 " + code + ": OFF");
         instance_->showCustomInputMethodInformation(ic, msg);
     }
 
@@ -506,8 +505,8 @@ void HyMtTranslateEngine::workerLoop() {
                 });
         };
 
-        auto result = http.translate(task->reqCfg, task->source, shouldCancel,
-                                     onPartial);
+        auto result =
+            http.translate(task->reqCfg, task->source, shouldCancel, onPartial);
 
         std::optional<TaskScheduler::Task> completed;
         {
@@ -526,8 +525,9 @@ void HyMtTranslateEngine::workerLoop() {
         auto aliveFlag = alive_;
         instance_->eventDispatcher().scheduleWithContext(
             completed->icRef,
-            [this, aliveFlag = std::move(aliveFlag), gen = completed->generation,
-             icRef = completed->icRef, source = std::move(completed->source),
+            [this, aliveFlag = std::move(aliveFlag),
+             gen = completed->generation, icRef = completed->icRef,
+             source = std::move(completed->source),
              targetLanguage = std::move(completed->reqCfg.targetLanguage),
              result = std::move(result),
              commitOnDone = completed->commitOnDone]() mutable {
@@ -640,10 +640,9 @@ void HyMtTranslateEngine::handleTranslationDone(
 
     const bool hasBuffer = state && !state->panel.sentenceBuffer.empty();
     const std::string nextStatus =
-        result.ok
-            ? result.text
-            : (authFailed ? "(auth failed)"
-                          : hymt::formatPreviewError(result, hasBuffer));
+        result.ok ? result.text
+                  : (authFailed ? "(auth failed)"
+                                : hymt::formatPreviewError(result, hasBuffer));
     if (state) {
         state->panel.setPreviewResult(source, nextStatus);
         applyPanelState(ic, state, true);
@@ -669,8 +668,8 @@ void HyMtTranslateEngine::scheduleDebounce(InputContext *ic,
     if (!state->debounceTimer) {
         state->debounceTimer = instance_->eventLoop().addTimeEvent(
             CLOCK_MONOTONIC, targetTime, 0,
-            [this, aliveFlag = std::move(aliveFlag), icRef](
-                EventSourceTime *, uint64_t) {
+            [this, aliveFlag = std::move(aliveFlag), icRef](EventSourceTime *,
+                                                            uint64_t) {
                 if (!aliveFlag->load(std::memory_order_acquire)) {
                     return false;
                 }
