@@ -8,6 +8,7 @@ local theme = require("./theme")
 local SECONDS_PER_DAY = 86400
 local SECONDS_PER_HOUR = 3600
 local SECONDS_PER_MINUTE = 60
+local lastKey = ""
 
 local username = noctalia.getenv("USER") or "user"
 local initial = string.upper(string.sub(username, 1, 1))
@@ -52,7 +53,7 @@ local function greetingForHour(hour: number): string
   end
 end
 
-local function identityRow(hour: number)
+local function identityRow(greeting: string)
   return ui.row({ gap = 10, align = "center" }, {
     ui.row({
       width = 36,
@@ -84,7 +85,7 @@ local function identityRow(hour: number)
     }),
     ui.column({ gap = 1, flexGrow = 1, align = "start" }, {
       ui.label({
-        text = string.format("%s, %s", greetingForHour(hour), username),
+        text = string.format("%s, %s", greeting, username),
         fontFamily = theme.fonts.serif,
         fontSize = 15,
         fontWeight = "bold",
@@ -138,6 +139,12 @@ end
 local function render()
   local now = os.date("*t")
   local up = readUptime()
+  local greeting = greetingForHour(now.hour)
+  local key = up .. "|" .. greeting
+  if key == lastKey then
+    return
+  end
+  lastKey = key
 
   desktopWidget.render(theme.cardShell({
     width = 316,
@@ -149,7 +156,7 @@ local function render()
   }, {
     theme.headerRow("FIG. 04", "// SESSION", up),
     theme.divider(),
-    identityRow(now.hour),
+    identityRow(greeting),
     actionStrip(),
   }))
 end
