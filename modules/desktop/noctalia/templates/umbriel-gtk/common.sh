@@ -67,7 +67,16 @@ load_darkly_settings() {
     darkly_radius=$(number "$raw_darkly_radius" 14)
 
     # shellcheck disable=SC2034
-    case "$darkly_full_outline" in true|True|TRUE|1) darkly_outline=1 ;; *) darkly_outline=0 ;; esac
+    case "$darkly_full_outline" in
+        true|True|TRUE|1)
+            darkly_outline=1
+            darkly_outline_shadow="inset 0 0 0 1px {{ colors.outline.default.hex }}"
+            ;;
+        *)
+            darkly_outline=0
+            darkly_outline_shadow="none"
+            ;;
+    esac
 
     # shellcheck disable=SC2034
     case "$darkly_menu_focus" in false|False|FALSE|0) darkly_menu_focus_width=0 ;; *) darkly_menu_focus_width=1 ;; esac
