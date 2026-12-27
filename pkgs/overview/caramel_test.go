@@ -277,7 +277,7 @@ func TestCaramelIslandCJKWidthAndLocalizedLabels(t *testing.T) {
 	}
 
 	latinFlash := islandFlashWidth("Updated 128 pkgs", 1280) // 16 runes, 16 units
-	zhFlash := islandFlashWidth("已更新 · 128 个软件包！", 1280)   // 15 runes, 23 units
+	zhFlash := islandFlashWidth("已更新 · 128 个软件包！", 1280)     // 15 runes, 23 units
 	if zhFlash <= latinFlash {
 		t.Fatalf("expected Chinese flash pill wider than Latin: zh=%.1f latin=%.1f", zhFlash, latinFlash)
 	}
@@ -324,6 +324,8 @@ func TestCaramelIslandCJKWidthAndLocalizedLabels(t *testing.T) {
 			t.Fatalf("locale %s: expected expanded island RoleDialog with label %q", code, wantLabel)
 		}
 	}
+}
+
 func TestCaramelIslandNoticeTimingPauseAndPersistence(t *testing.T) {
 	t.Run("persistent-notice-survives-past-3s-and-dismisses", func(t *testing.T) {
 		app := mustTestApp(t)
@@ -342,7 +344,8 @@ func TestCaramelIslandNoticeTimingPauseAndPersistence(t *testing.T) {
 		}
 
 		// Expand island and dismiss the notice manually.
-		if err := tt.Click(app.snap.Meta.Hostname + " status island — Refresh failed"); err != nil {
+		baseLabel := app.t("island.label", map[string]any{"host": app.snap.Meta.Hostname})
+		if err := tt.Click(baseLabel + " — Refresh failed"); err != nil {
 			t.Fatalf("click island with persistent notice: %v", err)
 		}
 		if err := tt.Click(app.t("island.dismiss", nil)); err != nil {
@@ -366,7 +369,8 @@ func TestCaramelIslandNoticeTimingPauseAndPersistence(t *testing.T) {
 		}
 
 		// Focus the collapsed island pill via Tab so notice timer pauses.
-		noticeLabel := app.snap.Meta.Hostname + " status island — Copied ripgrep"
+		baseLabel := app.t("island.label", map[string]any{"host": app.snap.Meta.Hostname})
+		noticeLabel := baseLabel + " — Copied ripgrep"
 		tabUntilFocused(t, tt, noticeLabel, 30)
 		tt.Frame()
 		if !app.island.noticePaused {

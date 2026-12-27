@@ -53,6 +53,8 @@
     "retryTranslate": "Retry translate",
     "copied": "Copied {text}",
     "opened": "Opened {text}",
+    "launched": "Launched {text}",
+    "launchFailed": "Failed to launch {text}",
     "close": "Close"
   },
   "error": {
@@ -73,6 +75,7 @@
     "sourceNixpkgs": "nixpkgs",
     "license": "License",
     "homepage": "Homepage",
+    "openApp": "Open app",
     "openHomepage": "Open homepage",
     "openSource": "Open source",
     "copyName": "Copy name",
@@ -85,6 +88,7 @@
     "close": "Done"
   },
   "menu": {
+    "openApp": "Open app",
     "copyName": "Copy package name",
     "copyVersion": "Copy version",
     "openHomepage": "Open homepage",

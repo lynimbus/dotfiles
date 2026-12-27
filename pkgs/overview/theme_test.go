@@ -139,7 +139,7 @@ func TestHighContrastAndDesktopPreferences(t *testing.T) {
 			if stdTheme == nil {
 				t.Fatalf("expected initial cachedTheme")
 			}
-			if stdPal.HighContrast || app.cachedThemeHC {
+			if stdPal.HighContrast || app.cachedHighContrast {
 				t.Fatalf("expected standard mode initially")
 			}
 			stdBorderRatio := contrastRatioOver(stdTheme.Border, stdPal.Card)
@@ -161,7 +161,7 @@ func TestHighContrastAndDesktopPreferences(t *testing.T) {
 			if hcTheme == stdTheme {
 				t.Fatalf("expected cachedTheme to rebuild when HighContrast/TextScale changes")
 			}
-			if !hcPal.HighContrast || !app.cachedThemeHC {
+			if !hcPal.HighContrast || !app.cachedHighContrast {
 				t.Fatalf("expected HighContrast=true in cached palette and cache key")
 			}
 			if hcTheme.Focus.A != 255 || hcPal.FocusRing.A != 255 {
@@ -200,7 +200,7 @@ func TestHighContrastAndDesktopPreferences(t *testing.T) {
 				TextScale:    1,
 			})
 			tt.Frame()
-			if app.cachedTheme == hcTheme || app.cachedPal.HighContrast || app.cachedThemeHC {
+			if app.cachedTheme == hcTheme || app.cachedPal.HighContrast || app.cachedHighContrast {
 				t.Fatalf("expected disabling HighContrast to rebuild standard theme")
 			}
 		})

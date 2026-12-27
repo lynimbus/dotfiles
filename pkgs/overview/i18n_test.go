@@ -135,9 +135,6 @@ func TestLocalizedTileStateBootloaderAndUnusedKeysRemoved(t *testing.T) {
 		"nav.system",
 		"nav.overview",
 		"detail.version",
-		"detail.source",
-		"detail.copyVersion",
-		"detail.filterSection",
 	}
 	removedSettings := []string{
 		"git.diff",

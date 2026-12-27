@@ -311,7 +311,7 @@ func TestTranslationProgressErrorAndRetryInCaramelIsland(t *testing.T) {
 	}
 
 	// Expand Caramel Island and click Retry translate.
-	failIslandLabel := app.snap.Meta.Hostname + " status island — " + failText
+	failIslandLabel := app.t("island.label", map[string]any{"host": app.snap.Meta.Hostname}) + " — " + failText
 	if err := tt.Click(failIslandLabel); err != nil {
 		t.Fatalf("click island with translation error: %v", err)
 	}

@@ -5,10 +5,13 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
+	"os/exec"
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -234,6 +237,7 @@ type OverviewApp struct {
 	onRefreshDone   func()
 	translateFunc   func(ctx context.Context, text string) (string, error)
 	onTranslateDone func()
+	launchFunc      func(desktopID string) error
 }
 
 //go:embed icon.svg
@@ -486,6 +490,38 @@ func (a *OverviewApp) openPackageSource(c *ui.Context, pkg Package) {
 		return
 	}
 	a.copyAndFlash(c, pos)
+}
+
+func launchDesktopApp(desktopID string) error {
+	cmd := exec.Command("gtk-launch", desktopID)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() {
+		_ = cmd.Wait()
+	}()
+	return nil
+}
+
+func (a *OverviewApp) launchAppAndFlash(c *ui.Context, rawDesktopID, appName string) {
+	id := strings.TrimSpace(rawDesktopID)
+	if !isSafeDesktopID(id) {
+		return
+	}
+	label := strings.TrimSpace(appName)
+	if label == "" {
+		label = id
+	}
+	fn := a.launchFunc
+	if fn == nil {
+		fn = launchDesktopApp
+	}
+	if err := fn(id); err != nil {
+		a.island.Flash(c, a.t("island.launchFailed", map[string]any{"text": label}), 2400*time.Millisecond, c.Preferences().ReduceMotion)
+		return
+	}
+	a.island.Flash(c, a.t("island.launched", map[string]any{"text": label}), 1800*time.Millisecond, c.Preferences().ReduceMotion)
 }
 
 func (a *OverviewApp) triggerRefresh(c *ui.Context, silent bool) {
@@ -1459,7 +1495,7 @@ func (a *OverviewApp) buildTopBar(c *ui.Context, pal Palette, narrow bool, avail
 		padX = 16
 	}
 	topPad := 10 + float32(islandCompactHeight(float64(ts.Scale))) + 10
-	compact := availW < 460 || (a.viewMode == viewOverview && availW < 680)
+	compact := availW < ts.Px(460) || (a.viewMode == viewOverview && availW < ts.Px(680))
 
 	renderSearch := func(fullWidth bool) {
 		// Search box (never pudding-animated: inputs stay rock-solid).
@@ -3259,17 +3295,49 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 
 				// Big tactile action buttons (Pudding tier!)
 				ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+					desktopID := strVal(pkg.DesktopID)
+					hasDesktopID := isSafeDesktopID(desktopID)
 					hp := strVal(pkg.Homepage)
 					hasHomepage := isSafeHomepageURL(hp)
-					if hasHomepage {
-						openBtn := focusableButtonRow(c.Key("sheet-open"), pal, a.t("detail.openHomepage", nil)).
-							MinHeight(ts.Px(44)).Padding(ts.Px(8), ts.Px(18)).Radius(16).
+					compactRow := hasDesktopID && hasHomepage
+					btnPadX := ts.Px(14)
+					closePadX := ts.Px(18)
+					btnFontSize := ts.Body()
+					if compactRow {
+						btnPadX = ts.Px(11)
+						closePadX = ts.Px(14)
+					}
+
+					if hasDesktopID {
+						launchBtn := focusableButtonRow(c.Key("sheet-launch"), pal, a.t("detail.openApp", nil)).
+							Grow(1).Shrink(0).MinHeight(ts.Px(44)).Padding(ts.Px(8), btnPadX).Radius(16).
 							Background(pal.Caramel).Shadow(0, 10, 20, -10, pal.CarShadow).
 							Center().AutoFocus()
-						applyPudding(c, openBtn, 0.65)
-						openBtn.Children(func() {
-							ui.Text(c, a.t("detail.openHomepage", nil)).FontSize(ts.Body()).FontWeight(750).TextColor(pal.CaramelInk).SingleLine()
+						applyPudding(c, launchBtn, 0.65)
+						launchBtn.Children(func() {
+							ui.Text(c, a.t("detail.openApp", nil)).FontSize(btnFontSize).FontWeight(750).TextColor(pal.CaramelInk).SingleLine()
 						})
+						if launchBtn.Clicked() {
+							a.launchAppAndFlash(c, desktopID, pkg.Pname)
+						}
+					}
+
+					if hasHomepage {
+						openBtn := focusableButtonRow(c.Key("sheet-open"), pal, a.t("detail.openHomepage", nil)).
+							Shrink(0).MinHeight(ts.Px(44)).Padding(ts.Px(8), btnPadX).Radius(16).Center()
+						if hasDesktopID {
+							openBtn.Background(pal.Track)
+							applyPudding(c, openBtn, 0.55)
+							openBtn.Children(func() {
+								ui.Text(c, a.t("detail.openHomepage", nil)).FontSize(btnFontSize).FontWeight(700).TextColor(pal.Ink).SingleLine()
+							})
+						} else {
+							openBtn.Grow(1).Background(pal.Caramel).Shadow(0, 10, 20, -10, pal.CarShadow).AutoFocus()
+							applyPudding(c, openBtn, 0.65)
+							openBtn.Children(func() {
+								ui.Text(c, a.t("detail.openHomepage", nil)).FontSize(btnFontSize).FontWeight(750).TextColor(pal.CaramelInk).SingleLine()
+							})
+						}
 						if openBtn.Clicked() {
 							a.openURLAndFlash(c, hp)
 						}
@@ -3277,14 +3345,14 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 
 					if hasSource {
 						srcBtn := focusableButtonRow(c.Key("sheet-source"), pal, a.t("detail.openSource", nil)).
-							MinHeight(ts.Px(44)).Padding(ts.Px(8), ts.Px(16)).Radius(16).
+							Shrink(0).MinHeight(ts.Px(44)).Padding(ts.Px(8), btnPadX).Radius(16).
 							Background(pal.Track).Center()
-						if !hasHomepage {
+						if !hasDesktopID && !hasHomepage {
 							srcBtn.AutoFocus()
 						}
 						applyPudding(c, srcBtn, 0.55)
 						srcBtn.Children(func() {
-							ui.Text(c, a.t("detail.openSource", nil)).FontSize(ts.Body()).FontWeight(700).TextColor(pal.Ink).SingleLine()
+							ui.Text(c, a.t("detail.openSource", nil)).FontSize(btnFontSize).FontWeight(700).TextColor(pal.Ink).SingleLine()
 						})
 						if srcBtn.Clicked() {
 							a.openPackageSource(c, pkg)
@@ -3292,14 +3360,17 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 					}
 
 					copyBtn := focusableButtonRow(c.Key("sheet-copy"), pal, a.t("detail.copyName", nil)).
-						MinHeight(ts.Px(44)).Padding(ts.Px(8), ts.Px(16)).Radius(16).
+						Shrink(0).MinHeight(ts.Px(44)).Padding(ts.Px(8), btnPadX).Radius(16).
 						Background(pal.Track).Center()
-					if !hasHomepage && !hasSource {
+					if !hasDesktopID {
+						copyBtn.Grow(1)
+					}
+					if !hasDesktopID && !hasHomepage && !hasSource {
 						copyBtn.AutoFocus()
 					}
 					applyPudding(c, copyBtn, 0.55)
 					copyBtn.Children(func() {
-						ui.Text(c, a.t("detail.copyName", nil)).FontSize(ts.Body()).FontWeight(700).TextColor(pal.Ink).SingleLine()
+						ui.Text(c, a.t("detail.copyName", nil)).FontSize(btnFontSize).FontWeight(700).TextColor(pal.Ink).SingleLine()
 					})
 					if copyBtn.Clicked() {
 						a.copyAndFlash(c, pkg.Pname)
@@ -3308,11 +3379,11 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 					ui.Spacer(c)
 
 					closeBtn := focusableButtonRow(c.Key("sheet-close"), pal, a.t("detail.close", nil)).
-						MinHeight(ts.Px(44)).Padding(ts.Px(8), ts.Px(18)).Radius(16).
+						Shrink(0).MinHeight(ts.Px(44)).Padding(ts.Px(8), closePadX).Radius(16).
 						Background(pal.Soft).Center()
 					applyPudding(c, closeBtn, 0.55)
 					closeBtn.Children(func() {
-						ui.Text(c, a.t("detail.close", nil)).FontSize(ts.Body()).FontWeight(700).TextColor(pal.SoftInk).SingleLine()
+						ui.Text(c, a.t("detail.close", nil)).FontSize(btnFontSize).FontWeight(700).TextColor(pal.SoftInk).SingleLine()
 					})
 					if closeBtn.Clicked() {
 						a.closeDetailSheet(c)
@@ -3345,6 +3416,12 @@ func (a *OverviewApp) buildContextMenu(c *ui.Context, pal Palette, winW float32)
 		menuItems++
 	}
 	if hasSource {
+		menuItems++
+	}
+
+	desktopID := strVal(pkg.DesktopID)
+	hasDesktopID := isSafeDesktopID(desktopID)
+	if hasDesktopID {
 		menuItems++
 	}
 
@@ -3405,6 +3482,11 @@ func (a *OverviewApp) buildContextMenu(c *ui.Context, pal Palette, winW float32)
 		}
 
 		menu.Children(func() {
+			if hasDesktopID {
+				item("launch", a.t("menu.openApp", nil), func() {
+					a.launchAppAndFlash(c, desktopID, pkg.Pname)
+				})
+			}
 			item("copy-name", a.t("menu.copyName", nil), func() {
 				a.copyAndFlash(c, pkg.Pname)
 			})

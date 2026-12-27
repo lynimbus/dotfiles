@@ -74,6 +74,7 @@ type Package struct {
 	Position    *string  `json:"position"`
 	MainProgram *string  `json:"mainProgram"`
 	Programs    []string `json:"programs"`
+	DesktopID   *string  `json:"desktopId,omitempty"`
 }
 
 type Programs struct {

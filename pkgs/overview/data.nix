@@ -213,6 +213,43 @@ let
     in
     lib.unique (builtins.sort builtins.lessThan raw);
 
+  findDesktopId =
+    drv:
+    let
+      out = drv.outPath or null;
+      pname = drv.pname or drv.name or "";
+      appsDir = out + "/share/applications";
+      entries = if out != null && builtins.pathExists appsDir then builtins.readDir appsDir else { };
+      isHiddenEntry =
+        path:
+        let
+          lines = lib.splitString "\n" (builtins.readFile path);
+        in
+        builtins.any (
+          line:
+          builtins.match "[[:space:]]*(NoDisplay|Hidden)[[:space:]]*=[[:space:]]*true[[:space:]\r]*" line
+          != null
+        ) lines;
+      visible = builtins.filter (
+        name:
+        let
+          entryType = entries.${name};
+          full = appsDir + "/" + name;
+        in
+        (entryType == "regular" || entryType == "symlink")
+        && lib.hasSuffix ".desktop" name
+        && builtins.pathExists full
+        && !(isHiddenEntry full)
+      ) (builtins.attrNames entries);
+      preferred = "${pname}.desktop";
+    in
+    if builtins.elem preferred visible then
+      preferred
+    else if visible != [ ] then
+      builtins.head visible
+    else
+      null;
+
   pkgInfo =
     drv:
     let
@@ -242,6 +279,7 @@ let
       position = normalizePosition drv;
       mainProgram = findMainProgram drv;
       programs = findPrograms drv;
+      desktopId = findDesktopId drv;
     };
 
   # A package is reachable from more than one module (fish arrives with zoxide

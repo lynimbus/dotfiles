@@ -270,10 +270,9 @@ func buildUITheme(pal Palette, prefs ui.Preferences) *ui.Theme {
 		Hover:      hoverThumb,
 		Active:     pal.FocusRing,
 	}
-	// Preserve Caramel Pudding brand accent colors while following desktop
-	// TextScale and HighContrast preferences via MyGo's WithPreferences.
+	// Preserve Caramel Pudding brand accent and HighContrast palette colors while
+	// following desktop TextScale via MyGo's WithPreferences.
 	return t.WithPreferences(ui.Preferences{
-		HighContrast: prefs.HighContrast,
-		TextScale:    normalizeTextScale(prefs.TextScale),
+		TextScale: normalizeTextScale(prefs.TextScale),
 	})
 }

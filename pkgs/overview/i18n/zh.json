@@ -53,6 +53,8 @@
     "retryTranslate": "重试翻译",
     "copied": "已复制 {text}",
     "opened": "已打开 {text}",
+    "launched": "已启动 {text}",
+    "launchFailed": "启动 {text} 失败",
     "close": "收起"
   },
   "error": {
@@ -73,6 +75,7 @@
     "sourceNixpkgs": "nixpkgs",
     "license": "许可证",
     "homepage": "主页",
+    "openApp": "打开应用",
     "openHomepage": "打开主页",
     "openSource": "查看源码",
     "copyName": "复制包名",
@@ -85,6 +88,7 @@
     "close": "好的"
   },
   "menu": {
+    "openApp": "打开应用",
     "copyName": "复制包名",
     "copyVersion": "复制版本",
     "openHomepage": "打开主页",

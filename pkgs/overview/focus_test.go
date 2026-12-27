@@ -324,9 +324,9 @@ func TestDetailSheetFocusEntryTrapAndRestoration(t *testing.T) {
 	closeLabel := app.t("detail.close", nil)
 	copyLabel := app.t("detail.copyName", nil)
 	allowed := map[string]bool{
-		wantFirst:                       true,
-		copyLabel:                       true,
-		closeLabel:                      true,
+		wantFirst:                           true,
+		copyLabel:                           true,
+		closeLabel:                          true,
 		app.t("detail.copyVersion", nil):    true,
 		app.t("detail.filterSection", nil):  true,
 		app.t("detail.copyNixShell", nil):   true,
