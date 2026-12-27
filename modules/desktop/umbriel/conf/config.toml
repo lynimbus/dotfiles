@@ -337,7 +337,15 @@ match.app_id = "^imv$"
 default_floating = true
 
 [[window_rule]]
-match.app_id = ["^firefox$", "^google-chrome$", "^librewolf$", "^chromium-browser$"]
+match.app_id = [
+  "^firefox$",
+  "^google-chrome$",
+  "^librewolf$",
+  "^chromium-browser$",
+  "^Chromium-browser$",
+  "^[Bb]rowserclaw$",
+  "^browseros-neo$",
+]
 default_workspace = "2browser"
 default_maximize = true
 

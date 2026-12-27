@@ -102,7 +102,8 @@ let
     )
   ) pkgsNixFiles;
 
-  # 5. Every *.toml file must parse as valid TOML (catches duplicate keys / syntax errors).
+  # 5. Every *.toml file must parse as valid TOML (catches duplicate keys / syntax errors),
+  # and Noctalia user templates with a post_hook must not set hook_async = false.
   tomlFiles = builtins.filter (filePath: lib.hasSuffix ".toml" (toString filePath)) allRepoFiles;
   tomlValid = builtins.all (
     filePath:
@@ -110,16 +111,66 @@ let
       builtins.deepSeq (builtins.fromTOML (builtins.readFile filePath)) true
     )
   ) tomlFiles;
+  noctaliaConfigPath = self + "/modules/desktop/noctalia/config.toml";
+  noctaliaConfig = builtins.fromTOML (builtins.readFile noctaliaConfigPath);
+  noctaliaUserTemplates = noctaliaConfig.theme.templates.user or { };
+  noctaliaPostHookFailures = builtins.concatMap (
+    name:
+    let
+      entry = noctaliaUserTemplates.${name};
+    in
+    lib.optional (
+      builtins.isAttrs entry && entry ? post_hook && (entry.hook_async or true) == false
+    ) "modules/desktop/noctalia/config.toml: ${name} post_hook must not set hook_async = false"
+  ) (builtins.attrNames noctaliaUserTemplates);
+
+  # 6. No writeShellScript / writeShellScriptBin in modules/**/*.nix (use pkgs.writeShellApplication).
+  inlineScriptFailures = builtins.concatMap (
+    filePath:
+    let
+      relativePath = helpers.stripSelf filePath;
+    in
+    builtins.concatLists (
+      lib.imap1 (
+        lineNumber: line:
+        lib.optional (lib.hasInfix "writeShellScript" line) "${relativePath}:${toString lineNumber}: use pkgs.writeShellApplication instead of writeShellScript/writeShellScriptBin"
+      ) (helpers.readLines filePath)
+    )
+  ) moduleNixFiles;
+
+  # 7. No inline bash shebang recipes in justfile (extract to scripts/ so shellcheck lints them).
+  justfileShebangRe = "[ \t]*#!.*bash.*";
+  justfileShebangFailures = builtins.concatLists (
+    lib.imap1 (
+      lineNumber: line:
+      lib.optional (
+        builtins.match justfileShebangRe line != null
+      ) "justfile:${toString lineNumber}: extract inline bash recipe into scripts/ so shellcheck lints it"
+    ) (helpers.readLines (self + "/justfile"))
+  );
+
+  # 6. Every *.json file must parse as valid JSON.
+  jsonFiles = builtins.filter (filePath: lib.hasSuffix ".json" (toString filePath)) allRepoFiles;
+  jsonValid = builtins.all (
+    filePath:
+    builtins.addErrorContext "while validating JSON file ${helpers.stripSelf filePath}" (
+      builtins.deepSeq (builtins.fromJSON (builtins.readFile filePath)) true
+    )
+  ) jsonFiles;
 
   hygieneFailures =
     forbiddenFileFailures
     ++ agentsMdFailures
     ++ scenarioFailures
     ++ hardcodedHomeFailures
-    ++ emptyMaintFailures;
+    ++ emptyMaintFailures
+    ++ noctaliaPostHookFailures
+    ++ inlineScriptFailures
+    ++ justfileShebangFailures;
 in
 assert moduleWiring.liveFilesForced;
 assert tomlValid;
+assert jsonValid;
 helpers.mkFailureCheck "check-repo-hygiene" [
   {
     header = "Module hygiene check failed:";

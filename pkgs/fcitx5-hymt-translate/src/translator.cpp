@@ -3,6 +3,8 @@
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 
+#include <array>
+#include <cctype>
 #include <cstdlib>
 #include <mutex>
 #include <utility>
@@ -10,12 +12,60 @@
 namespace hymt {
 namespace {
 
-constexpr std::string_view kPromptPrefix =
-    "Translate the following text into English. Note that you should only "
-    "output the translated result without any additional explanation: ";
+constexpr std::string_view kPromptPrefixHead =
+    "Translate the following text into ";
+constexpr std::string_view kPromptPrefixTail =
+    ". Note that you should only output the translated result without any "
+    "additional explanation: ";
 
-constexpr std::string_view kAuxPrefix = "EN: ";
 constexpr std::string_view kBufferPrefix = "[ZH] ";
+constexpr std::string_view kHintLegendSuffix =
+    " | Shift+Enter: ZH | Esc: Clear";
+
+constexpr std::array<TargetLanguageInfo, 7> kTargetLanguages = {{
+    {"English", "EN", "English", true},
+    {"Japanese", "JA", "Japanese", false},
+    {"Korean", "KO", "Korean", true},
+    {"French", "FR", "French", true},
+    {"German", "DE", "German", true},
+    {"Spanish", "ES", "Spanish", true},
+    {"Russian", "RU", "Russian", true},
+}};
+
+bool equalsIgnoreCase(std::string_view a, std::string_view b) {
+    if (a.size() != b.size()) {
+        return false;
+    }
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(a[i])) !=
+            std::tolower(static_cast<unsigned char>(b[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool startsWithIgnoreCase(std::string_view s, std::string_view prefix) {
+    if (s.size() < prefix.size()) {
+        return false;
+    }
+    return equalsIgnoreCase(s.substr(0, prefix.size()), prefix);
+}
+
+bool isPluginAuxDownLine(std::string_view line) {
+    for (const auto &lang : kTargetLanguages) {
+        if (line.size() >= lang.code.size() + 2 &&
+            line.starts_with(lang.code) &&
+            line.substr(lang.code.size(), 2) == ": ") {
+            return true;
+        }
+    }
+    if (line.starts_with("Enter: ") &&
+        line.find(kHintLegendSuffix) != std::string_view::npos) {
+        return true;
+    }
+    return false;
+}
 
 struct WriteContext {
     CURL *handle = nullptr;
@@ -134,10 +184,9 @@ size_t writeCurlCallback(char *ptr, size_t size, size_t nmemb,
                 ctx->cancelled = true;
                 return 0;
             }
-            processSseLine(
-                std::string_view(ctx->lineBuffer.data() + lineStart,
-                                 nl - lineStart),
-                *ctx);
+            processSseLine(std::string_view(ctx->lineBuffer.data() + lineStart,
+                                            nl - lineStart),
+                           *ctx);
             lineStart = nl + 1;
             if (ctx->streamDone) {
                 lineStart = ctx->lineBuffer.size();
@@ -173,10 +222,10 @@ void ensureCurlGlobalInit() {
 }
 
 bool isCjkIdeograph(uint32_t cp) {
-    return (cp >= 0x4E00 && cp <= 0x9FFF) ||   // CJK Unified Ideographs
-           (cp >= 0x3400 && cp <= 0x4DBF) ||   // Extension A
-           (cp >= 0xF900 && cp <= 0xFAFF) ||   // Compatibility Ideographs
-           (cp >= 0x20000 && cp <= 0x2EBEF);   // Extensions B-F
+    return (cp >= 0x4E00 && cp <= 0x9FFF) || // CJK Unified Ideographs
+           (cp >= 0x3400 && cp <= 0x4DBF) || // Extension A
+           (cp >= 0xF900 && cp <= 0xFAFF) || // Compatibility Ideographs
+           (cp >= 0x20000 && cp <= 0x2EBEF); // Extensions B-F
 }
 
 bool decodeNextUtf8(std::string_view s, size_t &i, uint32_t &cp) {
@@ -227,6 +276,38 @@ bool decodeNextUtf8(std::string_view s, size_t &i, uint32_t &cp) {
 
 } // namespace
 
+TargetLanguageInfo resolveTargetLanguage(std::string_view lang) {
+    for (const auto &entry : kTargetLanguages) {
+        if (equalsIgnoreCase(lang, entry.id) ||
+            equalsIgnoreCase(lang, entry.code) ||
+            equalsIgnoreCase(lang, entry.promptName)) {
+            return entry;
+        }
+    }
+    return kTargetLanguages[0];
+}
+
+std::string_view nextTargetLanguageId(std::string_view current) {
+    for (size_t i = 0; i < kTargetLanguages.size(); ++i) {
+        if (equalsIgnoreCase(current, kTargetLanguages[i].id) ||
+            equalsIgnoreCase(current, kTargetLanguages[i].code)) {
+            return kTargetLanguages[(i + 1) % kTargetLanguages.size()].id;
+        }
+    }
+    return kTargetLanguages[1].id;
+}
+
+std::string makeCacheKey(std::string_view targetLanguage,
+                         std::string_view sourceText) {
+    const auto info = resolveTargetLanguage(targetLanguage);
+    std::string key;
+    key.reserve(info.code.size() + 1 + sourceText.size());
+    key.append(info.code);
+    key.push_back('\x1f');
+    key.append(sourceText);
+    return key;
+}
+
 std::string resolveApiKey(std::string_view apiKey,
                           std::string_view apiKeyEnvVar) {
     if (std::string trimmed = trimWhitespace(apiKey); !trimmed.empty()) {
@@ -253,6 +334,17 @@ bool containsChinese(std::string_view text) {
     return false;
 }
 
+bool isChineseInputMethod(std::string_view languageCode,
+                          std::string_view uniqueName) {
+    if (startsWithIgnoreCase(languageCode, "zh")) {
+        return true;
+    }
+    if (equalsIgnoreCase(uniqueName, "rime")) {
+        return true;
+    }
+    return false;
+}
+
 bool shouldBufferCommit(std::string_view currentBuffer,
                         std::string_view committed) {
     if (committed.empty()) {
@@ -275,23 +367,32 @@ void popLastUtf8Char(std::string &text) {
     text.resize(pos);
 }
 
-std::string buildEnglishPrompt(std::string_view sourceText) {
+std::string buildTranslationPrompt(std::string_view sourceText,
+                                   std::string_view targetLanguage) {
+    const auto info = resolveTargetLanguage(targetLanguage);
     std::string prompt;
-    prompt.reserve(kPromptPrefix.size() + sourceText.size());
-    prompt.append(kPromptPrefix);
+    prompt.reserve(kPromptPrefixHead.size() + info.promptName.size() +
+                   kPromptPrefixTail.size() + sourceText.size());
+    prompt.append(kPromptPrefixHead);
+    prompt.append(info.promptName);
+    prompt.append(kPromptPrefixTail);
     prompt.append(sourceText);
     return prompt;
+}
+
+std::string buildEnglishPrompt(std::string_view sourceText) {
+    return buildTranslationPrompt(sourceText, "English");
 }
 
 std::string buildChatRequestJson(const RequestConfig &cfg,
                                  std::string_view sourceText) {
     nlohmann::json body = {
         {"model", cfg.model},
-        {"messages",
-         nlohmann::json::array({{
-             {"role", "user"},
-             {"content", buildEnglishPrompt(sourceText)},
-         }})},
+        {"messages", nlohmann::json::array({{
+                         {"role", "user"},
+                         {"content", buildTranslationPrompt(
+                                         sourceText, cfg.targetLanguage)},
+                     }})},
         {"temperature", 0.7},
         {"top_p", 0.6},
         {"top_k", 20},
@@ -323,12 +424,14 @@ TranslationResult parseChatResponseJson(std::string_view responseBody) {
     try {
         parsed = nlohmann::json::parse(responseBody);
     } catch (const std::exception &e) {
+        res.errorKind = TranslationErrorKind::InvalidResponse;
         res.error = std::string("JSON parse error: ") + e.what();
         return res;
     }
 
     if (!parsed.is_object() || !parsed.contains("choices") ||
         !parsed["choices"].is_array() || parsed["choices"].empty()) {
+        res.errorKind = TranslationErrorKind::InvalidResponse;
         res.error = "Missing choices in response";
         return res;
     }
@@ -338,42 +441,121 @@ TranslationResult parseChatResponseJson(std::string_view responseBody) {
         !first["message"].is_object() ||
         !first["message"].contains("content") ||
         !first["message"]["content"].is_string()) {
+        res.errorKind = TranslationErrorKind::InvalidResponse;
         res.error = "Missing message.content in response";
         return res;
     }
 
     res.text = trimWhitespace(first["message"]["content"].get<std::string>());
     if (res.text.empty()) {
+        res.errorKind = TranslationErrorKind::InvalidResponse;
         res.error = "Empty translation text";
         return res;
     }
 
     res.ok = true;
+    res.errorKind = TranslationErrorKind::None;
     return res;
 }
 
+std::string formatErrorLabel(const TranslationResult &result) {
+    switch (result.errorKind) {
+    case TranslationErrorKind::Unreachable:
+        return "offline";
+    case TranslationErrorKind::Timeout:
+        return "timeout";
+    case TranslationErrorKind::ServerLoading:
+        return "model loading";
+    case TranslationErrorKind::HttpError:
+        if (result.httpStatus > 0) {
+            return "HTTP " + std::to_string(result.httpStatus);
+        }
+        return "HTTP error";
+    case TranslationErrorKind::InvalidResponse:
+        return "bad response";
+    case TranslationErrorKind::Cancelled:
+        return "cancelled";
+    case TranslationErrorKind::None:
+        break;
+    }
+    return "failed";
+}
+
+std::string formatPreviewError(const TranslationResult &result,
+                               bool hasBuffer) {
+    const std::string label = formatErrorLabel(result);
+    if (hasBuffer) {
+        return "(" + label + " - Shift+Enter: raw)";
+    }
+    return "(" + label + ")";
+}
+
+std::string formatCommitError(const TranslationResult &result, bool hasBuffer) {
+    const std::string label = formatErrorLabel(result);
+    if (hasBuffer) {
+        return "(" + label + "; Enter: retry, Shift+Enter: raw, Esc: clear)";
+    }
+    return "(" + label + ")";
+}
+
+std::string formatBufferHintLegend(std::string_view targetLanguage) {
+    const auto info = resolveTargetLanguage(targetLanguage);
+    std::string out = "Enter: ";
+    out.append(info.code);
+    out.append(kHintLegendSuffix);
+    return out;
+}
+
 std::string stripAuxPreview(std::string_view existingAux) {
-    if (existingAux.starts_with(kAuxPrefix)) {
+    if (existingAux.empty()) {
         return {};
     }
-    const std::string needle = "\nEN: ";
-    const size_t pos = existingAux.rfind(needle);
-    if (pos != std::string_view::npos) {
-        return std::string(existingAux.substr(0, pos));
+    std::string out;
+    size_t start = 0;
+    while (start <= existingAux.size()) {
+        const size_t nl = existingAux.find('\n', start);
+        const std::string_view line =
+            nl == std::string_view::npos
+                ? existingAux.substr(start)
+                : existingAux.substr(start, nl - start);
+        if (!isPluginAuxDownLine(line)) {
+            if (!out.empty()) {
+                out.push_back('\n');
+            }
+            out.append(line);
+        }
+        if (nl == std::string_view::npos) {
+            break;
+        }
+        start = nl + 1;
     }
-    return std::string(existingAux);
+    return out;
 }
 
 std::string formatAuxWithPreview(std::string_view existingAux,
-                                 std::string_view preview) {
-    std::string base = stripAuxPreview(existingAux);
-    if (preview.empty()) {
-        return base;
+                                 std::string_view preview,
+                                 std::string_view targetLanguage,
+                                 bool showBufferHints) {
+    std::string out = stripAuxPreview(existingAux);
+    if (preview.empty() && !showBufferHints) {
+        return out;
     }
-    if (base.empty()) {
-        return std::string(kAuxPrefix) + std::string(preview);
+    const auto info = resolveTargetLanguage(targetLanguage);
+    if (!preview.empty()) {
+        if (!out.empty()) {
+            out.push_back('\n');
+        }
+        out.append(info.code);
+        out.append(": ");
+        out.append(preview);
     }
-    return base + "\n" + std::string(kAuxPrefix) + std::string(preview);
+    if (showBufferHints) {
+        if (!out.empty()) {
+            out.push_back('\n');
+        }
+        out.append(formatBufferHintLegend(targetLanguage));
+    }
+    return out;
 }
 
 std::string stripAuxBuffer(std::string_view existingAux) {
@@ -398,6 +580,87 @@ std::string formatAuxUpWithBuffer(std::string_view existingAux,
         out.push_back('\n');
         out.append(rest);
     }
+    return out;
+}
+
+void PanelState::beginPreview(std::string source, std::string initialStatus) {
+    activePreviewSource = std::move(source);
+    statusText = std::move(initialStatus);
+}
+
+void PanelState::setPreviewResult(std::string_view source, std::string status) {
+    if (!pendingCommitSource.empty() || activePreviewSource != source) {
+        return;
+    }
+    statusText = std::move(status);
+}
+
+void PanelState::beginCommit(std::string source) {
+    activePreviewSource.clear();
+    pendingCommitSource = std::move(source);
+    statusText = "translating...";
+}
+
+bool PanelState::cancelCommit() {
+    if (pendingCommitSource.empty()) {
+        return false;
+    }
+    pendingCommitSource.clear();
+    statusText.clear();
+    return true;
+}
+
+void PanelState::setCommitFailure(std::string errorStatus) {
+    pendingCommitSource.clear();
+    statusText = std::move(errorStatus);
+}
+
+void PanelState::cancelPreview() {
+    activePreviewSource.clear();
+    if (pendingCommitSource.empty()) {
+        statusText.clear();
+    }
+}
+
+void PanelState::clearAll() {
+    sentenceBuffer.clear();
+    activePreviewSource.clear();
+    pendingCommitSource.clear();
+    statusText.clear();
+}
+
+void PanelState::onFocusOut() { clearAll(); }
+
+void PanelState::onReset() { clearAll(); }
+
+bool PanelState::shouldShowBufferHints() const {
+    if (sentenceBuffer.empty()) {
+        return false;
+    }
+    // Avoid duplicating recovery keys when a commit error already lists them.
+    if (statusText.find("Enter: retry") != std::string::npos) {
+        return false;
+    }
+    return true;
+}
+
+PanelState::RenderedPanel PanelState::renderPanel(
+    std::string_view existingAuxUp, std::string_view existingAuxDown,
+    std::string_view targetLanguage, bool autoTranslateEnabled) const {
+    RenderedPanel out;
+    if (!autoTranslateEnabled) {
+        out.auxUp = formatAuxUpWithBuffer(existingAuxUp, "");
+        if (!pendingCommitSource.empty()) {
+            out.auxDown = formatAuxWithPreview(existingAuxDown, statusText,
+                                               targetLanguage, false);
+        } else {
+            out.auxDown = stripAuxPreview(existingAuxDown);
+        }
+        return out;
+    }
+    out.auxUp = formatAuxUpWithBuffer(existingAuxUp, sentenceBuffer);
+    out.auxDown = formatAuxWithPreview(existingAuxDown, statusText,
+                                       targetLanguage, shouldShowBufferHints());
     return out;
 }
 
@@ -456,9 +719,11 @@ TranslationResult HttpTranslator::translate(const RequestConfig &cfg,
     TranslationResult out;
     if (shouldCancel && shouldCancel()) {
         out.cancelled = true;
+        out.errorKind = TranslationErrorKind::Cancelled;
         return out;
     }
     if (!curl_) {
+        out.errorKind = TranslationErrorKind::Unreachable;
         out.error = "curl handle not initialized";
         return out;
     }
@@ -506,8 +771,8 @@ TranslationResult HttpTranslator::translate(const RequestConfig &cfg,
     if (rc == CURLE_OK) {
         curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &httpStatus);
     }
-    // Clear stack-pointing callbacks/buffers before freeing headers or returning
-    // (preserves libcurl's keep-alive connection cache).
+    // Clear stack-pointing callbacks/buffers before freeing headers or
+    // returning (preserves libcurl's keep-alive connection cache).
     curl_easy_reset(handle);
     curl_slist_free_all(headers);
 
@@ -515,11 +780,19 @@ TranslationResult HttpTranslator::translate(const RequestConfig &cfg,
     if (rc != CURLE_OK) {
         if (rc == CURLE_ABORTED_BY_CALLBACK || writeCtx.cancelled) {
             out.cancelled = true;
+            out.errorKind = TranslationErrorKind::Cancelled;
+        } else if (rc == CURLE_OPERATION_TIMEDOUT) {
+            out.errorKind = TranslationErrorKind::Timeout;
+        } else {
+            out.errorKind = TranslationErrorKind::Unreachable;
         }
         out.error = curl_easy_strerror(rc);
         return out;
     }
     if (httpStatus < 200 || httpStatus >= 300) {
+        out.httpStatus = httpStatus;
+        out.errorKind = httpStatus == 503 ? TranslationErrorKind::ServerLoading
+                                          : TranslationErrorKind::HttpError;
         out.error = "HTTP status " + std::to_string(httpStatus);
         return out;
     }

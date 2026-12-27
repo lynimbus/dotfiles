@@ -51,4 +51,10 @@ in
     # which puts `unsafeGetAttrPos "src"` inside nixpkgs instead of this file
     # and breaks nix-update. Re-declaring `src` here restores its position.
     inherit src;
+    doInstallCheck = true;
+    installCheckPhase = ''
+      runHook preInstallCheck
+      test -f "$steamcompattool/compatibilitytool.vdf"
+      runHook postInstallCheck
+    '';
   }

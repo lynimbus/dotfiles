@@ -8,8 +8,6 @@
   },
   "nav": {
     "installed": "Installed",
-    "system": "System",
-    "overview": "Overview",
     "scenarios": "Scenarios",
     "allSections": "All scenarios",
     "settings": "Settings"
@@ -25,10 +23,19 @@
     "refreshing": "Evaluating flake…",
     "themeAuto": "System",
     "themeLight": "Light",
-    "themeDark": "Dark"
+    "themeDark": "Dark",
+    "localOnly": "Local only",
+    "sortDefault": "Sort: Default",
+    "sortNameAsc": "Sort: A–Z",
+    "sortNameDesc": "Sort: Z–A",
+    "sortLocalFirst": "Sort: Local first",
+    "clearAll": "Clear all",
+    "removeFilter": "Remove filter: {filter}"
   },
   "island": {
+    "label": "{host} status island",
     "pkgs": "{count} pkgs",
+    "panels": "{count} panels",
     "filtered": "{shown} / {count}",
     "localRatio": "{local} of {count} built in this repo",
     "snapshotEmbedded": "Built-in snapshot",
@@ -36,29 +43,56 @@
     "refreshNow": "Refresh flake",
     "refreshDone": "Updated · {count} packages",
     "refreshFailed": "Refresh failed",
+    "refreshErrorTitle": "Flake refresh failed",
+    "retryRefresh": "Retry",
+    "copyError": "Copy error",
+    "dismiss": "Dismiss",
+    "keepNoticesOpen": "Keep notices open",
+    "translating": "Translating {done}/{total}",
+    "translateFailed": "Translation unavailable",
+    "retryTranslate": "Retry translate",
     "copied": "Copied {text}",
     "opened": "Opened {text}",
+    "launched": "Launched {text}",
+    "launchFailed": "Failed to launch {text}",
     "close": "Close"
   },
+  "error": {
+    "refreshTitle": "Couldn't refresh live flake data",
+    "staleSnapshot": "Showing cached or built-in snapshot. You can keep browsing or retry.",
+    "retry": "Retry",
+    "copy": "Copy error",
+    "dismiss": "Dismiss"
+  },
   "detail": {
-    "version": "Version",
     "section": "Scenario",
     "module": "Module",
+    "programs": "Programs provided",
+    "showMorePrograms": "+{count} more",
+    "showLessPrograms": "Show less",
     "source": "Source",
     "sourceLocal": "Built in this repo",
     "sourceNixpkgs": "nixpkgs",
     "license": "License",
     "homepage": "Homepage",
+    "openApp": "Open app",
     "openHomepage": "Open homepage",
+    "openSource": "Open source",
     "copyName": "Copy name",
     "copyVersion": "Copy version",
     "filterSection": "View scenario",
+    "nixSnippets": "Nix snippets",
+    "copyNixShell": "Copy nix-shell",
+    "copyNixAttr": "Copy Nix attr",
+    "copyModulePath": "Copy module path",
     "close": "Done"
   },
   "menu": {
+    "openApp": "Open app",
     "copyName": "Copy package name",
     "copyVersion": "Copy version",
     "openHomepage": "Open homepage",
+    "openSource": "Open source",
     "viewShelf": "Show this scenario"
   },
   "overview": {
@@ -69,7 +103,10 @@
     "packages": "packages",
     "local": "local derivations",
     "nixpkgs": "nixpkgs rev",
-    "state": "state version"
+    "state": "state version",
+    "copyCue": "Copy",
+    "filterCue": "Filter",
+    "filterActiveCue": "Active"
   },
   "sections": {
     "desktop": "Desktop",
@@ -84,6 +121,11 @@
   "wm": {
     "scrollable": "scrollable tiling"
   },
+  "bootloader": {
+    "systemd-boot-boot-counting": "systemd-boot (boot counting)",
+    "systemd-boot": "systemd-boot",
+    "other": "other"
+  },
   "card": {
     "thisRepo": "this repo",
     "noDescription": "No description upstream",
@@ -96,7 +138,12 @@
   },
   "empty": {
     "packages": "Nothing matches that search.",
+    "local": "No packages built in this repository.",
+    "localInSection": "No local packages in {section}.",
+    "localSearch": "No local packages match that search.",
+    "section": "No packages in {section}.",
     "settings": "No setting matches that search.",
+    "settingsSection": "No settings in {section}.",
     "reset": "Clear filters"
   },
   "foot": {
@@ -190,22 +237,17 @@
     "ghostty.window-decoration": "window decoration",
     "ghostty.window-padding-x": "horizontal padding",
     "ghostty.window-padding-y": "vertical padding",
-    "git.diff": "diff",
-    "git.fetch": "fetch",
-    "git.init": "init",
-    "git.merge": "merge",
-    "git.pull": "pull",
-    "git.push": "push",
-    "git.rerere": "rerere",
-    "git.user": "user",
     "jujutsu.aliases": "aliases",
     "jujutsu.git": "git",
     "jujutsu.revset-aliases": "revset aliases",
     "jujutsu.revsets": "revsets",
     "jujutsu.ui": "ui",
+    "git.diff.colorMoved": "color moved lines",
     "git.fetch.prune": "prune on fetch",
+    "git.init.defaultBranch": "default branch",
     "git.merge.conflictstyle": "conflict style",
     "git.pull.rebase": "rebase on pull",
+    "git.push.autoSetupRemote": "auto-setup remote",
     "git.rerere.enabled": "rerere",
     "git.user.name": "user name",
     "git.user.email": "user email",

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+for cmd in nixfmt deadnix shellcheck; do
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    echo "pre-commit: missing required tool '$cmd' (run inside 'nix develop' or enable direnv)" >&2
+    exit 1
+  fi
+done
+
+mapfile -d '' nix_files < <(
+  find . \
+    \( -path './.git' -o -path './.jj' -o -path './.direnv' -o -path './tmp' -o -path './result*' \) -prune \
+    -o -name '*.nix' -print0
+)
+
+if ((${#nix_files[@]} > 0)); then
+  nixfmt --check "${nix_files[@]}"
+  deadnix --fail "${nix_files[@]}"
+fi
+
+mapfile -d '' sh_files < <(
+  find scripts pkgs modules -name '*.sh' -print0
+)
+sh_files+=(.githooks/pre-commit)
+
+shellcheck "${sh_files[@]}"

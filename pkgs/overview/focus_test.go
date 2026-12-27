@@ -76,9 +76,10 @@ func TestAllInteractiveControlsFocusable(t *testing.T) {
 		t.Run("packages-"+vp.name, func(t *testing.T) {
 			app := mustTestApp(t)
 			tt := newReducedMotionTester(app, vp.w, vp.h)
+			tt.Frame()
 			count := assertAllInteractiveFocusable(t, "packages-"+vp.name, tt)
-			if vp.name == "wide" && count < 100 {
-				t.Fatalf("expected >= 100 interactive controls in wide Packages view, got %d", count)
+			if vp.name == "wide" && count < 20 {
+				t.Fatalf("expected >= 20 interactive controls in wide Packages view, got %d", count)
 			}
 
 			// Empty state reset button must also be focusable.
@@ -177,7 +178,7 @@ func TestKeyboardTabAndFocusGroupNavigation(t *testing.T) {
 		t.Fatalf("expected KeyRight in language switcher to move away from %q", langBefore)
 	}
 
-	// 4. Theme button -> SearchField -> Refresh -> Metric tiles -> Package card.
+	// 4. Theme button -> SearchField -> Local only -> Sort -> Refresh -> Metric tiles -> Package card.
 	tabUntilFocused(t, tt, app.themeLabel(), 3)
 	searchPlaceholder := app.t("search.placeholder", nil)
 	tabUntilFocused(t, tt, searchPlaceholder, 3)
@@ -190,6 +191,8 @@ func TestKeyboardTabAndFocusGroupNavigation(t *testing.T) {
 	app.query = ""
 	tt.Frame()
 
+	tabUntilFocused(t, tt, app.t("toolbar.localOnly", nil), 3)
+	tabUntilFocused(t, tt, app.sortLabel(), 3)
 	tabUntilFocused(t, tt, app.t("toolbar.refresh", nil), 3)
 
 	// Metric tile activation via Space.
@@ -309,8 +312,14 @@ func TestDetailSheetFocusEntryTrapAndRestoration(t *testing.T) {
 	}
 
 	wantFirst := app.t("detail.copyName", nil)
-	if strVal(pkg.Homepage) != "" {
+	if _, _, _, hasSource := app.packageSourceTarget(pkg); hasSource {
+		wantFirst = app.t("detail.openSource", nil)
+	}
+	if isSafeHomepageURL(strVal(pkg.Homepage)) {
 		wantFirst = app.t("detail.openHomepage", nil)
+	}
+	if isSafeDesktopID(strVal(pkg.DesktopID)) {
+		wantFirst = app.t("detail.openApp", nil)
 	}
 	cur, ok := focusedAccessNode(tt)
 	if !ok || cur.Name != wantFirst {
@@ -321,11 +330,30 @@ func TestDetailSheetFocusEntryTrapAndRestoration(t *testing.T) {
 	closeLabel := app.t("detail.close", nil)
 	copyLabel := app.t("detail.copyName", nil)
 	allowed := map[string]bool{
-		wantFirst:  true,
-		copyLabel:  true,
-		closeLabel: true,
+		wantFirst:                             true,
+		copyLabel:                             true,
+		closeLabel:                            true,
+		app.t("detail.openApp", nil):          true,
+		app.t("detail.openHomepage", nil):     true,
+		app.t("detail.openSource", nil):       true,
+		app.t("detail.copyVersion", nil):      true,
+		app.t("detail.filterSection", nil):    true,
+		app.t("detail.copyNixShell", nil):     true,
+		app.t("detail.copyNixAttr", nil):      true,
+		app.t("detail.copyModulePath", nil):   true,
+		app.t("detail.showLessPrograms", nil): true,
 	}
-	for i := 0; i < 6; i++ {
+	progs, _ := orderedPackagePrograms(pkg)
+	for _, p := range progs {
+		allowed[p] = true
+	}
+	if len(progs) > 8 {
+		allowed[app.t("detail.showMorePrograms", map[string]any{"count": len(progs) - 8})] = true
+	}
+	if srcDisplay, _, _, hasSource := app.packageSourceTarget(pkg); hasSource && srcDisplay != "" {
+		allowed[srcDisplay] = true
+	}
+	for i := 0; i < 12; i++ {
 		tt.Key(0, ui.KeyTab)
 		cur, ok = focusedAccessNode(tt)
 		if !ok || !allowed[cur.Name] {
@@ -349,7 +377,7 @@ func TestDetailSheetFocusEntryTrapAndRestoration(t *testing.T) {
 	if app.selectedPkg == nil {
 		t.Fatalf("expected Space on package card to open detail sheet")
 	}
-	tabUntilFocused(t, tt, closeLabel, 5)
+	tabUntilFocused(t, tt, closeLabel, 12)
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	if app.selectedPkg != nil {
@@ -367,7 +395,7 @@ func TestCaramelIslandKeyboardExpandAndRestore(t *testing.T) {
 	app.query = app.snap.Sections[0].Items[0].Pname
 	tt := newReducedMotionTester(app, 1280, 900)
 
-	islandLabel := app.snap.Meta.Hostname + " status island"
+	islandLabel := app.t("island.label", map[string]any{"host": app.snap.Meta.Hostname})
 	tabUntilFocused(t, tt, islandLabel, 30)
 
 	// Expand with Enter: focus moves to Refresh Now.
@@ -377,16 +405,22 @@ func TestCaramelIslandKeyboardExpandAndRestore(t *testing.T) {
 	}
 	refreshLabel := app.t("island.refreshNow", nil)
 	closeLabel := app.t("island.close", nil)
+	keepLabel := app.t("island.keepNoticesOpen", nil)
 	cur, ok := focusedAccessNode(tt)
 	if !ok || cur.Name != refreshLabel {
 		t.Fatalf("expected expanded island focus on %q, got ok=%v name=%q", refreshLabel, ok, cur.Name)
 	}
 
-	// Tab moves to Close, and wraps back to Refresh Now.
+	// Tab moves to Close, then Keep notices open, then wraps back to Refresh Now.
 	tt.Key(0, ui.KeyTab)
 	cur, ok = focusedAccessNode(tt)
 	if !ok || cur.Name != closeLabel {
 		t.Fatalf("expected Tab in expanded island to focus %q, got ok=%v name=%q", closeLabel, ok, cur.Name)
+	}
+	tt.Key(0, ui.KeyTab)
+	cur, ok = focusedAccessNode(tt)
+	if !ok || cur.Name != keepLabel {
+		t.Fatalf("expected Tab in expanded island to focus %q, got ok=%v name=%q", keepLabel, ok, cur.Name)
 	}
 	tt.Key(0, ui.KeyTab)
 	cur, ok = focusedAccessNode(tt)
@@ -477,4 +511,164 @@ func TestSettingsKeyboardActivation(t *testing.T) {
 			t.Fatalf("expected Space on clickable setting value to copy %q, got %q", tz, got)
 		}
 	}
+}
+
+func TestKeyboardSearchFocusAndResultNavigation(t *testing.T) {
+	t.Run("slash-and-ctrl-k-focus-search-and-text-input-guard", func(t *testing.T) {
+		app := mustTestApp(t)
+		tt := newReducedMotionTester(app, 1280, 900)
+		searchLabel := app.t("search.placeholder", nil)
+
+		// '/' focuses the search field when not typing.
+		tt.Key(0, ui.KeySlash)
+		cur, ok := focusedAccessNode(tt)
+		if !ok || cur.Name != searchLabel {
+			t.Fatalf("expected '/' to focus search %q, got ok=%v name=%q", searchLabel, ok, cur.Name)
+		}
+
+		// Typing '/', 'j', and 'k' inside focused SearchField inserts text normally instead of triggering shortcuts.
+		tt.Type("a/jk")
+		if app.query != "a/jk" {
+			t.Fatalf("expected typing 'a/jk' in focused SearchField to update query, got %q", app.query)
+		}
+		cur, ok = focusedAccessNode(tt)
+		if !ok || cur.Name != searchLabel {
+			t.Fatalf("expected focus to remain in search field while typing, got ok=%v name=%q", ok, cur.Name)
+		}
+
+		// Clear query, move focus away, then Ctrl+K refocuses search.
+		app.query = ""
+		tt.Frame()
+		tt.Key(0, ui.KeyTab)
+		cur, _ = focusedAccessNode(tt)
+		if cur.Name == searchLabel {
+			t.Fatalf("expected Tab to move focus away from search field")
+		}
+		tt.Key(ui.Ctrl, ui.KeyK)
+		cur, ok = focusedAccessNode(tt)
+		if !ok || cur.Name != searchLabel {
+			t.Fatalf("expected Ctrl+K to focus search %q, got ok=%v name=%q", searchLabel, ok, cur.Name)
+		}
+	})
+
+	t.Run("search-enter-jk-stepping-clamping-and-enter-detail", func(t *testing.T) {
+		app := mustTestApp(t)
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		// Narrow to a small section so clamping at both ends is fast to verify.
+		app.sectionID = app.snap.Sections[0].ID
+		tt.Frame()
+		secs, _ := app.filteredSections()
+		pkgs := visiblePackages(secs)
+		if len(pkgs) < 2 {
+			t.Fatalf("expected at least 2 visible packages in first section, got %d", len(pkgs))
+		}
+
+		// Focus search, press Enter to jump focus to first visible package card.
+		tt.Key(ui.Ctrl, ui.KeyK)
+		tt.Key(0, ui.KeyEnter)
+		cur, ok := focusedAccessNode(tt)
+		if !ok || cur.Name != pkgs[0].Pname {
+			t.Fatalf("expected Enter in SearchField to focus first package %q, got ok=%v name=%q", pkgs[0].Pname, ok, cur.Name)
+		}
+
+		// 'k' at index 0 clamps at index 0.
+		tt.Key(0, ui.KeyK)
+		cur, ok = focusedAccessNode(tt)
+		if !ok || cur.Name != pkgs[0].Pname {
+			t.Fatalf("expected 'k' at first package to clamp at %q, got ok=%v name=%q", pkgs[0].Pname, ok, cur.Name)
+		}
+
+		// 'j' steps to the second package, 'k' steps back to the first.
+		tt.Key(0, ui.KeyJ)
+		cur, ok = focusedAccessNode(tt)
+		if !ok || cur.Name != pkgs[1].Pname {
+			t.Fatalf("expected 'j' to move focus to %q, got ok=%v name=%q", pkgs[1].Pname, ok, cur.Name)
+		}
+		tt.Key(0, ui.KeyK)
+		cur, ok = focusedAccessNode(tt)
+		if !ok || cur.Name != pkgs[0].Pname {
+			t.Fatalf("expected 'k' to move focus back to %q, got ok=%v name=%q", pkgs[0].Pname, ok, cur.Name)
+		}
+
+		// Step to the end and verify 'j' clamps at the last package.
+		for i := 0; i < len(pkgs)+2; i++ {
+			tt.Key(0, ui.KeyJ)
+		}
+		lastPkg := pkgs[len(pkgs)-1]
+		cur, ok = focusedAccessNode(tt)
+		if !ok || cur.Name != lastPkg.Pname {
+			t.Fatalf("expected 'j' to clamp at last package %q, got ok=%v name=%q", lastPkg.Pname, ok, cur.Name)
+		}
+
+		// Pressing Enter on the focused package card opens its detail sheet.
+		tt.Key(0, ui.KeyEnter)
+		if app.selectedPkg == nil || app.selectedPkg.Pname != lastPkg.Pname {
+			t.Fatalf("expected Enter on focused package %q to open detail sheet, got %+v", lastPkg.Pname, app.selectedPkg)
+		}
+	})
+
+	t.Run("overlay-open-guards", func(t *testing.T) {
+		app := mustTestApp(t)
+		tt := newReducedMotionTester(app, 1280, 900)
+		searchLabel := app.t("search.placeholder", nil)
+
+		pkg := app.snap.Sections[0].Items[0]
+		app.openDetailSheet(nil, pkg, app.overlayFocus.packageHandle(pkg.Pname))
+		app.sheetOpenAt = tt.Now()
+		tt.Frame()
+
+		before, ok := focusedAccessNode(tt)
+		if !ok {
+			t.Fatalf("expected focused control inside open detail sheet")
+		}
+
+		// '/', Ctrl+K, 'j', and 'k' must be ignored while an overlay is open.
+		tt.Key(0, ui.KeySlash)
+		tt.Key(ui.Ctrl, ui.KeyK)
+		tt.Key(0, ui.KeyJ)
+		tt.Key(0, ui.KeyK)
+
+		after, ok := focusedAccessNode(tt)
+		if !ok || after.Name != before.Name || after.Name == searchLabel {
+			t.Fatalf("expected shortcuts to be ignored while detail sheet is open: before=%q after=%q", before.Name, after.Name)
+		}
+	})
+
+	t.Run("zero-results-and-settings-view-guards", func(t *testing.T) {
+		app := mustTestApp(t)
+		tt := newReducedMotionTester(app, 1280, 900)
+		searchLabel := app.t("search.placeholder", nil)
+
+		// Zero results: j, k, and search Enter must not panic or steal focus unexpectedly.
+		app.query = "zzzz-no-package-match"
+		tt.Frame()
+		tt.Key(0, ui.KeyJ)
+		tt.Key(0, ui.KeyK)
+		tt.Key(ui.Ctrl, ui.KeyK)
+		tt.Key(0, ui.KeyEnter)
+		cur, ok := focusedAccessNode(tt)
+		if !ok || cur.Name != searchLabel {
+			t.Fatalf("expected search Enter with zero results to keep focus on search, got ok=%v name=%q", ok, cur.Name)
+		}
+
+		// Settings view: j, k, and search Enter must not focus package cards.
+		app.query = ""
+		app.viewMode = viewSettings
+		tt.Frame()
+		tt.Key(ui.Ctrl, ui.KeyK)
+		tt.Key(0, ui.KeyEnter)
+		cur, ok = focusedAccessNode(tt)
+		if !ok || cur.Name != searchLabel {
+			t.Fatalf("expected search Enter in Settings view to keep focus on search, got ok=%v name=%q", ok, cur.Name)
+		}
+		tt.Key(0, ui.KeyTab)
+		before, _ := focusedAccessNode(tt)
+		tt.Key(0, ui.KeyJ)
+		tt.Key(0, ui.KeyK)
+		after, _ := focusedAccessNode(tt)
+		if after.Name != before.Name {
+			t.Fatalf("expected j/k to be no-ops in Settings view: before=%q after=%q", before.Name, after.Name)
+		}
+	})
 }
