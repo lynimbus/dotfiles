@@ -32,6 +32,10 @@ bump *pkgs:
 fmt:
     nix fmt
 
+# Run fast local pre-commit checks (nixfmt, deadnix, shellcheck).
+pre-commit:
+    .githooks/pre-commit
+
 # Run all flake checks.
 check:
     nix flake check

@@ -36,6 +36,7 @@ let
       (lib.fileset.fileFilter (file: file.hasExt "sh") ../scripts)
       (lib.fileset.fileFilter (file: file.hasExt "sh") ../pkgs)
       (lib.fileset.fileFilter (file: file.hasExt "sh") ../modules)
+      ../.githooks/pre-commit
     ];
   };
 in
@@ -52,7 +53,7 @@ in
 
   shellcheck = pkgs.runCommandLocal "check-shellcheck" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
     cd ${shSrc}
-    find . -type f -name '*.sh' -print0 | xargs -0 -r shellcheck
+    { find . -type f -name '*.sh' -print0; printf '%s\0' .githooks/pre-commit; } | xargs -0 -r shellcheck
     touch $out
   '';
 
