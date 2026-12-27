@@ -26,9 +26,10 @@ func normalizeSortMode(mode SortMode) SortMode {
 }
 
 type UserPrefs struct {
-	Locale string    `json:"locale"`
-	Theme  ThemeMode `json:"theme"`
-	Sort   SortMode  `json:"sort"`
+	Locale          string    `json:"locale"`
+	Theme           ThemeMode `json:"theme"`
+	Sort            SortMode  `json:"sort"`
+	KeepNoticesOpen bool      `json:"keepNoticesOpen,omitempty"`
 }
 
 func defaultPrefs() UserPrefs {

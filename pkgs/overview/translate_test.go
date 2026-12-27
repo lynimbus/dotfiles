@@ -258,4 +258,93 @@ func TestAutoTranslateAbortsFastOnConnectionRefused(t *testing.T) {
 	if got := calls.Load(); got == 0 || got > defaultHyMTConcurrency+1 {
 		t.Fatalf("expected fast abort after at most %d calls, got %d", defaultHyMTConcurrency+1, got)
 	}
+	if app.translateErr == "" {
+		t.Fatalf("expected translateErr to be recorded on connection refused")
+	}
+}
+
+func TestTranslationProgressErrorAndRetryInCaramelIsland(t *testing.T) {
+	app := mustTestApp(t)
+	pkgs := makeSyntheticPackages(3)
+	app.snap = wrapShellSectionSnapshot(app.snap.Meta, pkgs)
+	tt := newReducedMotionTester(app, 1280, 900)
+
+	// Verify progress state renders in collapsed and expanded Caramel Island while translating.
+	app.translating = true
+	app.translateDone = 1
+	app.translateTotal = 3
+	tt.Frame()
+
+	progressText := app.t("island.translating", map[string]any{"done": 1, "total": 3})
+	if !tt.HasText(progressText) {
+		t.Fatalf("expected collapsed Caramel Island to render translation progress %q", progressText)
+	}
+	app.translating = false
+
+	// Simulate transport failure and verify Caramel Island shows failure state and Retry button.
+	done := make(chan struct{}, 2)
+	shouldFail := true
+	app.translateFunc = func(ctx context.Context, text string) (string, error) {
+		if shouldFail {
+			return "", &url.Error{
+				Op:  "Post",
+				URL: defaultHyMTEndpoint,
+				Err: &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED},
+			}
+		}
+		return "已翻译:" + text, nil
+	}
+	app.onTranslateDone = func() {
+		done <- struct{}{}
+	}
+
+	app.triggerTranslateMissing()
+	waitDone(t, done, 2*time.Second, "translation transport failure")
+	tt.Frame()
+
+	if app.translateErr == "" {
+		t.Fatalf("expected translateErr set after transport outage")
+	}
+	failText := app.t("island.translateFailed", nil)
+	if !tt.HasText(failText) {
+		t.Fatalf("expected collapsed Caramel Island to show %q", failText)
+	}
+
+	// Expand Caramel Island and click Retry translate.
+	failIslandLabel := app.snap.Meta.Hostname + " status island — " + failText
+	if err := tt.Click(failIslandLabel); err != nil {
+		t.Fatalf("click island with translation error: %v", err)
+	}
+	if !tt.HasText(app.t("island.retryTranslate", nil)) {
+		t.Fatalf("expected Retry translate button in expanded Caramel Island")
+	}
+
+	shouldFail = false
+	if err := tt.Click(app.t("island.retryTranslate", nil)); err != nil {
+		t.Fatalf("click Retry translate button: %v", err)
+	}
+	waitDone(t, done, 2*time.Second, "translation retry success")
+	tt.Frame()
+
+	if app.translateErr != "" {
+		t.Fatalf("expected translateErr cleared after successful retry, got %q", app.translateErr)
+	}
+	if app.translateDone != len(pkgs) || app.translateTotal != len(pkgs) {
+		t.Fatalf("expected translate progress %d/%d, got %d/%d",
+			len(pkgs), len(pkgs), app.translateDone, app.translateTotal)
+	}
+	for _, pkg := range pkgs {
+		want := "已翻译:" + *pkg.Description
+		if got := app.describe(pkg); got != want {
+			t.Fatalf("pkg %s: expected %q after retry, got %q", pkg.Pname, want, got)
+		}
+	}
+
+	// Switching to English resets translation state.
+	app.translateErr = "stale error"
+	app.setLocale("en")
+	if app.translateErr != "" || app.translateDone != 0 || app.translateTotal != 0 {
+		t.Fatalf("expected setLocale(en) to reset translation state, got err=%q %d/%d",
+			app.translateErr, app.translateDone, app.translateTotal)
+	}
 }

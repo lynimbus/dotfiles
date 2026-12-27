@@ -162,6 +162,7 @@ type filteredSettingsCache struct {
 // OverviewApp holds all persistent state of the MyGo native overview app.
 type OverviewApp struct {
 	winMu      sync.RWMutex
+	viewMu     sync.Mutex
 	win        *mygo.Window
 	snap       *Snapshot
 	tr         *I18n
@@ -178,11 +179,17 @@ type OverviewApp struct {
 	lastQuery string
 	localOnly bool
 
-	// Live refresh state
-	refreshing   bool
-	refreshedAt  time.Time
-	snapshotLive bool
-	translating  bool
+	// Live refresh & translation state
+	refreshing          bool
+	refreshErr          string
+	refreshErrDismissed bool
+	refreshedAt         time.Time
+	snapshotLive        bool
+	keepNoticesOpen     bool
+	translating         bool
+	translateDone       int
+	translateTotal      int
+	translateErr        string
 
 	// Interactive widgets & scroll state
 	mainScroll   ui.ScrollState
@@ -245,22 +252,23 @@ func newOverviewApp(snap *Snapshot, tr *I18n, repoRoot string, refreshedAt time.
 	}
 	appSVG, _ := ui.ParseSVG(embeddedAppIcon)
 	a := &OverviewApp{
-		snap:         snap,
-		tr:           tr,
-		repoRoot:     repoRoot,
-		appIconSVG:   appSVG,
-		locale:       locale,
-		themeMode:    prefs.Theme,
-		sortMode:     normalizeSortMode(prefs.Sort),
-		viewMode:     viewOverview,
-		refreshedAt:  refreshedAt,
-		snapshotLive: live,
-		persistPrefs: persist,
-		overlayFocus: newOverlayFocusManager(),
-		island:       newCaramelIsland(),
-		viewCaramel:  newCaramelGroup(999),
-		langCaramel:  newCaramelGroup(999),
-		shelfCaramel: newCaramelGroup(12),
+		snap:            snap,
+		tr:              tr,
+		repoRoot:        repoRoot,
+		appIconSVG:      appSVG,
+		locale:          locale,
+		themeMode:       prefs.Theme,
+		sortMode:        normalizeSortMode(prefs.Sort),
+		keepNoticesOpen: prefs.KeepNoticesOpen,
+		viewMode:        viewOverview,
+		refreshedAt:     refreshedAt,
+		snapshotLive:    live,
+		persistPrefs:    persist,
+		overlayFocus:    newOverlayFocusManager(),
+		island:          newCaramelIsland(),
+		viewCaramel:     newCaramelGroup(999),
+		langCaramel:     newCaramelGroup(999),
+		shelfCaramel:    newCaramelGroup(12),
 	}
 	a.icons = newIconCache(func() {
 		if win := a.window(); win != nil {
@@ -306,7 +314,12 @@ func (a *OverviewApp) saveUserPrefs() {
 	if !a.persistPrefs {
 		return
 	}
-	savePrefs(UserPrefs{Locale: a.locale, Theme: a.themeMode, Sort: a.sortMode})
+	savePrefs(UserPrefs{
+		Locale:          a.locale,
+		Theme:           a.themeMode,
+		Sort:            a.sortMode,
+		KeepNoticesOpen: a.keepNoticesOpen,
+	})
 }
 
 func (a *OverviewApp) setLocale(code string) {
@@ -314,6 +327,11 @@ func (a *OverviewApp) setLocale(code string) {
 		return
 	}
 	a.locale = code
+	if code == "en" {
+		a.translateDone = 0
+		a.translateTotal = 0
+		a.translateErr = ""
+	}
 	a.saveUserPrefs()
 	a.triggerTranslateMissing()
 }
@@ -352,7 +370,7 @@ func (a *OverviewApp) cycleSortMode() {
 	default:
 		a.sortMode = SortDefault
 	}
-	a.mainScroll.Y = 0
+	a.resetMainScroll()
 	a.saveUserPrefs()
 }
 
@@ -396,13 +414,26 @@ func (a *OverviewApp) syncQueryScroll() {
 	}
 }
 
+func (a *OverviewApp) flashNotice(c *ui.Context, text string, dur time.Duration) {
+	if c == nil {
+		a.island.QueueFlash(text, dur, a.keepNoticesOpen)
+		return
+	}
+	rm := c.Preferences().ReduceMotion
+	if a.keepNoticesOpen {
+		a.island.FlashPersistent(c, text, rm)
+	} else {
+		a.island.Flash(c, text, dur, rm)
+	}
+}
+
 func (a *OverviewApp) copyAndFlash(c *ui.Context, text string) {
 	c.WriteClipboard(text)
 	preview := text
 	if len([]rune(preview)) > 26 {
 		preview = string([]rune(preview)[:25]) + "…"
 	}
-	a.island.Flash(c, a.t("island.copied", map[string]any{"text": preview}), 1800*time.Millisecond, c.Preferences().ReduceMotion)
+	a.flashNotice(c, a.t("island.copied", map[string]any{"text": preview}), 1800*time.Millisecond)
 }
 
 func (a *OverviewApp) openURLAndFlash(c *ui.Context, rawURL string) {
@@ -411,7 +442,7 @@ func (a *OverviewApp) openURLAndFlash(c *ui.Context, rawURL string) {
 		return
 	}
 	c.OpenURL(trimmed)
-	a.island.Flash(c, a.t("island.opened", map[string]any{"text": trimHomepage(trimmed)}), 1800*time.Millisecond, c.Preferences().ReduceMotion)
+	a.flashNotice(c, a.t("island.opened", map[string]any{"text": trimHomepage(trimmed)}), 1800*time.Millisecond)
 }
 
 func (a *OverviewApp) triggerRefresh(c *ui.Context, silent bool) {
@@ -419,8 +450,12 @@ func (a *OverviewApp) triggerRefresh(c *ui.Context, silent bool) {
 		return
 	}
 	a.refreshing = true
+	a.refreshErr = ""
+	a.refreshErrDismissed = false
 	if !silent && c != nil {
 		a.island.Flash(c, a.t("toolbar.refreshing", nil), 30*time.Second, c.Preferences().ReduceMotion)
+	} else if c != nil && a.island.noticePersistent {
+		a.island.DismissNotice(c)
 	}
 
 	fn := a.refreshFunc
@@ -431,37 +466,52 @@ func (a *OverviewApp) triggerRefresh(c *ui.Context, silent bool) {
 		}
 	}
 
-	win := a.win
+	win := a.window()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
 		snap, err := fn(ctx)
-		apply := func() {
+		applyState := func() func() {
 			a.refreshing = false
 			if err != nil {
+				a.refreshErr = err.Error()
+				a.refreshErrDismissed = false
 				if !silent {
-					a.island.noticeText = a.t("island.refreshFailed", nil)
-					a.island.noticeUntil = time.Now().Add(3 * time.Second)
+					a.island.QueueFlash(a.t("island.refreshFailed", nil), 0, true)
 				}
 			} else {
 				a.snap = snap
 				a.refreshedAt = time.Now()
 				a.snapshotLive = true
+				a.refreshErr = ""
+				a.refreshErrDismissed = false
 				if !silent {
-					a.island.noticeText = a.t("island.refreshDone", map[string]any{"count": snap.Meta.PackageCount})
-					a.island.noticeUntil = time.Now().Add(2200 * time.Millisecond)
+					a.island.QueueFlash(
+						a.t("island.refreshDone", map[string]any{"count": snap.Meta.PackageCount}),
+						2200*time.Millisecond,
+						a.keepNoticesOpen,
+					)
+				} else if a.island.noticePersistent {
+					a.island.DismissNotice(nil)
 				}
 				a.prewarmIcons(snap)
 				a.triggerTranslateMissing()
 			}
-			if a.onRefreshDone != nil {
-				a.onRefreshDone()
-			}
+			return a.onRefreshDone
 		}
 		if win != nil {
-			win.Update(apply)
+			win.Update(func() {
+				if onDone := applyState(); onDone != nil {
+					onDone()
+				}
+			})
 		} else {
-			apply()
+			a.viewMu.Lock()
+			onDone := applyState()
+			a.viewMu.Unlock()
+			if onDone != nil {
+				onDone()
+			}
 		}
 	}()
 }
@@ -473,9 +523,15 @@ func (a *OverviewApp) triggerTranslateMissing() {
 	}
 	missing := a.tr.MissingAutoDescriptions(locale, a.snap.Sections)
 	if len(missing) == 0 {
+		a.translateDone = 0
+		a.translateTotal = 0
+		a.translateErr = ""
 		return
 	}
 	a.translating = true
+	a.translateDone = 0
+	a.translateTotal = len(missing)
+	a.translateErr = ""
 
 	fn := a.translateFunc
 	if fn == nil {
@@ -494,10 +550,12 @@ func (a *OverviewApp) triggerTranslateMissing() {
 		jobs := make(chan Package)
 
 		var (
-			mu           sync.Mutex
-			changed      bool
-			sinceRepaint int
-			wg           sync.WaitGroup
+			mu                sync.Mutex
+			changed           bool
+			sinceRepaint      int
+			doneCount         int
+			firstTransportErr string
+			wg                sync.WaitGroup
 		)
 
 		for range workers {
@@ -510,27 +568,48 @@ func (a *OverviewApp) triggerTranslateMissing() {
 					}
 					src := strings.TrimSpace(strVal(pkg.Description))
 					if src == "" {
+						mu.Lock()
+						doneCount++
+						mu.Unlock()
 						continue
 					}
 					zh, err := fn(ctx, src)
 					if err != nil {
 						if isTransportUnavailable(err) {
+							mu.Lock()
+							if firstTransportErr == "" {
+								firstTransportErr = err.Error()
+							}
+							mu.Unlock()
 							cancel()
 							return
+						}
+						mu.Lock()
+						doneCount++
+						curDone := doneCount
+						mu.Unlock()
+						if win != nil {
+							win.Update(func() {
+								a.translateDone = curDone
+							})
 						}
 						continue
 					}
 					a.tr.SetAutoDescription(locale, pkg.Pname, src, zh)
 					mu.Lock()
 					changed = true
+					doneCount++
+					curDone := doneCount
 					sinceRepaint++
-					repaint := win != nil && sinceRepaint >= 4
+					repaint := win != nil && (sinceRepaint >= 4 || curDone == len(missing))
 					if repaint {
 						sinceRepaint = 0
 					}
 					mu.Unlock()
 					if repaint {
-						win.Update(func() {})
+						win.Update(func() {
+							a.translateDone = curDone
+						})
 					}
 				}
 			}()
@@ -553,6 +632,8 @@ func (a *OverviewApp) triggerTranslateMissing() {
 
 		done := func() {
 			a.translating = false
+			a.translateDone = doneCount
+			a.translateErr = firstTransportErr
 			if a.onTranslateDone != nil {
 				a.onTranslateDone()
 			}
@@ -560,7 +641,15 @@ func (a *OverviewApp) triggerTranslateMissing() {
 		if win != nil {
 			win.Update(done)
 		} else {
-			done()
+			a.viewMu.Lock()
+			a.translating = false
+			a.translateDone = doneCount
+			a.translateErr = firstTransportErr
+			onDone := a.onTranslateDone
+			a.viewMu.Unlock()
+			if onDone != nil {
+				onDone()
+			}
 		}
 	}()
 }
@@ -856,9 +945,22 @@ func (a *OverviewApp) closeContextMenu(c *ui.Context) {
 	a.overlayFocus.scheduleRestore(c)
 }
 
-func (a *OverviewApp) openIsland(c *ui.Context, winW float32) {
+func (a *OverviewApp) expandedIslandHeight() float64 {
+	h := 168.0
+	if a.refreshErr != "" {
+		h += 116
+	} else if a.island.noticeText != "" {
+		h += 38
+	}
+	if a.translating || a.translateErr != "" {
+		h += 36
+	}
+	return h
+}
+
+func (a *OverviewApp) openIsland(c *ui.Context, winW, winH float32) {
 	a.overlayFocus.capture(&a.overlayFocus.islandHandle)
-	a.island.Toggle(c, winW)
+	a.island.ToggleWithSize(c, winW, winH, a.expandedIslandHeight())
 }
 
 func (a *OverviewApp) closeIsland(c *ui.Context) {
@@ -874,6 +976,9 @@ func (a *OverviewApp) typeScale() TypeScale {
 }
 
 func (a *OverviewApp) view(c *ui.Context) {
+	a.viewMu.Lock()
+	defer a.viewMu.Unlock()
+
 	// Read desktop dark and accessibility preferences before setting the frame's Caramel theme.
 	systemDark := c.Theme().Dark
 	isDark := systemDark
@@ -941,7 +1046,7 @@ func (a *OverviewApp) view(c *ui.Context) {
 	a.syncQueryScroll()
 	a.island.Step(c)
 
-	winW, _ := c.Size()
+	winW, winH := c.Size()
 	narrow := winW < 860+(textScale-1)*240
 
 	// Root frame background.
@@ -955,7 +1060,7 @@ func (a *OverviewApp) view(c *ui.Context) {
 
 	// Floating overlays: Caramel Island (top center), Detail Sheet (cp-pop),
 	// and right-click Context Menu (cp-menu).
-	a.buildIslandOverlay(c, pal, winW)
+	a.buildIslandOverlay(c, pal, winW, winH)
 	if a.selectedPkg != nil {
 		a.buildDetailSheet(c, pal, winW)
 	}
@@ -1564,6 +1669,9 @@ func (a *OverviewApp) buildMainScroll(c *ui.Context, pal Palette, availW float32
 	if a.viewMode == viewSettings {
 		ui.Scroll(c.Key("main-scroll")).TrackScroll(&a.mainScroll).Grow(1).FillWidth().Children(func() {
 			ui.Column(c).MaxWidth(1140+padX*2).Padding(22, padX, 56, padX).Gap(22).Children(func() {
+				if a.refreshErr != "" && !a.refreshErrDismissed {
+					a.buildRefreshErrorBanner(c, pal)
+				}
 				a.buildSettingsContent(c, pal, contentW)
 			})
 		})
@@ -1588,9 +1696,107 @@ func (a *OverviewApp) buildMainScroll(c *ui.Context, pal Palette, availW float32
 		return i
 	}
 
+	if a.refreshErr != "" && !a.refreshErrDismissed {
+		ui.Column(c).Grow(1).FillWidth().Children(func() {
+			ui.Box(c).MaxWidth(1140+padX*2).Padding(22, padX, 0, padX).Children(func() {
+				a.buildRefreshErrorBanner(c, pal)
+			})
+			ui.List(c.Key("overview-list"), &a.overviewList, len(rows), func(i int) {
+				a.buildOverviewRow(c, pal, rows[i], cols, tileCols)
+			}).Grow(1).FillWidth().Padding(16, padX, 56, padX).Gap(12)
+		})
+		return
+	}
+
 	ui.List(c.Key("overview-list"), &a.overviewList, len(rows), func(i int) {
 		a.buildOverviewRow(c, pal, rows[i], cols, tileCols)
 	}).Grow(1).FillWidth().Padding(22, padX, 56, padX).Gap(12)
+}
+
+func truncateErrorPreview(msg string, maxLines, maxRunes int) string {
+	trimmed := strings.TrimSpace(msg)
+	if trimmed == "" {
+		return ""
+	}
+	rawLines := strings.Split(trimmed, "\n")
+	lines := make([]string, 0, min(len(rawLines), maxLines))
+	truncated := false
+	for _, line := range rawLines {
+		l := strings.TrimSpace(line)
+		if l == "" {
+			continue
+		}
+		if len(lines) >= maxLines {
+			truncated = true
+			break
+		}
+		lines = append(lines, l)
+	}
+	out := strings.Join(lines, "\n")
+	runes := []rune(out)
+	if len(runes) > maxRunes {
+		out = string(runes[:maxRunes-1]) + "…"
+		truncated = false
+	}
+	if truncated {
+		out += "…"
+	}
+	return out
+}
+
+func (a *OverviewApp) buildRefreshErrorBanner(c *ui.Context, pal Palette) {
+	preview := truncateErrorPreview(a.refreshErr, 3, 240)
+	ui.Column(c.Key("refresh-error-banner")).Padding(14, 16).Gap(10).Radius(18).
+		Background(pal.ErrorWash).Border(1, pal.ErrorLine).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Size(8, 8).Radius(4).Background(pal.Error).Shrink(0)
+			ui.Text(c, a.t("error.refreshTitle", nil)).FontSize(14).FontWeight(750).TextColor(pal.Error)
+		})
+		ui.Text(c, a.t("error.staleSnapshot", nil)).FontSize(12.5).TextColor(pal.Mute)
+		ui.Box(c).Padding(10, 12).Radius(12).Background(pal.Card).Border(1, pal.ErrorLine).Children(func() {
+			ui.Text(c, preview).Font("monospace").FontSize(11.5).LineHeight(1.45).TextColor(pal.Ink).Selectable()
+		})
+		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+			retryLabel := a.t("error.retry", nil)
+			retryBtn := focusableButtonRow(c.Key("err-banner-retry"), pal, retryLabel).
+				Height(32).Padding(0, 14).Radius(999).
+				Background(pal.Caramel).Center()
+			applyTinyFade(retryBtn)
+			retryBtn.Children(func() {
+				ui.Text(c, retryLabel).FontSize(12).FontWeight(750).TextColor(pal.CaramelInk).SingleLine()
+			})
+			if retryBtn.Clicked() {
+				a.triggerRefresh(c, false)
+			}
+
+			copyLabel := a.t("error.copy", nil)
+			copyBtn := focusableButtonRow(c.Key("err-banner-copy"), pal, copyLabel).
+				Height(32).Padding(0, 12).Radius(999).
+				Background(pal.Card).Border(1, pal.ErrorLine).Center()
+			if copyBtn.Hovered() {
+				copyBtn.Border(1, pal.Error)
+			}
+			applyTinyFade(copyBtn)
+			copyBtn.Children(func() {
+				ui.Text(c, copyLabel).FontSize(12).FontWeight(650).TextColor(pal.Ink).SingleLine()
+			})
+			if copyBtn.Clicked() {
+				a.copyAndFlash(c, a.refreshErr)
+			}
+
+			dismissLabel := a.t("error.dismiss", nil)
+			dismissBtn := focusableButtonRow(c.Key("err-banner-dismiss"), pal, dismissLabel).
+				Height(32).Padding(0, 12).Radius(999).
+				Background(pal.Track).Center()
+			applyTinyFade(dismissBtn)
+			dismissBtn.Children(func() {
+				ui.Text(c, dismissLabel).FontSize(12).FontWeight(650).TextColor(pal.Mute).SingleLine()
+			})
+			if dismissBtn.Clicked() {
+				a.refreshErrDismissed = true
+			}
+		})
+	})
 }
 
 func (a *OverviewApp) buildOverviewRow(c *ui.Context, pal Palette, row overviewRow, cols, tileCols int) {
@@ -2405,17 +2611,23 @@ func (a *OverviewApp) renderInlineTags(c *ui.Context, pal Palette, items []setti
 
 // buildIslandOverlay renders the floating top-center CaramelIsland driven by
 // three analytical damped springs (real W/H/R — never scaled!).
-func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float32) {
+func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW, winH float32) {
 	ts := a.typeScale()
-	_, winH := c.Size()
 	scaleChanged := a.island.SyncScale(c, ts.Scale, winW, winH)
 
-	// Keep idle bean width neatly sized to current filter/host text.
+	// Keep idle bean width neatly sized to current filter/host/status text.
 	var pillText string
 	var pillRight string
 	switch {
 	case a.island.noticeText != "":
 		pillText = a.island.noticeText
+	case a.translating:
+		pillText = a.t("island.translating", map[string]any{
+			"done":  a.translateDone,
+			"total": a.translateTotal,
+		})
+	case a.translateErr != "":
+		pillText = a.t("island.translateFailed", nil)
 	case a.viewMode == viewSettings:
 		allPanels, _ := a.cachedSettingsPanels()
 		totalPanels := len(allPanels)
@@ -2467,6 +2679,10 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 		}
 	}
 
+	if a.island.expanded {
+		a.island.ResizeExpanded(c, winW, winH, a.expandedIslandHeight())
+	}
+
 	w := a.island.Width()
 	h := a.island.Height()
 	rad := a.island.Radius()
@@ -2475,7 +2691,29 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 		left = 10
 	}
 
-	islandLabel := a.t("island.label", map[string]any{"host": a.snap.Meta.Hostname})
+	dotColor := pal.IslandGold
+	switch {
+	case a.refreshing || a.translating:
+		dotColor = pal.Local
+	case a.refreshErr != "" || a.translateErr != "":
+		dotColor = pal.IslandError
+	}
+
+	baseLabel := a.t("island.label", map[string]any{"host": a.snap.Meta.Hostname})
+	pillLabel := baseLabel
+	switch {
+	case a.island.noticeText != "":
+		pillLabel = baseLabel + " — " + a.island.noticeText
+	case a.refreshErr != "":
+		pillLabel = baseLabel + " — " + a.t("island.refreshFailed", nil)
+	case a.translating:
+		pillLabel = baseLabel + " — " + a.t("island.translating", map[string]any{
+			"done":  a.translateDone,
+			"total": a.translateTotal,
+		})
+	case a.translateErr != "":
+		pillLabel = baseLabel + " — " + a.t("island.translateFailed", nil)
+	}
 
 	ui.Overlay(c, func() {
 		isl := ui.Box(c.Key("caramel-island")).Absolute().Top(10).Left(left).
@@ -2487,15 +2725,11 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 
 		if !a.island.expanded {
 			applyFocusable(isl, pal).Cursor(ui.CursorPointer).
-				Role(ui.RoleButton).Label(islandLabel).
+				Role(ui.RoleButton).Label(pillLabel).
 				Bind(&a.overlayFocus.islandHandle)
+			a.island.SetNoticePaused(c, isl.Hovered() || isl.Focused())
 			isl.Children(func() {
 				ui.Row(c).Fill().Padding(0, 15).Gap(8).AlignItems(ui.Center).Opacity(alpha).Children(func() {
-					// Warm amber status dot
-					dotColor := pal.IslandGold
-					if a.refreshing {
-						dotColor = pal.Local
-					}
 					ui.Box(c).Size(8, 8).Radius(4).Background(dotColor).Shrink(0)
 					ui.Text(c, pillText).FontSize(ts.BodySmall()).FontWeight(700).TextColor(pal.IslandInk).SingleLine()
 					if pillRight != "" {
@@ -2506,12 +2740,12 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 				})
 			})
 			if isl.Clicked() {
-				a.openIsland(c, winW)
+				a.openIsland(c, winW, winH)
 			}
 			return
 		}
 
-		isl.Role(ui.RoleDialog).Label(islandLabel).Modal()
+		isl.Role(ui.RoleDialog).Label(baseLabel).Modal()
 
 		// Expanded System Snapshot Card inside the Caramel Island.
 		localRatio := float32(0)
@@ -2524,9 +2758,9 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 		}
 
 		isl.Children(func() {
-			ui.Column(c).Fill().Padding(16, 20).Gap(8).Opacity(alpha).Children(func() {
+			ui.Column(c).Fill().Padding(14, 20).Gap(7).Opacity(alpha).Children(func() {
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(10, 10).Radius(5).Background(pal.IslandGold).Shrink(0)
+					ui.Box(c).Size(10, 10).Radius(5).Background(dotColor).Shrink(0)
 					ui.Textf(c, "%s · %s", a.snap.Meta.Hostname, a.snap.Meta.StateVersion).
 						FontSize(ts.PanelTitle()).FontWeight(800).TextColor(pal.IslandInk).SingleLine()
 					ui.Spacer(c)
@@ -2543,18 +2777,138 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 					ui.Box(c).Height(6).WidthPercent(localRatio * 100).Radius(9).Background(pal.IslandGold)
 				})
 
+				if a.refreshErr != "" {
+					errPreview := truncateErrorPreview(a.refreshErr, 2, 160)
+					ui.Column(c.Key("isl-error-card")).Padding(8, 10).Gap(6).Radius(12).
+						Background(pal.IslandBar).Border(1, pal.IslandError.Alpha(0.45)).Children(func() {
+						ui.Text(c, a.t("island.refreshErrorTitle", nil)).
+							FontSize(11.5).FontWeight(750).TextColor(pal.IslandError).SingleLine()
+						ui.Text(c, errPreview).Font("monospace").FontSize(11).LineHeight(1.35).
+							TextColor(pal.IslandInk).Selectable()
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							copyErrLabel := a.t("island.copyError", nil)
+							copyBtn := focusableButtonRow(c.Key("isl-copy-err"), pal, copyErrLabel).
+								Height(24).Padding(0, 10).Radius(999).
+								Background(pal.IslandBg).Border(1, pal.IslandError.Alpha(0.35)).Center()
+							applyTinyFade(copyBtn)
+							copyBtn.Children(func() {
+								ui.Text(c, copyErrLabel).FontSize(11).FontWeight(650).TextColor(pal.IslandInk).SingleLine()
+							})
+							if copyBtn.Clicked() {
+								a.copyAndFlash(c, a.refreshErr)
+							}
+
+							dismissLabel := a.t("island.dismiss", nil)
+							dismissBtn := focusableButtonRow(c.Key("isl-dismiss-err"), pal, dismissLabel).
+								Height(24).Padding(0, 10).Radius(999).
+								Background(pal.IslandBg).Center()
+							applyTinyFade(dismissBtn)
+							dismissBtn.Children(func() {
+								ui.Text(c, dismissLabel).FontSize(11).FontWeight(650).TextColor(pal.IslandMute).SingleLine()
+							})
+							if dismissBtn.Clicked() {
+								a.refreshErr = ""
+								a.refreshErrDismissed = false
+								a.island.DismissNotice(c)
+							}
+						})
+					})
+				} else if a.island.noticeText != "" {
+					ui.Row(c.Key("isl-notice-row")).Padding(5, 10).Gap(8).Radius(10).
+						Background(pal.IslandBar).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, a.island.noticeText).FontSize(11.5).TextColor(pal.IslandInk).Grow(1).SingleLine()
+						dismissLabel := a.t("island.dismiss", nil)
+						dismissBtn := focusableButtonRow(c.Key("isl-dismiss-notice"), pal, dismissLabel).
+							Height(22).Padding(0, 8).Radius(999).Background(pal.IslandBg).Center()
+						applyTinyFade(dismissBtn)
+						dismissBtn.Children(func() {
+							ui.Text(c, dismissLabel).FontSize(10.5).FontWeight(650).TextColor(pal.IslandMute).SingleLine()
+						})
+						if dismissBtn.Clicked() {
+							a.island.DismissNotice(c)
+						}
+					})
+				}
+
+				if a.translating {
+					ui.Row(c.Key("isl-translate-status")).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Box(c).Size(6, 6).Radius(3).Background(pal.Local).Shrink(0)
+						ui.Text(c, a.t("island.translating", map[string]any{
+							"done":  a.translateDone,
+							"total": a.translateTotal,
+						})).FontSize(11.5).FontWeight(650).TextColor(pal.IslandGold).SingleLine()
+					})
+				} else if a.translateErr != "" {
+					ui.Row(c.Key("isl-translate-err")).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Box(c).Size(6, 6).Radius(3).Background(pal.IslandError).Shrink(0)
+						ui.Text(c, a.t("island.translateFailed", nil)).
+							FontSize(11.5).FontWeight(650).TextColor(pal.IslandError).SingleLine()
+					})
+				}
+
+				// Keep notices open preference toggle (WCAG 2.2 Technique G198).
+				keepLabel := a.t("island.keepNoticesOpen", nil)
+				keepBtn := focusableButtonRow(c.Key("isl-keep-notices"), pal, keepLabel).
+					Height(24).Padding(0, 8).Radius(8).Gap(8).AlignItems(ui.Center)
+				if keepBtn.Hovered() {
+					keepBtn.Background(pal.IslandBar)
+				}
+				keepBtn.Children(func() {
+					stateText := a.t("value.off", nil)
+					pillBg := pal.IslandBar
+					pillInk := pal.IslandMute
+					if a.keepNoticesOpen {
+						stateText = a.t("value.on", nil)
+						pillBg = pal.Caramel
+						pillInk = pal.CaramelInk
+					}
+					ui.Text(c, keepLabel).FontSize(11.5).TextColor(pal.IslandMute).Grow(1).SingleLine()
+					ui.Box(c).Padding(2, 7).Radius(999).Background(pillBg).Children(func() {
+						ui.Text(c, stateText).FontSize(10.5).FontWeight(700).TextColor(pillInk).SingleLine()
+					})
+				})
+				if keepBtn.Clicked() {
+					a.keepNoticesOpen = !a.keepNoticesOpen
+					a.saveUserPrefs()
+				}
+
 				ui.Spacer(c)
 
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ref := focusableButtonRow(c.Key("isl-refresh"), pal, a.t("island.refreshNow", nil)).
+					refLabel := a.t("island.refreshNow", nil)
+					refBg := pal.Caramel
+					refInk := pal.CaramelInk
+					if a.refreshing {
+						refLabel = a.t("toolbar.refreshing", nil)
+						refBg = pal.IslandBar
+						refInk = pal.IslandGold
+					} else if a.refreshErr != "" {
+						refLabel = a.t("island.retryRefresh", nil)
+					}
+					ref := focusableButtonRow(c.Key("isl-refresh"), pal, refLabel).
 						MinHeight(ts.Px(32)).Padding(ts.Px(5), ts.Px(14)).Radius(999).
-						Background(pal.Caramel).Center().AutoFocus()
+						Background(refBg).Center().AutoFocus()
 					applyTinyFade(ref)
 					ref.Children(func() {
-						ui.Text(c, a.t("island.refreshNow", nil)).FontSize(ts.Control()).FontWeight(750).TextColor(pal.CaramelInk)
+						ui.Text(c, refLabel).FontSize(ts.Control()).FontWeight(750).TextColor(refInk).SingleLine()
 					})
-					if ref.Clicked() {
+					if ref.Clicked() && !a.refreshing {
 						a.triggerRefresh(c, false)
+					}
+
+					if a.translateErr != "" && !a.translating {
+						retryTrLabel := a.t("island.retryTranslate", nil)
+						retryTr := focusableButtonRow(c.Key("isl-retry-translate"), pal, retryTrLabel).
+							Height(32).Padding(0, 12).Radius(999).
+							Background(pal.IslandBar).Border(1, pal.IslandGold.Alpha(0.4)).Center()
+						applyTinyFade(retryTr)
+						retryTr.Children(func() {
+							ui.Text(c, retryTrLabel).FontSize(11.5).FontWeight(700).TextColor(pal.IslandGold).SingleLine()
+						})
+						if retryTr.Clicked() {
+							a.translateErr = ""
+							a.triggerTranslateMissing()
+						}
 					}
 
 					ui.Spacer(c)
@@ -2564,7 +2918,7 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW float3
 						Background(pal.IslandBar).Center()
 					applyTinyFade(cls)
 					cls.Children(func() {
-						ui.Text(c, a.t("island.close", nil)).FontSize(ts.Control()).FontWeight(650).TextColor(pal.IslandMute)
+						ui.Text(c, a.t("island.close", nil)).FontSize(ts.Control()).FontWeight(650).TextColor(pal.IslandMute).SingleLine()
 					})
 					if cls.Clicked() {
 						a.closeIsland(c)
