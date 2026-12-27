@@ -8,11 +8,7 @@
 let
   pkgDerivations = self.packages.${system};
 
-  knownBumpPrefixes = [
-    "--bump-maven="
-    "--bump-manifest="
-    "--bump-app-manifest="
-  ];
+  knownBumpPrefixes = [ "--bump-app-manifest=" ];
 
   invariantFailures = builtins.concatMap (
     name:
