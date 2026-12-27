@@ -6,9 +6,36 @@ import (
 	"path/filepath"
 )
 
+// SortMode controls the package ordering within each scenario section.
+type SortMode string
+
+const (
+	SortDefault    SortMode = "default"
+	SortNameAsc    SortMode = "name-asc"
+	SortNameDesc   SortMode = "name-desc"
+	SortLocalFirst SortMode = "local-first"
+)
+
+func normalizeSortMode(mode SortMode) SortMode {
+	switch mode {
+	case SortDefault, SortNameAsc, SortNameDesc, SortLocalFirst:
+		return mode
+	default:
+		return SortDefault
+	}
+}
+
 type UserPrefs struct {
 	Locale string    `json:"locale"`
 	Theme  ThemeMode `json:"theme"`
+	Sort   SortMode  `json:"sort"`
+}
+
+func defaultPrefs() UserPrefs {
+	return UserPrefs{
+		Theme: ThemeAuto,
+		Sort:  SortDefault,
+	}
 }
 
 func prefsPath() string {
@@ -22,19 +49,20 @@ func prefsPath() string {
 func loadPrefs() UserPrefs {
 	p := prefsPath()
 	if p == "" {
-		return UserPrefs{Theme: ThemeAuto}
+		return defaultPrefs()
 	}
 	raw, err := os.ReadFile(p)
 	if err != nil {
-		return UserPrefs{Theme: ThemeAuto}
+		return defaultPrefs()
 	}
 	var out UserPrefs
 	if json.Unmarshal(raw, &out) != nil {
-		return UserPrefs{Theme: ThemeAuto}
+		return defaultPrefs()
 	}
 	if out.Theme != ThemeAuto && out.Theme != ThemeLight && out.Theme != ThemeDark {
 		out.Theme = ThemeAuto
 	}
+	out.Sort = normalizeSortMode(out.Sort)
 	return out
 }
 
