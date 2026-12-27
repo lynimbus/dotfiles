@@ -99,9 +99,9 @@
         lib = nixpkgs.lib;
       };
 
-      # Single source of truth for nixpkgs config and overlays shared between
-      # legacyPackages/packages (fast per-package eval and nix-update) and the
-      # NixOS module fixpoint.
+      # Single instantiated nixpkgs package set shared across packages,
+      # legacyPackages (fast per-package eval and nix-update), checks,
+      # formatter, and the NixOS module fixpoint via nixpkgs.pkgs.
       nixpkgsConfig = {
         allowUnfree = true;
       };
@@ -199,10 +199,7 @@
         specialArgs = moduleArgs;
         modules = [
           {
-            nixpkgs = {
-              config = nixpkgsConfig;
-              inherit overlays;
-            };
+            nixpkgs.pkgs = pkgs;
           }
           home-manager.nixosModules.home-manager
           {
@@ -228,6 +225,6 @@
         lib = nixpkgs.lib;
       };
 
-      formatter.${system} = nixpkgs.legacyPackages.${system}.nixfmt-tree;
+      formatter.${system} = pkgs.nixfmt-tree;
     };
 }
