@@ -5,7 +5,7 @@ import "github.com/egoist/mygo/ui"
 // applyFocusable enables keyboard focus, Enter/Space activation, and a visible
 // high-contrast Caramel focus ring on custom interactive elements.
 func applyFocusable(el ui.Element, pal Palette) ui.Element {
-	return el.Focusable().FocusRingColor(pal.Caramel).FocusRingOffset(2)
+	return el.Focusable().FocusRingColor(pal.FocusRing).FocusRingOffset(2)
 }
 
 func focusableButtonRow(c *ui.Context, pal Palette, label string) ui.Element {

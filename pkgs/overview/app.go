@@ -145,6 +145,8 @@ type OverviewApp struct {
 	cachedTheme      *ui.Theme
 	cachedPal        Palette
 	cachedThemeDark  bool
+	cachedThemeHC    bool
+	cachedTextScale  float32
 	pkgIndex         pkgIndexCache
 	filteredSecCache filteredSectionsCache
 	settingsCache    settingsPanelsCache
@@ -621,10 +623,16 @@ func (a *OverviewApp) view(c *ui.Context) {
 	case ThemeDark:
 		isDark = true
 	}
-	if a.cachedTheme == nil || a.cachedThemeDark != isDark {
-		a.cachedPal = paletteFor(isDark)
-		a.cachedTheme = buildUITheme(a.cachedPal)
+	prefs := c.Preferences()
+	if a.cachedTheme == nil ||
+		a.cachedThemeDark != isDark ||
+		a.cachedThemeHC != prefs.HighContrast ||
+		a.cachedTextScale != prefs.TextScale {
+		a.cachedPal = paletteFor(isDark, prefs.HighContrast)
+		a.cachedTheme = buildUITheme(a.cachedPal, prefs)
 		a.cachedThemeDark = isDark
+		a.cachedThemeHC = prefs.HighContrast
+		a.cachedTextScale = prefs.TextScale
 	}
 	pal := a.cachedPal
 	c.SetTheme(a.cachedTheme)
@@ -954,13 +962,16 @@ func (a *OverviewApp) buildShelfNavHorizontal(c *ui.Context, pal Palette) {
 		for idx, s := range shelves {
 			mix := a.shelfCaramel.TextMix(c, idx)
 			ink := pal.Mute.Mix(pal.SoftInk, mix)
-			border := pal.Line
+			border := pal.ControlBorder
 			if idx == activeIdx {
-				border = pal.Caramel.Alpha(0.35)
+				border = pal.FocusRing
 			}
 			chip := applyFocusable(ui.Row(c.Key("hchip-"+s.id)), pal).Height(30).Padding(0, 11).Radius(999).
 				AlignItems(ui.Center).Gap(6).Border(1, border).
 				Cursor(ui.CursorPointer).Role(ui.RoleTab).Label(s.label).AccessSelected(idx == activeIdx)
+			if chip.Hovered() && idx != activeIdx {
+				chip.Border(1, pal.ControlBorderHover)
+			}
 			a.bindShelfItem(c, chip, idx, activeIdx, s.id, func() {
 				ui.Text(c, s.label).FontSize(12.5).FontWeight(650).TextColor(ink).SingleLine()
 				ui.Textf(c, "%d", s.count).Font("monospace").FontSize(10.5).TextColor(ink.Alpha(0.78)).SingleLine()
@@ -1011,16 +1022,16 @@ func (a *OverviewApp) buildTopBar(c *ui.Context, pal Palette, narrow bool) {
 func (a *OverviewApp) tinyChipButton(c *ui.Context, pal Palette, label string, active bool) ui.Element {
 	bg := pal.Card
 	ink := pal.Mute
-	border := pal.Line
+	border := pal.ControlBorder
 	if active {
 		bg = pal.Soft
 		ink = pal.SoftInk
-		border = pal.Caramel.Alpha(0.45)
+		border = pal.FocusRing
 	}
 	btn := focusableButtonRow(c, pal, label).Height(32).Padding(0, 12).Radius(999).Center().
 		Background(bg).Border(1, border).Shrink(0)
 	if btn.Hovered() && !active {
-		btn.Border(1, pal.LineHover)
+		btn.Border(1, pal.ControlBorderHover)
 		ink = pal.Ink
 	}
 	applyTinyFade(btn)
@@ -1130,10 +1141,10 @@ func (a *OverviewApp) metricTile(c *ui.Context, pal Palette, key, value, label s
 	if accent {
 		bg = pal.Pudding
 	}
-	borderColor := pal.Line
+	borderColor := pal.ControlBorder
 	var borderW float32 = 1
 	if active {
-		borderColor = pal.Caramel
+		borderColor = pal.FocusRing
 		borderW = 2
 	}
 	tile := focusableButtonColumn(c.Key(key), pal, value+" "+label).Padding(15, 17).Gap(4).Radius(22).
@@ -1141,7 +1152,7 @@ func (a *OverviewApp) metricTile(c *ui.Context, pal Palette, key, value, label s
 		Shadow(0, 10, 22, -12, pal.Shadow).
 		Shadow(0, 2, 6, -2, pal.ShadowTight)
 	if tile.Hovered() && !active {
-		tile.Border(1, pal.LineHover)
+		tile.Border(1, pal.ControlBorderHover)
 	}
 	applyPudding(c, tile, 0.60)
 	tile.Children(func() {
@@ -1776,9 +1787,9 @@ func (a *OverviewApp) renderInlineTags(c *ui.Context, pal Palette, items []setti
 	ui.Row(c).Gap(6).Wrap().Children(func() {
 		for idx, item := range items {
 			tag := focusableButtonBox(c.Key(fmt.Sprintf("tag-%d", idx)), pal, item.pretty).Padding(3, 9).Radius(9).
-				Background(pal.Bg).Border(1, pal.Line)
+				Background(pal.Bg).Border(1, pal.ControlBorder)
 			if tag.Hovered() {
-				tag.Border(1, pal.LineHover)
+				tag.Border(1, pal.ControlBorderHover)
 			}
 			applyTinyFade(tag)
 			tag.Children(func() {
