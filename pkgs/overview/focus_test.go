@@ -312,8 +312,14 @@ func TestDetailSheetFocusEntryTrapAndRestoration(t *testing.T) {
 	}
 
 	wantFirst := app.t("detail.copyName", nil)
-	if strVal(pkg.Homepage) != "" {
+	if _, _, _, hasSource := app.packageSourceTarget(pkg); hasSource {
+		wantFirst = app.t("detail.openSource", nil)
+	}
+	if isSafeHomepageURL(strVal(pkg.Homepage)) {
 		wantFirst = app.t("detail.openHomepage", nil)
+	}
+	if isSafeDesktopID(strVal(pkg.DesktopID)) {
+		wantFirst = app.t("detail.openApp", nil)
 	}
 	cur, ok := focusedAccessNode(tt)
 	if !ok || cur.Name != wantFirst {
@@ -324,14 +330,28 @@ func TestDetailSheetFocusEntryTrapAndRestoration(t *testing.T) {
 	closeLabel := app.t("detail.close", nil)
 	copyLabel := app.t("detail.copyName", nil)
 	allowed := map[string]bool{
-		wantFirst:                           true,
-		copyLabel:                           true,
-		closeLabel:                          true,
-		app.t("detail.copyVersion", nil):    true,
-		app.t("detail.filterSection", nil):  true,
-		app.t("detail.copyNixShell", nil):   true,
-		app.t("detail.copyNixAttr", nil):    true,
-		app.t("detail.copyModulePath", nil): true,
+		wantFirst:                             true,
+		copyLabel:                             true,
+		closeLabel:                            true,
+		app.t("detail.openApp", nil):          true,
+		app.t("detail.openHomepage", nil):     true,
+		app.t("detail.openSource", nil):       true,
+		app.t("detail.copyVersion", nil):      true,
+		app.t("detail.filterSection", nil):    true,
+		app.t("detail.copyNixShell", nil):     true,
+		app.t("detail.copyNixAttr", nil):      true,
+		app.t("detail.copyModulePath", nil):   true,
+		app.t("detail.showLessPrograms", nil): true,
+	}
+	progs, _ := orderedPackagePrograms(pkg)
+	for _, p := range progs {
+		allowed[p] = true
+	}
+	if len(progs) > 8 {
+		allowed[app.t("detail.showMorePrograms", map[string]any{"count": len(progs) - 8})] = true
+	}
+	if srcDisplay, _, _, hasSource := app.packageSourceTarget(pkg); hasSource && srcDisplay != "" {
+		allowed[srcDisplay] = true
 	}
 	for i := 0; i < 12; i++ {
 		tt.Key(0, ui.KeyTab)
