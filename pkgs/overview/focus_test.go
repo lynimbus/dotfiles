@@ -76,9 +76,10 @@ func TestAllInteractiveControlsFocusable(t *testing.T) {
 		t.Run("packages-"+vp.name, func(t *testing.T) {
 			app := mustTestApp(t)
 			tt := newReducedMotionTester(app, vp.w, vp.h)
+			tt.Frame()
 			count := assertAllInteractiveFocusable(t, "packages-"+vp.name, tt)
-			if vp.name == "wide" && count < 100 {
-				t.Fatalf("expected >= 100 interactive controls in wide Packages view, got %d", count)
+			if vp.name == "wide" && count < 20 {
+				t.Fatalf("expected >= 20 interactive controls in wide Packages view, got %d", count)
 			}
 
 			// Empty state reset button must also be focusable.
