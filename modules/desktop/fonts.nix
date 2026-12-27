@@ -11,6 +11,7 @@ let
   # Vessel sandbox reads via 50-user.conf while shadowing /etc/fonts).
   defaultFonts = {
     sansSerif = [
+      "Inter"
       "Noto Sans"
       "Noto Sans CJK SC"
       "Noto Sans CJK TC"
@@ -25,6 +26,7 @@ let
       "DejaVu Serif"
     ];
     monospace = [
+      "JetBrains Mono"
       "DejaVu Sans Mono"
       "Noto Sans Mono"
       "Noto Sans Mono CJK SC"
@@ -100,7 +102,9 @@ in
     noto-fonts-cjk-sans-static
     noto-fonts-cjk-serif-static
     noto-fonts-color-emoji
+    inter
     rubik
+    jetbrains-mono
     nerd-fonts.jetbrains-mono
     maple-mono."NF-CN"
     fira-code
