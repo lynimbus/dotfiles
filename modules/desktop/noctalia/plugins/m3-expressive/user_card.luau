@@ -3,8 +3,8 @@
 -- Combines a concentric orbital monogram badge, serif greeting + host uptime,
 -- and crisp micro-radius action controls (Lock, Settings, Session).
 
-local MONO_FONT = "JetBrainsMono NF"
-local SERIF_FONT = "Liberation Serif"
+local theme = require("./theme")
+
 local SECONDS_PER_DAY = 86400
 local SECONDS_PER_HOUR = 3600
 local SECONDS_PER_MINUTE = 60
@@ -52,42 +52,14 @@ local function greetingForHour(hour: number): string
   end
 end
 
-local function headerRow(uptimeText: string)
-  return ui.row({ justify = "space_between", align = "center" }, {
-    ui.row({ gap = 6, align = "center" }, {
-      ui.label({
-        text = "FIG. 04",
-        fontFamily = MONO_FONT,
-        fontSize = 9.5,
-        fontWeight = "bold",
-        color = "primary",
-      }),
-      ui.label({
-        text = "// SESSION",
-        fontFamily = MONO_FONT,
-        fontSize = 9.5,
-        fontWeight = "medium",
-        color = "on_surface_variant/0.82",
-      }),
-    }),
-    ui.label({
-      text = uptimeText,
-      fontFamily = MONO_FONT,
-      fontSize = 9,
-      fontWeight = "medium",
-      color = "on_surface_variant/0.72",
-    }),
-  })
-end
-
 local function identityRow(hour: number)
   return ui.row({ gap = 10, align = "center" }, {
     ui.row({
       width = 36,
       height = 36,
       radius = 999,
-      fill = "surface_container_high/0.65",
-      border = "primary/0.72",
+      fill = theme.tokens.badgeFill,
+      border = theme.tokens.accentPrimary,
       borderWidth = 1.2,
       align = "center",
       justify = "center",
@@ -96,84 +68,70 @@ local function identityRow(hour: number)
         width = 28,
         height = 28,
         radius = 999,
-        border = "secondary/0.35",
+        border = theme.tokens.subtleBorder,
         borderWidth = 1,
         align = "center",
         justify = "center",
       }, {
         ui.label({
           text = initial,
-          fontFamily = SERIF_FONT,
+          fontFamily = theme.fonts.serif,
           fontSize = 15,
           fontWeight = "bold",
-          color = "on_surface",
+          color = theme.tokens.textPrimary,
         }),
       }),
     }),
     ui.column({ gap = 1, flexGrow = 1, align = "start" }, {
       ui.label({
         text = string.format("%s, %s", greetingForHour(hour), username),
-        fontFamily = SERIF_FONT,
+        fontFamily = theme.fonts.serif,
         fontSize = 15,
         fontWeight = "bold",
-        color = "on_surface",
+        color = theme.tokens.textPrimary,
       }),
       ui.label({
         text = string.format("%s@%s", username, hostname),
-        fontFamily = MONO_FONT,
+        fontFamily = theme.fonts.mono,
         fontSize = 10,
         fontWeight = "medium",
-        color = "on_surface_variant/0.78",
+        color = theme.tokens.textSecondary,
       }),
     }),
-  })
-end
-
-local function iconActionButton(key: string, glyphName: string, glyphColor: string, command: { string })
-  return ui.row({
-    key = key,
-    width = 34,
-    height = 26,
-    radius = 4,
-    fill = "surface_container_high/0.85",
-    border = "outline_variant/0.55",
-    borderWidth = 1,
-    align = "center",
-    justify = "center",
-    onClick = function()
-      noctalia.runAsync(command)
-    end,
-  }, {
-    ui.glyph({ name = glyphName, size = 14, color = glyphColor }),
   })
 end
 
 local function actionStrip()
   return ui.row({ gap = 6, align = "center" }, {
-    ui.row({
+    theme.labeledActionButton({
       key = "lock",
-      flexGrow = 1,
-      height = 26,
-      radius = 4,
-      fill = "primary",
-      gap = 6,
-      align = "center",
-      justify = "center",
-      onClick = function()
-        noctalia.runAsync({ "noctalia", "msg", "session", "lock" })
-      end,
-    }, {
-      ui.glyph({ name = "lock", size = 13, color = "on_primary" }),
-      ui.label({
-        text = "LOCK",
-        fontFamily = MONO_FONT,
-        fontSize = 10.5,
-        fontWeight = "bold",
-        color = "on_primary",
-      }),
+      label = "LOCK",
+      glyphName = "lock",
+      fill = theme.tokens.accentPrimary,
+      border = theme.tokens.buttonBorder,
+      glyphColor = theme.tokens.onAccentPrimary,
+      labelColor = theme.tokens.onAccentPrimary,
+      flexGrow = 0.85,
+      command = { "noctalia", "msg", "session", "lock" },
     }),
-    iconActionButton("settings", "settings", "on_surface", { "noctalia", "msg", "settings-toggle" }),
-    iconActionButton("session", "power", "tertiary", { "noctalia", "msg", "panel-toggle", "session" }),
+    theme.labeledActionButton({
+      key = "settings",
+      label = "SETTINGS",
+      glyphName = "settings",
+      glyphColor = theme.tokens.textPrimary,
+      labelColor = theme.tokens.textPrimary,
+      flexGrow = 1.15,
+      command = { "noctalia", "msg", "settings-toggle" },
+    }),
+    theme.labeledActionButton({
+      key = "session",
+      label = "SESSION",
+      glyphName = "power",
+      glyphColor = theme.tokens.accentTertiary,
+      labelColor = theme.tokens.textPrimary,
+      flexGrow = 1.0,
+      command = { "noctalia", "msg", "panel-toggle", "session" },
+    }),
   })
 end
 
@@ -181,23 +139,16 @@ local function render()
   local now = os.date("*t")
   local up = readUptime()
 
-  desktopWidget.render(ui.column({
+  desktopWidget.render(theme.cardShell({
     width = 316,
     height = 116,
     paddingH = 14,
     paddingV = 10,
     gap = 7,
-    radius = 6,
-    fill = "surface/0.86",
-    border = "outline_variant/0.58",
-    borderWidth = 1,
     justify = "space_between",
   }, {
-    headerRow(up),
-    ui.row({
-      height = 1,
-      fill = "outline_variant/0.38",
-    }, {}),
+    theme.headerRow("FIG. 04", "// SESSION", up),
+    theme.divider(),
     identityRow(now.hour),
     actionStrip(),
   }))
