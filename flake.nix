@@ -110,6 +110,7 @@
         local.overlay
         inputs.magpie-releases.overlays.default
         inputs.pi.overlays.default
+        inputs.alma-nix.overlays.default
       ];
 
       pkgs = import nixpkgs {

@@ -57,6 +57,19 @@ in
     touch $out
   '';
 
+  scripts-tests =
+    pkgs.runCommandLocal "check-scripts-tests"
+      {
+        nativeBuildInputs = [
+          pkgs.jq
+          pkgs.perl
+        ];
+      }
+      ''
+        bash ${self}/checks/scripts-tests.sh ${self}
+        touch $out
+      '';
+
   pkg-invariants = import ./pkg-invariants.nix {
     inherit
       self
