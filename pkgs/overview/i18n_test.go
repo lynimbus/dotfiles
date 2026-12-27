@@ -54,7 +54,13 @@ func TestI18nCompleteness(t *testing.T) {
 
 func TestNoRawSettingKeysAndDescriptionsComplete(t *testing.T) {
 	app := mustTestApp(t)
-	rawKeyRe := regexp.MustCompile(`^[a-z]+(\.[a-z-]+)+$`)
+	rawKeyRe := regexp.MustCompile(`^[a-z][a-zA-Z0-9-]*(\.[a-zA-Z0-9-]+)+$`)
+
+	requiredGitKeys := []string{
+		"git.diff.colorMoved",
+		"git.init.defaultBranch",
+		"git.push.autoSetupRemote",
+	}
 
 	for _, code := range []string{"zh", "en"} {
 		app.setLocale(code)
@@ -62,6 +68,7 @@ func TestNoRawSettingKeysAndDescriptionsComplete(t *testing.T) {
 		if len(panels) < 14 {
 			t.Fatalf("locale %s: expected at least 14 settings panels, got %d", code, len(panels))
 		}
+		seenGitKeys := make(map[string]string)
 		for _, pan := range panels {
 			if rawKeyRe.MatchString(app.ts(pan.Key)) {
 				t.Errorf("locale %s: raw panel title key %q", code, pan.Key)
@@ -71,6 +78,15 @@ func TestNoRawSettingKeysAndDescriptionsComplete(t *testing.T) {
 				if rawKeyRe.MatchString(label) {
 					t.Errorf("locale %s: raw setting key leaked: %q -> %q", code, row.Key, label)
 				}
+				seenGitKeys[row.Key] = label
+			}
+		}
+		for _, k := range requiredGitKeys {
+			label, ok := seenGitKeys[k]
+			if !ok {
+				t.Errorf("locale %s: expected setting row %q in filteredSettingsPanels", code, k)
+			} else if label == k {
+				t.Errorf("locale %s: setting %q was not translated", code, k)
 			}
 		}
 		for _, sec := range app.snap.Sections {
@@ -78,6 +94,70 @@ func TestNoRawSettingKeysAndDescriptionsComplete(t *testing.T) {
 				if strings.TrimSpace(app.describe(pkg)) == "" {
 					t.Errorf("locale %s: blank description for %q", code, pkg.Pname)
 				}
+			}
+		}
+	}
+}
+
+func TestLocalizedTileStateBootloaderAndUnusedKeysRemoved(t *testing.T) {
+	app := mustTestApp(t)
+
+	// tile.state in zh must be localized Chinese, not English "state version".
+	if got := app.tr.T("zh", "tile.state", nil); got == "state version" || got == "tile.state" {
+		t.Fatalf("expected localized zh tile.state, got %q", got)
+	}
+
+	// core.bootloader renders localized strings for tokens and legacy values.
+	cases := []struct {
+		locale string
+		raw    string
+		want   string
+	}{
+		{"en", "systemd-boot-boot-counting", "systemd-boot (boot counting)"},
+		{"zh", "systemd-boot-boot-counting", "systemd-boot（启动计数）"},
+		{"en", "systemd-boot (boot counting)", "systemd-boot (boot counting)"},
+		{"zh", "systemd-boot (boot counting)", "systemd-boot（启动计数）"},
+		{"en", "systemd-boot", "systemd-boot"},
+		{"zh", "systemd-boot", "systemd-boot"},
+		{"en", "other", "other"},
+		{"zh", "other", "其他"},
+		{"zh", "custom-loader", "custom-loader"},
+	}
+	for _, tc := range cases {
+		app.setLocale(tc.locale)
+		if got := app.formatBootloader(tc.raw); got != tc.want {
+			t.Errorf("formatBootloader(%q, %q) = %q, want %q", tc.locale, tc.raw, got, tc.want)
+		}
+	}
+
+	// Verify 14 unused keys are removed from both en and zh packs.
+	removedUI := []string{
+		"nav.system",
+		"nav.overview",
+		"detail.version",
+		"detail.source",
+		"detail.copyVersion",
+		"detail.filterSection",
+	}
+	removedSettings := []string{
+		"git.diff",
+		"git.fetch",
+		"git.init",
+		"git.merge",
+		"git.pull",
+		"git.push",
+		"git.rerere",
+		"git.user",
+	}
+	for _, code := range []string{"en", "zh"} {
+		for _, k := range removedUI {
+			if _, ok := app.tr.flat[code][k]; ok {
+				t.Errorf("locale %s: unused UI key %q should be removed", code, k)
+			}
+		}
+		for _, k := range removedSettings {
+			if _, ok := app.tr.settings[code][k]; ok {
+				t.Errorf("locale %s: unused setting key %q should be removed", code, k)
 			}
 		}
 	}

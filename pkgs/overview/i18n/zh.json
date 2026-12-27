@@ -8,8 +8,6 @@
   },
   "nav": {
     "installed": "已安装",
-    "system": "系统",
-    "overview": "总览",
     "scenarios": "使用场景",
     "allSections": "全部场景",
     "settings": "设置"
@@ -28,6 +26,7 @@
     "themeDark": "深色"
   },
   "island": {
+    "label": "{host} 状态岛",
     "pkgs": "{count} 个软件",
     "filtered": "{shown} / {count}",
     "localRatio": "其中 {local} / {count} 个由本仓库自行构建",
@@ -41,18 +40,14 @@
     "close": "收起"
   },
   "detail": {
-    "version": "版本",
     "section": "场景",
     "module": "模块",
-    "source": "来源",
     "sourceLocal": "本仓库构建",
     "sourceNixpkgs": "nixpkgs",
     "license": "许可证",
     "homepage": "主页",
     "openHomepage": "打开主页",
     "copyName": "复制包名",
-    "copyVersion": "复制版本",
-    "filterSection": "查看此场景",
     "close": "好的"
   },
   "menu": {
@@ -69,7 +64,7 @@
     "packages": "软件包",
     "local": "本地构建",
     "nixpkgs": "nixpkgs 提交",
-    "state": "state version"
+    "state": "状态版本"
   },
   "sections": {
     "desktop": "桌面环境",
@@ -83,6 +78,11 @@
   },
   "wm": {
     "scrollable": "滚动平铺"
+  },
+  "bootloader": {
+    "systemd-boot-boot-counting": "systemd-boot（启动计数）",
+    "systemd-boot": "systemd-boot",
+    "other": "其他"
   },
   "card": {
     "thisRepo": "本仓库",
@@ -190,22 +190,17 @@
     "ghostty.window-decoration": "窗口装饰",
     "ghostty.window-padding-x": "水平内边距",
     "ghostty.window-padding-y": "垂直内边距",
-    "git.diff": "差异",
-    "git.fetch": "拉取",
-    "git.init": "初始化",
-    "git.merge": "合并",
-    "git.pull": "拉取合并",
-    "git.push": "推送",
-    "git.rerere": "冲突复用",
-    "git.user": "用户",
     "jujutsu.aliases": "别名",
     "jujutsu.git": "git",
     "jujutsu.revset-aliases": "revset 别名",
     "jujutsu.revsets": "revset",
     "jujutsu.ui": "界面",
+    "git.diff.colorMoved": "高亮移动的代码行",
     "git.fetch.prune": "拉取时清理远端分支",
+    "git.init.defaultBranch": "默认分支",
     "git.merge.conflictstyle": "冲突样式",
     "git.pull.rebase": "拉取时变基",
+    "git.push.autoSetupRemote": "推送时自动关联远端",
     "git.rerere.enabled": "冲突复用",
     "git.user.name": "用户名",
     "git.user.email": "邮箱",

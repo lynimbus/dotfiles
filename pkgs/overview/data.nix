@@ -244,10 +244,12 @@ in
     kernel = "${systemConfig.boot.kernelPackages.kernel.pname or "linux"} ${
       systemConfig.boot.kernelPackages.kernel.version or ""
     }";
+    # bootloader is a token, not a phrase: the app words it in whichever
+    # language is selected, so no English leaks into the data.
     bootloader =
       if systemConfig.boot.loader.systemd-boot.enable then
         if systemConfig.boot.loader.systemd-boot.bootCounting.enable then
-          "systemd-boot (boot counting)"
+          "systemd-boot-boot-counting"
         else
           "systemd-boot"
       else

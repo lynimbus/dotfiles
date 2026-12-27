@@ -3,8 +3,10 @@ package main
 import (
 	"math"
 	"time"
+	"unicode"
 
 	"github.com/egoist/mygo/ui"
+	"golang.org/x/text/width"
 )
 
 // islandShape describes real layout dimensions (never scale) for CaramelIsland.
@@ -369,6 +371,54 @@ func (is *CaramelIsland) ContentAlpha() float32 {
 	return float32(is.inA)
 }
 
+// displayWidth returns the East Asian display width of s in narrow glyph
+// units, counting wide/fullwidth runes (such as CJK ideographs) as 2,
+// non-spacing combining marks as 0, and other runes as 1.
+func displayWidth(s string) int {
+	w := 0
+	for _, r := range s {
+		if unicode.Is(unicode.Mn, r) {
+			continue
+		}
+		switch width.LookupRune(r).Kind() {
+		case width.EastAsianWide, width.EastAsianFullwidth:
+			w += 2
+		default:
+			w++
+		}
+	}
+	return w
+}
+
+func clampIslandWidth(w, minW, maxW, winW float64) float64 {
+	if winW > 0 {
+		avail := winW - 32
+		if avail < maxW {
+			maxW = avail
+		}
+		if maxW < minW {
+			minW = maxW
+		}
+	}
+	if maxW < 60 {
+		maxW = 60
+	}
+	if minW < 60 {
+		minW = 60
+	}
+	return math.Max(minW, math.Min(maxW, w))
+}
+
+func islandIdleWidth(pillText, pillRight string, winW float64) float64 {
+	units := displayWidth(pillText) + displayWidth(pillRight)
+	return clampIslandWidth(float64(units)*8+78, 184, 340, winW)
+}
+
+func islandFlashWidth(text string, winW float64) float64 {
+	units := displayWidth(text)
+	return clampIslandWidth(float64(units)*9+76, 190, 420, winW)
+}
+
 func (is *CaramelIsland) Flash(c *ui.Context, text string, dur time.Duration, reduceMotion bool) {
 	now := c.Now()
 	is.noticeText = text
@@ -376,7 +426,10 @@ func (is *CaramelIsland) Flash(c *ui.Context, text string, dur time.Duration, re
 	if !is.expanded {
 		scale := float64(normalizeTextScale(c.Preferences().TextScale))
 		winW, _ := c.Size()
-		w := islandNoticeWidth(text, scale, winW)
+		w := math.Max(islandNoticeWidth(text, scale, winW), islandFlashWidth(text, float64(winW)))
+		if maxW := float64(winW) - 32; maxW > 0 && w > maxW {
+			w = maxW
+		}
 		is.To(islandShape{W: w, H: islandCompactHeight(scale), R: islandCompactRadius(scale)}, false, reduceMotion, now)
 	}
 	c.After(dur + 40*time.Millisecond)
