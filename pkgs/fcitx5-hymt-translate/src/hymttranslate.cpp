@@ -16,6 +16,7 @@
 #include <fcitx/userinterface.h>
 #include <fcitx/userinterfacemanager.h>
 
+#include <chrono>
 #include <ctime>
 #include <utility>
 
@@ -159,6 +160,9 @@ hymt::RequestConfig HyMtTranslateEngine::currentRequestConfig() const {
     req.endpoint = config_.endpoint.value();
     req.model = config_.model.value();
     req.targetLanguage = currentTargetLanguage();
+    req.apiKey = hymt::resolveApiKey(config_.apiKey.value(),
+                                     config_.apiKeyEnvVar.value());
+    req.stream = config_.stream.value();
     req.connectTimeoutMs = static_cast<long>(config_.connectTimeoutMs.value());
     req.timeoutMs = static_cast<long>(config_.timeoutMs.value());
     return req;
@@ -466,7 +470,44 @@ void HyMtTranslateEngine::workerLoop() {
                    generation != scheduler_.latestGeneration();
         };
 
-        auto result = http.translate(task->reqCfg, task->source, shouldCancel);
+        constexpr auto kPartialThrottle = std::chrono::milliseconds(50);
+        bool hasDispatchedPartial = false;
+        auto lastPartialDispatch = std::chrono::steady_clock::now();
+
+        const auto onPartial = [this, &shouldCancel, &task,
+                                &hasDispatchedPartial, &lastPartialDispatch,
+                                kPartialThrottle](std::string_view partial) {
+            if (shouldCancel()) {
+                return;
+            }
+            const std::string display = hymt::trimWhitespace(partial);
+            if (display.empty()) {
+                return;
+            }
+            const auto nowTp = std::chrono::steady_clock::now();
+            if (hasDispatchedPartial &&
+                (nowTp - lastPartialDispatch) < kPartialThrottle) {
+                return;
+            }
+            hasDispatchedPartial = true;
+            lastPartialDispatch = nowTp;
+
+            auto aliveFlag = alive_;
+            instance_->eventDispatcher().scheduleWithContext(
+                task->icRef,
+                [this, aliveFlag = std::move(aliveFlag), gen = task->generation,
+                 icRef = task->icRef, source = task->source,
+                 partialText = display]() mutable {
+                    if (!aliveFlag->load(std::memory_order_acquire)) {
+                        return;
+                    }
+                    handleTranslationPartial(gen, std::move(icRef), source,
+                                             partialText);
+                });
+        };
+
+        auto result = http.translate(task->reqCfg, task->source, shouldCancel,
+                                     onPartial);
 
         std::optional<TaskScheduler::Task> completed;
         {
@@ -518,6 +559,30 @@ void HyMtTranslateEngine::enqueueTranslation(InputContext *ic,
     }
 }
 
+void HyMtTranslateEngine::handleTranslationPartial(
+    uint64_t generation, TrackableObjectReference<InputContext> icRef,
+    const std::string &source, const std::string &partial) {
+    InputContext *ic = icRef.get();
+    if (!ic || !ic->hasFocus()) {
+        return;
+    }
+    if (generation != scheduler_.latestGeneration()) {
+        return;
+    }
+    auto *state = ic->propertyFor(&stateFactory_);
+    if (!state) {
+        return;
+    }
+    if (!autoTranslateActive_ && state->panel.pendingCommitSource != source) {
+        return;
+    }
+    if (combinedSource(state, ic) != source) {
+        return;
+    }
+    state->panel.setPreviewResult(source, partial);
+    applyPanelState(ic, state, true);
+}
+
 void HyMtTranslateEngine::handleTranslationDone(
     uint64_t generation, TrackableObjectReference<InputContext> icRef,
     const std::string &source, const std::string &targetLanguage,
@@ -527,9 +592,9 @@ void HyMtTranslateEngine::handleTranslationDone(
         return;
     }
 
-    if (result.ok) {
+    if (result.ok && !result.cancelled) {
         cache_.put(hymt::makeCacheKey(targetLanguage, source), result.text);
-    } else {
+    } else if (!result.ok) {
         FCITX_WARN() << "Hy-MT2 translation failed: " << result.error;
     }
 
@@ -541,6 +606,8 @@ void HyMtTranslateEngine::handleTranslationDone(
         return;
     }
 
+    const bool authFailed =
+        (result.httpStatus == 401 || result.httpStatus == 403);
     auto *state = ic->propertyFor(&stateFactory_);
     if (commitOnDone) {
         if (!state || state->panel.pendingCommitSource != source) {
@@ -552,7 +619,8 @@ void HyMtTranslateEngine::handleTranslationDone(
         } else {
             const bool hasBuffer = !state->panel.sentenceBuffer.empty();
             const std::string errText =
-                hymt::formatCommitError(result, hasBuffer);
+                authFailed ? "(auth failed)"
+                           : hymt::formatCommitError(result, hasBuffer);
             state->panel.setCommitFailure(errText);
             updatePanelDisplay(ic, state->panel.sentenceBuffer, errText,
                                state->panel.shouldShowBufferHints(), true);
@@ -572,7 +640,10 @@ void HyMtTranslateEngine::handleTranslationDone(
 
     const bool hasBuffer = state && !state->panel.sentenceBuffer.empty();
     const std::string nextStatus =
-        result.ok ? result.text : hymt::formatPreviewError(result, hasBuffer);
+        result.ok
+            ? result.text
+            : (authFailed ? "(auth failed)"
+                          : hymt::formatPreviewError(result, hasBuffer));
     if (state) {
         state->panel.setPreviewResult(source, nextStatus);
         applyPanelState(ic, state, true);

@@ -34,6 +34,8 @@ struct RequestConfig {
     std::string endpoint = "http://127.0.0.1:11435/v1/chat/completions";
     std::string model = "hy-mt2-1.8b";
     std::string targetLanguage = "English";
+    std::string apiKey;
+    bool stream = false;
     long connectTimeoutMs = 1000;
     long timeoutMs = 5000;
 };
@@ -56,6 +58,10 @@ std::string_view nextTargetLanguageId(std::string_view current);
 /// Build a target-language-scoped cache key for a source string.
 std::string makeCacheKey(std::string_view targetLanguage,
                          std::string_view sourceText);
+
+/// Resolve Bearer API key from explicit config first, then environment variable.
+std::string resolveApiKey(std::string_view apiKey,
+                          std::string_view apiKeyEnvVar);
 
 /// Return true if UTF-8 input contains at least one CJK ideograph.
 bool containsChinese(std::string_view text);
@@ -190,7 +196,9 @@ public:
             activeTask_->source == source &&
             activeTask_->reqCfg.endpoint == reqCfg.endpoint &&
             activeTask_->reqCfg.model == reqCfg.model &&
-            activeTask_->reqCfg.targetLanguage == reqCfg.targetLanguage) {
+            activeTask_->reqCfg.targetLanguage == reqCfg.targetLanguage &&
+            activeTask_->reqCfg.stream == reqCfg.stream &&
+            activeTask_->reqCfg.apiKey == reqCfg.apiKey) {
             activeTask_->commitOnDone = true;
             activeIsCommit_.store(true, std::memory_order_release);
             activeTask_->icRef = std::move(icRef);
@@ -273,9 +281,12 @@ public:
     HttpTranslator(const HttpTranslator &) = delete;
     HttpTranslator &operator=(const HttpTranslator &) = delete;
 
+    using PartialCallback = std::function<void(std::string_view)>;
+
     TranslationResult translate(const RequestConfig &cfg,
                                 std::string_view sourceText,
-                                std::function<bool()> shouldCancel = {});
+                                std::function<bool()> shouldCancel = {},
+                                PartialCallback onPartial = {});
 
 private:
     void *curl_ = nullptr;

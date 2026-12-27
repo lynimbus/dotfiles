@@ -42,6 +42,15 @@ FCITX_CONFIGURATION(
     Option<TargetLanguage> targetLanguage{
         this, "TargetLanguage", "Target translation language",
         TargetLanguage::English};
+    Option<std::string> apiKey{
+        this, "ApiKey", "API key for Bearer authentication (optional)", ""};
+    Option<std::string> apiKeyEnvVar{
+        this, "ApiKeyEnvVar",
+        "Environment variable name containing API key (used when ApiKey is empty)",
+        ""};
+    Option<bool> stream{
+        this, "Stream",
+        "Stream partial translations via Server-Sent Events (SSE)", true};
     Option<bool> autoTranslate{
         this, "AutoTranslate", "Start with live sentence translation enabled",
         false};
@@ -115,6 +124,10 @@ private:
     void workerLoop();
     void enqueueTranslation(InputContext *ic, const std::string &source,
                             bool commitOnDone);
+    void handleTranslationPartial(uint64_t generation,
+                                  TrackableObjectReference<InputContext> icRef,
+                                  const std::string &source,
+                                  const std::string &partial);
     void handleTranslationDone(uint64_t generation,
                                TrackableObjectReference<InputContext> icRef,
                                const std::string &source,
