@@ -8,20 +8,22 @@
   mkFailureCheck =
     name: sections:
     let
-      firstFailed = lib.findFirst (section: section.failures != [ ]) null sections;
+      failedSections = builtins.filter (section: section.failures != [ ]) sections;
+      formatSection =
+        section:
+        let
+          indent = section.indent or "";
+          formattedLines = map (failure: "${indent}${failure}") section.failures;
+        in
+        lib.concatStringsSep "\n" ([ section.header ] ++ formattedLines);
     in
     pkgs.runCommandLocal name { } (
-      if firstFailed == null then
+      if failedSections == [ ] then
         "touch $out"
       else
-        let
-          indent = firstFailed.indent or "";
-          formattedLines = map (failure: "${indent}${failure}") firstFailed.failures;
-        in
         ''
           cat >&2 <<'EOF'
-          ${firstFailed.header}
-          ${lib.concatStringsSep "\n" formattedLines}
+          ${lib.concatStringsSep "\n\n" (map formatSection failedSections)}
           EOF
           exit 1
         ''

@@ -11,26 +11,46 @@ let
   # A generation that reaches boot-complete.target gets marked good and its
   # boot counter removed. Everything in this file exists to make that depend on
   # the machine actually being usable.
-  check = pkgs.writeShellScript "boot-complete-check" ''
-    set -u
+  check = pkgs.writeShellApplication {
+    name = "boot-complete-check";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.systemd
+    ];
+    text = ''
+      # Wait for a DRM GPU device and the greetd display manager before marking
+      # this generation good; greetd runs Noctalia Greeter on tty1.
+      for _ in $(seq 60); do
+        if ls /dev/dri/card* > /dev/null 2>&1 \
+          && systemctl is-active --quiet greetd.service
+        then
+          exit 0
+        fi
 
-    # Wait for a DRM GPU device and the greetd display manager before marking
-    # this generation good; greetd runs Noctalia Greeter on tty1.
-    for _ in $(seq 60); do
-      if ls /dev/dri/card* > /dev/null 2>&1 \
-        && [ "$(${pkgs.systemd}/bin/systemctl is-active greetd.service)" = active ]
-      then
-        exit 0
-      fi
+        sleep 1
+      done
 
-      sleep 1
-    done
+      echo "boot-complete check failed: no DRM card or greetd is not active" >&2
+      ls -l /dev/dri >&2 || true
+      systemctl status greetd.service --no-pager >&2 || true
+      exit 1
+    '';
+  };
 
-    echo "boot-complete check failed: no DRM card or greetd is not active" >&2
-    ls -l /dev/dri >&2 || true
-    ${pkgs.systemd}/bin/systemctl status greetd.service --no-pager >&2 || true
-    exit 1
-  '';
+  blessBootCondition = pkgs.writeShellApplication {
+    name = "bless-boot-condition";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.gnused
+    ];
+    text = ''
+      countPath=/sys/firmware/efi/efivars/LoaderBootCountPath-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
+      [ -r "$countPath" ] || exit 1
+      # Four bytes of EFI attributes, then a NUL-terminated path with `\'.
+      entry=$(tail -c +5 "$countPath" | tr -d '\0' | sed 's|\\|/|g')
+      [ -e "${config.boot.loader.efi.efiSysMountPoint}$entry" ]
+    '';
+  };
 in
 {
   config = lib.mkIf cfg {
@@ -55,7 +75,7 @@ in
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
-        ExecStart = check;
+        ExecStart = "${lib.getExe check}";
         TimeoutStartSec = "90s";
       };
     };
@@ -68,13 +88,6 @@ in
     # switch-to-configuration turns any failed unit into a failed switch. Skip
     # when the counter file is gone: there is nothing left to bless.
     systemd.services.systemd-bless-boot.serviceConfig.ExecCondition =
-      pkgs.writeShellScript "bless-boot-condition" ''
-        set -eu
-        countPath=/sys/firmware/efi/efivars/LoaderBootCountPath-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
-        [ -r "$countPath" ] || exit 1
-        # Four bytes of EFI attributes, then a NUL-terminated path with `\'.
-        entry=$(tail -c +5 "$countPath" | tr -d '\0' | sed 's|\\|/|g')
-        [ -e "${config.boot.loader.efi.efiSysMountPoint}$entry" ]
-      '';
+      "${lib.getExe blessBootCondition}";
   };
 }
