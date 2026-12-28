@@ -83,12 +83,12 @@
     "rnnoise": true
   },
   "meta": {
-    "homeManagerRev": "b6cc56a",
+    "homeManagerRev": "3162f22",
     "hostname": "nixos",
     "localCount": 16,
-    "nixpkgsFullRev": "cdaea047fcab9e534ffff5011e32872ec500665d",
-    "nixpkgsRev": "cdaea04",
-    "packageCount": 121,
+    "nixpkgsFullRev": "08188e72276848880a783b2a36619fe3766f3173",
+    "nixpkgsRev": "08188e7",
+    "packageCount": 122,
     "stateVersion": "26.05",
     "system": "x86_64-linux"
   },
@@ -268,7 +268,7 @@
           "description": "A sleek, customizable desktop shell crafted for Wayland.",
           "desktopId": "dev.noctalia.Noctalia.desktop",
           "homepage": "https://github.com/noctalia-dev/noctalia",
-          "icon": "/nix/store/p70sv6a1ccacdwy1j2dn7wj7j5m2db55-noctalia-5.8.0/share/icons/hicolor/scalable/apps/noctalia.svg",
+          "icon": "/nix/store/c43vjki4kz1ypq1blvzr4f54asclm6c3-noctalia-5.8.0/share/icons/hicolor/scalable/apps/noctalia.svg",
           "license": [
             "mit"
           ],
@@ -287,7 +287,7 @@
           "description": "Luciole, a native Wayland file manager using Noctalia rendering and controls (in development)",
           "desktopId": "dev.noctalia.luciole.desktop",
           "homepage": "https://github.com/noctalia-dev/luciole",
-          "icon": "/nix/store/akcslmld8djxgglj1w8pa9d41g31ii86-luciole-1.3.0/share/icons/hicolor/scalable/apps/dev.noctalia.luciole.svg",
+          "icon": "/nix/store/2vjndkqqxh4r1ryd81ghjkr77s7q0yrn-luciole-1.3.0/share/icons/hicolor/scalable/apps/dev.noctalia.luciole.svg",
           "license": [
             "mit"
           ],
@@ -325,7 +325,7 @@
           "description": "Core component for zathura PDF viewer",
           "desktopId": "org.pwmt.zathura.desktop",
           "homepage": "https://pwmt.org/projects/zathura",
-          "icon": "/nix/store/k735ibgxzzj4v0s99ckfh0f8xx29mk7w-zathura-with-plugins-2026.10.23/share/icons/hicolor/256x256/apps/org.pwmt.zathura.png",
+          "icon": "/nix/store/n7dh1w5jdavj8mvlvk30jnq13fmny9ki-zathura-with-plugins-2026.10.23/share/icons/hicolor/256x256/apps/org.pwmt.zathura.png",
           "license": [
             "zlib"
           ],
@@ -503,7 +503,7 @@
           "description": "Fork of Firefox, focused on privacy, security and freedom",
           "desktopId": "librewolf.desktop",
           "homepage": "https://librewolf.net/",
-          "icon": "/nix/store/139akq4mmqxmmxl7jykym6glqcw2hld5-librewolf-162.0.1-1/share/icons/hicolor/128x128/apps/librewolf.png",
+          "icon": "/nix/store/iicbzqr5vvv57hkgryd57gczvsrmgm50-librewolf-162.0.1-1/share/icons/hicolor/128x128/apps/librewolf.png",
           "license": [
             "mpl20"
           ],
@@ -522,7 +522,7 @@
           "description": "Open source web browser from Google, with dependencies on Google web services removed",
           "desktopId": "chromium-browser.desktop",
           "homepage": "https://github.com/ungoogled-software/ungoogled-chromium",
-          "icon": "/nix/store/cjq0h1l173pv7kd8p48ddgbr7gjsg8z7-ungoogled-chromium-159.0.8154.112/share/icons/hicolor/256x256/apps/chromium.png",
+          "icon": "/nix/store/17ridb7fnmwxv23b7cgmyg7cn9iq0s9q-ungoogled-chromium-159.0.8154.112/share/icons/hicolor/256x256/apps/chromium.png",
           "license": [
             "bsd3"
           ],
@@ -542,7 +542,7 @@
           "description": "AI agent-ready Chromium browser for parallel human and agent workflows",
           "desktopId": "browserclaw.desktop",
           "homepage": "https://www.browseros.com/",
-          "icon": "/nix/store/xlgchdykwbw77a6l9y36ry6in0rjbgcc-browseros-neo-0.52.1.1/share/icons/hicolor/256x256/apps/browserclaw.png",
+          "icon": "/nix/store/268hi2wz08x5zldxnjsiwdasvv9cnn38-browseros-neo-0.52.1.1/share/icons/hicolor/256x256/apps/browserclaw.png",
           "license": [
             "agpl3Only"
           ],
@@ -561,7 +561,7 @@
           "description": "Desktop Telegram client with good customization and Ghost mode",
           "desktopId": "com.ayugram.desktop.desktop",
           "homepage": "https://github.com/AyuGram/AyuGramDesktop",
-          "icon": "/nix/store/isgrivz5rsp3zlsy8b1yz60wfz64r581-ayugram-desktop-7.2.9/share/icons/hicolor/256x256/apps/com.ayugram.desktop.png",
+          "icon": "/nix/store/b6jbi8wdlif102klvw4jnss0gcw0v85a-ayugram-desktop-7.2.9/share/icons/hicolor/256x256/apps/com.ayugram.desktop.png",
           "license": [
             "gpl3Only"
           ],
@@ -580,7 +580,7 @@
           "description": "Messaging app",
           "desktopId": "com.tencent.wechat.desktop",
           "homepage": "https://weixin.qq.com/",
-          "icon": "/nix/store/lxrrm2i3k1anfjbc66gdj07bz4ljhk8r-wechat-uos-4.1.1.7/share/icons/hicolor/256x256/apps/com.tencent.wechat.png",
+          "icon": "/nix/store/sq9an4f1bsdys5kjb1ifzx0qm04j9045-wechat-uos-4.1.1.7/share/icons/hicolor/256x256/apps/com.tencent.wechat.png",
           "license": [
             "unfree"
           ],
@@ -599,7 +599,7 @@
           "description": "Archive manager for the GNOME desktop environment",
           "desktopId": "org.gnome.FileRoller.desktop",
           "homepage": "https://gitlab.gnome.org/GNOME/file-roller",
-          "icon": "/nix/store/6bvv9wi7688b32fb08a9x7nmn2hj5i97-file-roller-44.7/share/icons/hicolor/scalable/apps/org.gnome.FileRoller.Devel.svg",
+          "icon": "/nix/store/3dzd4cv8vdfnhpan4hw4j26nsnpcb9ws-file-roller-44.7/share/icons/hicolor/scalable/apps/org.gnome.FileRoller.Devel.svg",
           "license": [
             "gpl2Plus"
           ],
@@ -637,7 +637,7 @@
           "description": "Virtual / remote desktop infrastructure for everyone! Open source TeamViewer / Citrix alternative",
           "desktopId": "rustdesk.desktop",
           "homepage": "https://rustdesk.com",
-          "icon": "/nix/store/s69vlxpgsi8yv293knvpgrk6ahv6s6li-rustdesk-1.5.5/share/icons/hicolor/256x256/apps/rustdesk.png",
+          "icon": "/nix/store/65rg59w6mrd4hfl3qpis954zvj3x5gm2-rustdesk-1.5.5/share/icons/hicolor/256x256/apps/rustdesk.png",
           "license": [
             "agpl3Only"
           ],
@@ -656,7 +656,7 @@
           "description": "Native MyGo desktop app that inspects what this NixOS flake installs and configures",
           "desktopId": "overview.desktop",
           "homepage": null,
-          "icon": "/nix/store/hk9rlidhwbq6f96krkym3cwj66k6gya8-overview-0.1.0/share/icons/hicolor/scalable/apps/overview.svg",
+          "icon": "/nix/store/53yyj38a6dckxfjflxnyk0281z4vplhh-overview-0.1.0/share/icons/hicolor/scalable/apps/overview.svg",
           "license": [
             "mit"
           ],
@@ -675,7 +675,7 @@
           "description": "Electron shell for the OOPZ voice chat web client",
           "desktopId": "oopz.desktop",
           "homepage": "https://web.oopz.cn/",
-          "icon": "/nix/store/31fqscdj03293xw1vdsmpknl2vmsgiw6-oopz-2.0.1/share/icons/hicolor/256x256/apps/oopz.png",
+          "icon": "/nix/store/zag8vp792r5rnzlrxf6bc8lbn92czs4v-oopz-2.0.1/share/icons/hicolor/256x256/apps/oopz.png",
           "license": [
             "mit"
           ],
@@ -758,7 +758,7 @@
           "description": "Fast, native, feature-rich terminal emulator pushing modern features",
           "desktopId": "com.mitchellh.ghostty.desktop",
           "homepage": "https://ghostty.org/",
-          "icon": "/nix/store/qli74zsr3qjr0p66b090m63c032lj57g-ghostty-1.4.0/share/icons/hicolor/256x256/apps/com.mitchellh.ghostty.png",
+          "icon": "/nix/store/dhidz31fs8hs0l7ags6414h0yb0gzmx4-ghostty-1.4.0/share/icons/hicolor/256x256/apps/com.mitchellh.ghostty.png",
           "license": [
             "mit"
           ],
@@ -1342,7 +1342,7 @@
           "description": null,
           "desktopId": "Helix.desktop",
           "homepage": null,
-          "icon": "/nix/store/ii76hz57f21q11ahwb31rxig6y17ar2c-helix-wrapped-25.07.1/share/icons/hicolor/256x256/apps/helix.png",
+          "icon": "/nix/store/h65ij1c18hanjzil59lyba32gnngc1ys-helix-wrapped-25.07.1/share/icons/hicolor/256x256/apps/helix.png",
           "license": [],
           "local": false,
           "mainProgram": null,
@@ -1502,7 +1502,7 @@
           "description": "Code editor that draws its own UI on the GPU, with tabs, splits, plugins and a Vim mode",
           "desktopId": "mayoi.desktop",
           "homepage": "https://github.com/sorrycc/Mayoi",
-          "icon": "/nix/store/hb876ryixal5abyrzi42pnh8la9cn1x1-mayoi-0.23.12/share/icons/hicolor/256x256/apps/mayoi.png",
+          "icon": "/nix/store/axr2gxk64r4i6qniqmyyl1gs6pr1fv97-mayoi-0.23.12/share/icons/hicolor/256x256/apps/mayoi.png",
           "license": [
             "mit"
           ],
@@ -1906,7 +1906,7 @@
             "mygo"
           ],
           "section": "dev",
-          "version": "1.0.0-beta.16"
+          "version": "1.0.0-beta.17"
         },
         {
           "description": "High-level dynamically-typed programming language",
@@ -1920,7 +1920,7 @@
           "mainProgram": "python3.14",
           "module": "modules/dev/toolchains.nix",
           "pname": "python3",
-          "position": "pkgs/development/interpreters/python/cpython/default.nix:867",
+          "position": "pkgs/development/interpreters/python/cpython/default.nix:870",
           "programs": [
             "idle",
             "idle3",
@@ -2183,7 +2183,7 @@
           "description": "Agent harness and GUI client for Claude Code, Codex, Antigravity and pi",
           "desktopId": "alma.desktop",
           "homepage": "https://alma.now",
-          "icon": "/nix/store/q842j3amvl0yifrxfrb9jacgkiidzz8h-alma-0.4.3050/share/icons/hicolor/256x256/apps/alma.png",
+          "icon": "/nix/store/9v21sw71qxbjzrb3zdn1v8l3q46j8qb0-alma-0.4.3050/share/icons/hicolor/256x256/apps/alma.png",
           "license": [
             "mit"
           ],
@@ -2274,7 +2274,7 @@
           "description": "Desktop app for browsing and indexing local coding-agent history",
           "desktopId": "obelisk.desktop",
           "homepage": "https://github.com/tommy0103/obelisk",
-          "icon": "/nix/store/wkcgj9cvzhd3jjr3dgqlh09hyn229xn4-obelisk-app-0.2.5/share/icons/hicolor/scalable/apps/obelisk-app.svg",
+          "icon": "/nix/store/11shznx65ffn3zgbf96z6f222mz4z76j-obelisk-app-0.2.5/share/icons/hicolor/scalable/apps/obelisk-app.svg",
           "license": [
             "agpl3Only"
           ],
@@ -2312,7 +2312,7 @@
           "description": "Pick the model each AI coding agent on your machine uses",
           "desktopId": "magpie.desktop",
           "homepage": "https://usemagpie.ai/",
-          "icon": "/nix/store/fwwbzzp0qjjxniskz9ghh6zncxi0hh6d-magpie-0.1.7728/share/icons/hicolor/scalable/apps/magpie.svg",
+          "icon": "/nix/store/dy3ls7mryj7a8ci9vf6pg1qzsv9xffa6-magpie-0.1.7901/share/icons/hicolor/scalable/apps/magpie.svg",
           "license": [
             "mit"
           ],
@@ -2325,7 +2325,7 @@
             "magpie"
           ],
           "section": "ai",
-          "version": "0.1.7728"
+          "version": "0.1.7901"
         },
         {
           "description": "Run Claude Code in a Linux container with only the current project mounted",
@@ -2416,7 +2416,7 @@
           "description": "Self-hosted daemon and desktop app for AI coding agents",
           "desktopId": "paseo-desktop.desktop",
           "homepage": "https://github.com/getpaseo/paseo",
-          "icon": "/nix/store/2gpndrflbpapp647j0g8fwmbrjfz6n29-paseo-0.22.5-nightly.20261225.1/share/icons/hicolor/128x128/apps/Paseo.png",
+          "icon": "/nix/store/6p8xq8y8hz1nhglpksji3rsbr1cwcifr-paseo-0.22.5-nightly.20261227.1/share/icons/hicolor/128x128/apps/Paseo.png",
           "license": [
             "asl20"
           ],
@@ -2431,7 +2431,7 @@
             "paseo-server"
           ],
           "section": "ai",
-          "version": "0.22.5-nightly.20261225.1"
+          "version": "0.22.5-nightly.20261227.1"
         },
         {
           "description": "Google's terminal agent client for Antigravity",
@@ -2456,7 +2456,7 @@
           "description": "Desktop environment for managing multiple autonomous agents across independent projects",
           "desktopId": "antigravity-hub.desktop",
           "homepage": "https://antigravity.google",
-          "icon": "/nix/store/wi6f530vzkq53nn377hvxayk2s7lvm17-antigravity-hub-2.43.1/share/icons/hicolor/512x512/apps/antigravity.png",
+          "icon": "/nix/store/l9mkpy114jc54gwj0k4aj98p3183mzf9-antigravity-hub-2.43.1/share/icons/hicolor/512x512/apps/antigravity.png",
           "license": [
             "unfree"
           ],
@@ -2475,7 +2475,7 @@
           "description": "Native terminal for coding agents, whose sessions outlive the window",
           "desktopId": "kero.desktop",
           "homepage": "https://github.com/egoist/kero",
-          "icon": "/nix/store/dqsc13mb4n2fcr150kb695lk614q3n0s-kero-2.1.36/share/icons/hicolor/256x256/apps/kero.png",
+          "icon": "/nix/store/qi9kxgw48g996njibi13068lm2maa1j8-kero-2.1.36/share/icons/hicolor/256x256/apps/kero.png",
           "license": [
             "mit"
           ],
@@ -2500,7 +2500,7 @@
           "description": "Open Source gaming platform for GNU/Linux",
           "desktopId": "net.lutris.Lutris.desktop",
           "homepage": "https://lutris.net",
-          "icon": "/nix/store/rq5ijiik1d1fn1nk5h54kvmgzygp1kas-lutris-0.5.23/share/icons/hicolor/scalable/apps/net.lutris.Lutris.svg",
+          "icon": "/nix/store/a2qb86ihgpx9l3sr315zk9cxk98ral6h-lutris-0.5.23/share/icons/hicolor/scalable/apps/net.lutris.Lutris.svg",
           "license": [
             "gpl3Plus"
           ],
@@ -2514,6 +2514,25 @@
           ],
           "section": "gaming",
           "version": "0.5.23"
+        },
+        {
+          "description": "Prism Launcher fork aimed to provide a free way to play Minecraft",
+          "desktopId": "org.freesmlauncher.FreesmLauncher.desktop",
+          "homepage": "https://freesmlauncher.org/",
+          "icon": "/nix/store/n33fzrg48xv6ai0g3njyrc23i5q10zg1-freesmlauncher-8dc1f10/share/icons/hicolor/256x256/apps/org.freesmlauncher.FreesmLauncher.png",
+          "license": [
+            "gpl3Only"
+          ],
+          "local": false,
+          "mainProgram": "freesmlauncher",
+          "module": "modules/gaming/minecraft.nix",
+          "pname": "freesmlauncher",
+          "position": null,
+          "programs": [
+            "freesmlauncher"
+          ],
+          "section": "gaming",
+          "version": "8dc1f10"
         },
         {
           "description": "Vulkan and OpenGL overlay for monitoring FPS, temperatures, CPU/GPU load and more",
@@ -2602,7 +2621,7 @@
           "description": "Script to install DLLs needed to work around problems in Wine",
           "desktopId": "winetricks.desktop",
           "homepage": "https://github.com/Winetricks/winetricks",
-          "icon": "/nix/store/vjfva044lb1xhz6wg8qn8pzhzwjyv7in-winetricks-20260125/share/icons/hicolor/scalable/apps/winetricks.svg",
+          "icon": "/nix/store/11sncaxi7bq8aniw20jb1cjdy4xh7542-winetricks-20260125/share/icons/hicolor/scalable/apps/winetricks.svg",
           "license": [
             "lgpl21"
           ],
@@ -2976,7 +2995,7 @@
           "description": "General-purpose media player, fork of MPlayer and mplayer2",
           "desktopId": "mpv.desktop",
           "homepage": "https://mpv.io",
-          "icon": "/nix/store/84fir2dh7f1n78lxfsb020w07kn5q1hk-mpv-with-scripts-0.42.0/share/icons/hicolor/scalable/apps/mpv.svg",
+          "icon": "/nix/store/aln8a48zn8rpmni5jv1p7yay9qvg0j2z-mpv-with-scripts-0.42.0/share/icons/hicolor/scalable/apps/mpv.svg",
           "license": [
             "gpl2Plus",
             "lgpl21Plus"
@@ -2998,7 +3017,7 @@
           "description": "Open source video player built with Qt/QML and libmpv",
           "desktopId": "org.kde.haruna.desktop",
           "homepage": "https://invent.kde.org/multimedia/haruna",
-          "icon": "/nix/store/pa4isnv2amym8ryci55kjvdw39h7wfbi-haruna-1.9.0/share/icons/hicolor/256x256/apps/haruna.png",
+          "icon": "/nix/store/yiaxx351la3a7brk08n5gfv30fxmbafy-haruna-1.9.0/share/icons/hicolor/256x256/apps/haruna.png",
           "license": [
             "bsd3",
             "cc-by-40",
@@ -3042,7 +3061,7 @@
           "description": "Free and open source software for video recording and live streaming",
           "desktopId": "com.obsproject.Studio.desktop",
           "homepage": "https://obsproject.com",
-          "icon": "/nix/store/gf6fps61j2jhcz4crbamsavig410nfmz-obs-studio-33.0.3/share/icons/hicolor/256x256/apps/com.obsproject.Studio.png",
+          "icon": "/nix/store/w4r27ml06wc6lsh418lmah7nras7g2fb-obs-studio-33.0.3/share/icons/hicolor/256x256/apps/com.obsproject.Studio.png",
           "license": [
             "gpl2Plus",
             "fraunhofer-fdk"
@@ -3064,7 +3083,7 @@
           "description": "Native music player for your own files and the streaming accounts you sign in to",
           "desktopId": "mygo-music.desktop",
           "homepage": "https://github.com/egoist/mygo-music",
-          "icon": "/nix/store/16fk7nb89w0dsmphlnjm783s20rxa2mj-mygo-music-0.1.27/share/icons/hicolor/256x256/apps/mygo-music.png",
+          "icon": "/nix/store/2ahanyvc54wdsvmggrdg9ia47gqilv5x-mygo-music-0.1.27/share/icons/hicolor/256x256/apps/mygo-music.png",
           "license": [
             "agpl3Only"
           ],
@@ -3183,7 +3202,7 @@
           "description": "Run Radmin VPN on Linux via Wine",
           "desktopId": "radmin-vpn.desktop",
           "homepage": "https://github.com/baptisterajaut/radmin-vpn-linux",
-          "icon": "/nix/store/7zdi8rrpv3var73bfjmcnw9nkjsr0cw8-radmin-vpn-linux-1.1.3/share/icons/hicolor/256x256/apps/radmin-vpn.png",
+          "icon": "/nix/store/p4g6qlprb12xgbsv4i40cmvlqcyjfa0w-radmin-vpn-linux-1.1.3/share/icons/hicolor/256x256/apps/radmin-vpn.png",
           "license": [
             "gpl3Only"
           ],
@@ -3262,5 +3281,5 @@
     "python": "3.14.11",
     "rust": "1.100.1"
   },
-  "total": 121
+  "total": 122
 }

@@ -72,6 +72,11 @@
       url = "github:tommy0103/obelisk";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    freesmlauncher = {
+      url = "github:FreesmTeam/FreesmLauncher/develop";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
@@ -111,6 +116,7 @@
         inputs.magpie-releases.overlays.default
         inputs.pi.overlays.default
         inputs.alma-nix.overlays.default
+        inputs.freesmlauncher.overlays.default
       ];
 
       pkgs = import nixpkgs {
