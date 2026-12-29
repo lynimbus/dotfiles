@@ -45,6 +45,12 @@ pre-commit:
 check:
     nix flake check
 
+# Run unified self-verification: formatter check and all flake checks
+# (includes repo-hygiene, pkg-invariants, nixos-eval, and overview-snapshot).
+verify:
+    nix fmt -- --ci
+    just check
+
 # Refresh the embedded fallback snapshot shipped inside the overview desktop app.
 # Write to a temp file first so nix eval (which builds overview to inspect its
 # outPath) never reads a half-truncated snapshot.json.

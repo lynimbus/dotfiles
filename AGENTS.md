@@ -1,6 +1,8 @@
 # Agent Instructions
 
-- Use `jj` (not bare `git`). Commit directly with Conventional Commits (`jj commit -m "<type>(<scope>): <summary>"`); never push unless asked.
-- Keep commits/PRs atomic: ablate redundant edits, split distinct concerns, and verify each (`just pre-commit`, `just check`).
-- Keep NixOS, Home Manager, and package configs minimal: do not duplicate upstream defaults, wrappers, or workarounds.
+See `PRODUCT.md`, `DESIGN.md`, `SECURITY.md`.
+
+- Use `jj` (not bare `git`), Conventional Commits (`<type>(<scope>): <summary>`); never push unless asked.
+- Keep edits atomic and minimal: do not duplicate upstream defaults, wrappers, or workarounds.
+- After edits, run `just verify` (covers `nix fmt -- --ci`, `just check`, and `repo-hygiene`). Do not run `just switch` or restart Alma.
 - Encode recurring rules in `flake.nix` `checks` rather than prose.
