@@ -8,9 +8,14 @@
 
     programs.agent-memory = {
       enable = true;
-      apiUrl = "http://127.0.0.1:3425/v1/chat/completions";
-      dreaming.model = "group/all";
-      recommender.model = "deepseek-flash";
+      dreaming = {
+        apiUrl = "http://127.0.0.1:3425/v1/chat/completions";
+        model = "group/all";
+      };
+      recommender = {
+        apiUrl = "http://127.0.0.1:3425/v1/systemone";
+        model = "gemini-decision-2";
+      };
       backup = {
         enable = true;
         repo = "git@github.com:lynimbus/backup.git";
