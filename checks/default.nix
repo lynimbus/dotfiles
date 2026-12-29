@@ -72,7 +72,7 @@ in
 
   gofmt = pkgs.runCommandLocal "check-gofmt" { nativeBuildInputs = [ pkgs.go ]; } ''
     cd ${self}
-    unformatted=$(find pkgs/overview -name '*.go' -print0 | xargs -0 gofmt -l)
+    unformatted=$(find pkgs/overview pkgs/xdg-desktop-portal-umbriel-inhibit -name '*.go' -print0 | xargs -0 gofmt -l)
     if [ -n "$unformatted" ]; then
       echo "Go files need gofmt:" >&2
       printf '%s\n' "$unformatted" >&2
@@ -136,4 +136,5 @@ in
 
   overview = pkgs.overview;
   fcitx5-hymt-translate = pkgs.fcitx5-hymt-translate;
+  xdg-desktop-portal-umbriel-inhibit = pkgs.xdg-desktop-portal-umbriel-inhibit;
 }

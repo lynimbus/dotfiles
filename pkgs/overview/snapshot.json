@@ -656,7 +656,7 @@
           "description": "Native MyGo desktop app that inspects what this NixOS flake installs and configures",
           "desktopId": "overview.desktop",
           "homepage": null,
-          "icon": "/nix/store/53yyj38a6dckxfjflxnyk0281z4vplhh-overview-0.1.0/share/icons/hicolor/scalable/apps/overview.svg",
+          "icon": "/nix/store/3myfiz10ywdid0zjf7499wdkh4f0ddpr-overview-0.1.0/share/icons/hicolor/scalable/apps/overview.svg",
           "license": [
             "mit"
           ],
@@ -2312,7 +2312,7 @@
           "description": "Pick the model each AI coding agent on your machine uses",
           "desktopId": "magpie.desktop",
           "homepage": "https://usemagpie.ai/",
-          "icon": "/nix/store/dy3ls7mryj7a8ci9vf6pg1qzsv9xffa6-magpie-0.1.7901/share/icons/hicolor/scalable/apps/magpie.svg",
+          "icon": "/nix/store/61s9jnbhzcz11f7nkcz8kgrn11f5r3hl-magpie-0.1.7918/share/icons/hicolor/scalable/apps/magpie.svg",
           "license": [
             "mit"
           ],
@@ -2325,7 +2325,7 @@
             "magpie"
           ],
           "section": "ai",
-          "version": "0.1.7901"
+          "version": "0.1.7918"
         },
         {
           "description": "Run Claude Code in a Linux container with only the current project mounted",

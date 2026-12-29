@@ -20,7 +20,11 @@ in
 
   xdg.portal = {
     xdgOpenUsePortal = true;
-    extraPortals = [ pkgs.xdg-desktop-portal-gtk ];
+    extraPortals = [
+      pkgs.xdg-desktop-portal-gtk
+      pkgs.xdg-desktop-portal-umbriel-inhibit
+    ];
+    config.umbriel."org.freedesktop.impl.portal.Inhibit" = "umbriel-inhibit;gtk";
   };
 
   systemd.user.services.xdg-desktop-portal = {
