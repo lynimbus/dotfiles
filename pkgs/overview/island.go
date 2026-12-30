@@ -111,7 +111,6 @@ type CaramelIsland struct {
 	noticePersistent bool
 	noticePaused     bool
 	noticeRemaining  time.Duration
-	lastNotice       string
 
 	// Thread-safe queue for async notices routed into the next Step(c) frame.
 	noticeMu      sync.Mutex
@@ -129,50 +128,24 @@ func islandCompactRadius(scale float64) float64 {
 	return islandCompactHeight(scale) * 0.5
 }
 
-func islandClampWidth(w float64, winWidth float32, margin float64) float64 {
-	if winWidth <= 0 {
-		return w
-	}
-	maxW := math.Max(120, float64(winWidth)-margin)
-	if w > maxW {
-		return maxW
-	}
-	return w
-}
-
-func islandCompactWidth(text string, scale float64, winWidth float32) float64 {
+func islandPillWidth(units int, unitPx, padPx, minW, maxW, scale float64, winW float32) float64 {
 	if scale <= 0 {
 		scale = 1
 	}
-	w := float64(len([]rune(text))*8+78) * scale
-	minW := 184 * scale
-	maxW := 290 * scale
-	if w < minW {
-		w = minW
-	}
-	if w > maxW {
-		w = maxW
-	}
-	return islandClampWidth(w, winWidth, 20)
+	w := (float64(units)*unitPx + padPx) * scale
+	return clampIslandWidth(w, minW*scale, maxW*scale, float64(winW))
 }
 
-func islandNoticeWidth(text string, scale float64, winWidth float32) float64 {
-	if scale <= 0 {
-		scale = 1
-	}
-	w := float64(len([]rune(text))*9+76) * scale
-	minW := 190 * scale
-	maxW := 340 * scale
-	if w < minW {
-		w = minW
-	}
-	if w > maxW {
-		w = maxW
-	}
-	return islandClampWidth(w, winWidth, 20)
+func islandIdleWidth(pillText, pillRight string, scale float64, winW float32) float64 {
+	units := displayWidth(pillText) + displayWidth(pillRight)
+	return islandPillWidth(units, 8, 78, 184, 340, scale, winW)
 }
 
-func islandExpandedShape(scale float64, winWidth, winHeight float32) islandShape {
+func islandNoticeWidth(text string, scale float64, winW float32) float64 {
+	return islandPillWidth(displayWidth(text), 9, 76, 190, 420, scale, winW)
+}
+
+func islandExpandedShape(scale float64, winWidth, winHeight float32, desiredH float64) islandShape {
 	if scale <= 0 {
 		scale = 1
 	}
@@ -193,7 +166,24 @@ func islandExpandedShape(scale float64, winWidth, winHeight float32) islandShape
 		}
 	}
 	r := math.Min(32*scale, h*0.5)
-	return islandShape{W: w, H: h, R: r}
+	goal := islandShape{W: w, H: h, R: r}
+	if desiredH > goal.H {
+		cw := math.Min(396, float64(winWidth-32))
+		if cw < 280 {
+			cw = 280
+		}
+		if winWidth > 40 && cw > float64(winWidth-20) {
+			cw = float64(winWidth - 20)
+		}
+		ch := math.Max(168, desiredH)
+		if winHeight > 200 {
+			if maxH := float64(winHeight - 32); ch > maxH {
+				ch = maxH
+			}
+		}
+		return islandShape{W: cw, H: ch, R: 32}
+	}
+	return goal
 }
 
 func newCaramelIsland() *CaramelIsland {
@@ -224,11 +214,11 @@ func (is *CaramelIsland) SyncScale(c *ui.Context, scale float32, winW, winH floa
 	is.textScale = s
 	is.bean.H = islandCompactHeight(s)
 	is.bean.R = islandCompactRadius(s)
-	is.bean.W = islandClampWidth(math.Max(184*s, is.bean.W*(s/oldScale)), winW, 20)
+	is.bean.W = clampIslandWidth(is.bean.W*(s/oldScale), 184*s, 340*s, float64(winW))
 
 	now := c.Now()
 	if is.expanded {
-		is.To(islandExpandedShape(s, winW, winH), true, true, now)
+		is.To(islandExpandedShape(s, winW, winH, 0), true, true, now)
 	} else if is.noticeText != "" {
 		w := islandNoticeWidth(is.noticeText, s, winW)
 		is.To(islandShape{W: w, H: is.bean.H, R: is.bean.R}, false, true, now)
@@ -446,53 +436,39 @@ func clampIslandWidth(w, minW, maxW, winW float64) float64 {
 	return math.Max(minW, math.Min(maxW, w))
 }
 
-func islandIdleWidth(pillText, pillRight string, winW float64) float64 {
-	units := displayWidth(pillText) + displayWidth(pillRight)
-	return clampIslandWidth(float64(units)*8+78, 184, 340, winW)
-}
-
-func islandFlashWidth(text string, winW float64) float64 {
-	units := displayWidth(text)
-	return clampIslandWidth(float64(units)*9+76, 190, 420, winW)
-}
-
 func (is *CaramelIsland) pillWidthForText(c *ui.Context, text string) float64 {
 	scale := float64(normalizeTextScale(c.Preferences().TextScale))
 	winW, _ := c.Size()
-	w := math.Max(islandNoticeWidth(text, scale, winW), islandFlashWidth(text, float64(winW)))
-	if maxW := float64(winW) - 32; maxW > 0 && w > maxW {
-		w = maxW
+	return islandNoticeWidth(text, scale, winW)
+}
+
+func (is *CaramelIsland) setNotice(c *ui.Context, text string, dur time.Duration, persistent, reduceMotion bool) {
+	now := c.Now()
+	is.noticeText = text
+	is.noticePersistent = persistent
+	is.noticePaused = false
+	if persistent {
+		is.noticeRemaining = 0
+		is.noticeUntil = time.Time{}
+	} else {
+		is.noticeRemaining = dur
+		is.noticeUntil = now.Add(dur)
 	}
-	return w
+	if !is.expanded {
+		scale := float64(normalizeTextScale(c.Preferences().TextScale))
+		is.To(islandShape{W: is.pillWidthForText(c, text), H: islandCompactHeight(scale), R: islandCompactRadius(scale)}, false, reduceMotion, now)
+	}
+	if !persistent {
+		c.After(dur + 40*time.Millisecond)
+	}
 }
 
 func (is *CaramelIsland) Flash(c *ui.Context, text string, dur time.Duration, reduceMotion bool) {
-	now := c.Now()
-	is.noticeText = text
-	is.lastNotice = text
-	is.noticePersistent = false
-	is.noticePaused = false
-	is.noticeRemaining = dur
-	is.noticeUntil = now.Add(dur)
-	if !is.expanded {
-		scale := float64(normalizeTextScale(c.Preferences().TextScale))
-		is.To(islandShape{W: is.pillWidthForText(c, text), H: islandCompactHeight(scale), R: islandCompactRadius(scale)}, false, reduceMotion, now)
-	}
-	c.After(dur + 40*time.Millisecond)
+	is.setNotice(c, text, dur, false, reduceMotion)
 }
 
 func (is *CaramelIsland) FlashPersistent(c *ui.Context, text string, reduceMotion bool) {
-	now := c.Now()
-	is.noticeText = text
-	is.lastNotice = text
-	is.noticePersistent = true
-	is.noticePaused = false
-	is.noticeRemaining = 0
-	is.noticeUntil = time.Time{}
-	if !is.expanded {
-		scale := float64(normalizeTextScale(c.Preferences().TextScale))
-		is.To(islandShape{W: is.pillWidthForText(c, text), H: islandCompactHeight(scale), R: islandCompactRadius(scale)}, false, reduceMotion, now)
-	}
+	is.setNotice(c, text, 0, true, reduceMotion)
 }
 
 // QueueFlash schedules a notice from an async goroutine to be applied via
@@ -563,31 +539,7 @@ func (is *CaramelIsland) DismissNotice(c *ui.Context) {
 	}
 }
 
-func clampExpandedIslandShape(winWidth, winHeight float32, desiredH float64) islandShape {
-	w := math.Min(396, float64(winWidth-32))
-	if w < 280 {
-		w = 280
-	}
-	if winWidth > 40 && w > float64(winWidth-20) {
-		w = float64(winWidth - 20)
-	}
-	h := desiredH
-	if h < 168 {
-		h = 168
-	}
-	if winHeight > 200 {
-		if maxH := float64(winHeight - 32); h > maxH {
-			h = maxH
-		}
-	}
-	return islandShape{W: w, H: h, R: 32}
-}
-
-func (is *CaramelIsland) Toggle(c *ui.Context, winWidth float32) {
-	is.ToggleWithSize(c, winWidth, 0, 168)
-}
-
-func (is *CaramelIsland) ToggleWithSize(c *ui.Context, winWidth, winHeight float32, desiredH float64) {
+func (is *CaramelIsland) ToggleWithSize(c *ui.Context, winWidth float32, desiredH float64) {
 	now := c.Now()
 	prefs := c.Preferences()
 	rm := prefs.ReduceMotion
@@ -596,11 +548,7 @@ func (is *CaramelIsland) ToggleWithSize(c *ui.Context, winWidth, winHeight float
 	if is.expanded {
 		is.To(is.bean, false, rm, now)
 	} else {
-		goal := islandExpandedShape(scale, winWidth, winH)
-		if desiredH > goal.H {
-			goal = clampExpandedIslandShape(winWidth, winH, desiredH)
-		}
-		is.To(goal, true, rm, now)
+		is.To(islandExpandedShape(scale, winWidth, winH, desiredH), true, rm, now)
 	}
 }
 
@@ -609,10 +557,7 @@ func (is *CaramelIsland) ResizeExpanded(c *ui.Context, winWidth, winHeight float
 		return
 	}
 	scale := float64(normalizeTextScale(c.Preferences().TextScale))
-	goal := islandExpandedShape(scale, winWidth, winHeight)
-	if desiredH > goal.H {
-		goal = clampExpandedIslandShape(winWidth, winHeight, desiredH)
-	}
+	goal := islandExpandedShape(scale, winWidth, winHeight, desiredH)
 	if math.Abs(goal.W-is.final.W) < 2 && math.Abs(goal.H-is.final.H) < 2 {
 		return
 	}
