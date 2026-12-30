@@ -19,8 +19,8 @@
 
 - NixOS's default firewall remains enabled with no broad wildcard TCP/UDP port openings.
 - The local `sing-box` proxy for Blackhole/Docker listens on `docker0` (`172.17.0.1:7890`). `networking.firewall.interfaces."docker0".allowedTCPPorts = [ 7890 ]` scopes access strictly to `docker0`, keeping port `7890` closed on Wi-Fi/LAN (`modules/ai/blackhole.nix`).
-- `iptables -t mangle PREROUTING` marks `172.17.0.0/16` with `0x2024/0x2027` (`modules/ai/blackhole.nix`) so Docker traffic bypasses `sing-box` TUN interception cleanly without relaxing host firewall policy.
-- `radminvpn0` is the only interface in `networking.firewall.trustedInterfaces` (`modules/network/radmin-vpn.nix`), left unmanaged by NetworkManager for peer VPN traffic.
+- `iptables -t mangle PREROUTING` marks `172.17.0.0/16` strictly on `-i docker0` with `0x2024/0x2027` (`modules/ai/blackhole.nix`) so Docker traffic bypasses `sing-box` TUN interception cleanly without letting other interfaces spoof the bypass mark.
+- `radminvpn0` is left unmanaged by NetworkManager and kept out of `networking.firewall.trustedInterfaces` (`modules/network/radmin-vpn.nix`, enforced by `checks/module-wiring.nix`); inbound peer ports must be explicitly allowlisted under `networking.firewall.interfaces."radminvpn0"`.
 
 ## Verification & CI Supply Chain
 

@@ -106,6 +106,16 @@ let
       self.formatter.${system}.drvPath != pkgs.nixfmt-tree.drvPath
     ) "flake.nix: formatter.${system} must reuse top-level pkgs.nixfmt-tree";
 
+  firewallCfg = nixosCfg.config.networking.firewall;
+  radminTrusted = builtins.elem "radminvpn0" firewallCfg.trustedInterfaces;
+  blackholeRule = "-i docker0 -s 172.17.0.0/16 -j MARK --set-xmark 0x2024/0x2027";
+  blackholeScoped = lib.hasInfix blackholeRule firewallCfg.extraCommands;
+  firewallFailures =
+    lib.optional radminTrusted
+      "modules/network/radmin-vpn.nix: radminvpn0 must not be in networking.firewall.trustedInterfaces"
+    ++ lib.optional (!blackholeScoped)
+      "modules/ai/blackhole.nix: networking.firewall.extraCommands must scope 0x2024/0x2027 to -i docker0";
+
   liveFilesForced = builtins.deepSeq (builtins.attrNames homeCfg.home.file) (
     builtins.deepSeq (builtins.attrNames homeCfg.xdg.configFile) (
       builtins.deepSeq (builtins.attrNames homeCfg.xdg.dataFile) true
@@ -113,6 +123,6 @@ let
   );
 in
 {
-  moduleFailures = wiringFailures ++ dupHomePkgFailures ++ sharedPkgsFailures;
+  moduleFailures = wiringFailures ++ dupHomePkgFailures ++ sharedPkgsFailures ++ firewallFailures;
   inherit liveFilesForced;
 }
