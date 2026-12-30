@@ -331,7 +331,7 @@
           "mainProgram": "zathura",
           "module": "modules/desktop/apps.nix",
           "pname": "zathura-with-plugins",
-          "position": "pkgs/applications/misc/zathura/wrapper.nix:62",
+          "position": "pkgs/applications/misc/zathura/wrapper.nix:64",
           "programs": [
             "zathura"
           ],
@@ -709,7 +709,7 @@
           "mainProgram": "yazi",
           "module": "modules/shell/yazi.nix",
           "pname": "yazi",
-          "position": "pkgs/by-name/ya/yazi/package.nix:99",
+          "position": "pkgs/by-name/ya/yazi/package.nix:100",
           "programs": [
             "yazi"
           ],
@@ -2196,7 +2196,7 @@
           "mainProgram": "lutris",
           "module": "modules/gaming/lutris.nix",
           "pname": "lutris",
-          "position": "pkgs/by-name/lu/lutris/package.nix:304",
+          "position": "pkgs/by-name/lu/lutris/package.nix:306",
           "programs": [
             "lutris"
           ],
@@ -2351,7 +2351,7 @@
           "mainProgram": "mpv",
           "module": "modules/media/video.nix",
           "pname": "mpv-with-scripts",
-          "position": "pkgs/by-name/mp/mpv/package.nix:174",
+          "position": "pkgs/by-name/mp/mpv/package.nix:177",
           "programs": [
             "mpv"
           ],
