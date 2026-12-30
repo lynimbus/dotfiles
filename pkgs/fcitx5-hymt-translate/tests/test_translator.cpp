@@ -620,6 +620,19 @@ void testTextHelpers() {
     assert(!containsChinese("hello world 123!"));
     assert(!containsChinese(""));
 
+    assert(!hasTranslatableText(""));
+    assert(!hasTranslatableText("   \t\n"));
+    assert(!hasTranslatableText("1234567890"));
+    assert(!hasTranslatableText("!@#$%^&*()_+-=[]{}|;':,.<>/?"));
+    assert(!hasTranslatableText("，。！？、；：（）"));
+    assert(hasTranslatableText("hello"));
+    assert(hasTranslatableText("café"));
+    assert(hasTranslatableText("你好"));
+    assert(hasTranslatableText("hello 123!"));
+    assert(hasTranslatableText("こんにちは"));
+    assert(hasTranslatableText("안녕하세요"));
+    assert(hasTranslatableText("Привет"));
+
     assert(shouldBufferCommit("", "a"));
     assert(shouldBufferCommit("", "Rust"));
     assert(shouldBufferCommit("", "你好"));
@@ -644,7 +657,7 @@ void testTextHelpers() {
 void testPromptAndJsonHelpers() {
     using namespace hymt;
 
-    assert(buildEnglishPrompt("你好") ==
+    assert(buildTranslationPrompt("你好") ==
            "Translate the following text into English. Note that you should "
            "only output the translated result without any additional "
            "explanation: 你好");
@@ -681,10 +694,12 @@ void testAuxFormatting() {
     assert(formatAuxWithPreview("Page 1", "Hello") == "Page 1\nEN: Hello");
     assert(formatAuxWithPreview("Page 1\nEN: Old", "") == "Page 1");
 
-    assert(formatAuxUpWithBuffer("", "今天天气") == "[ZH] 今天天气");
-    assert(formatAuxUpWithBuffer("[ZH] 今天", "今天天气") == "[ZH] 今天天气");
-    assert(formatAuxUpWithBuffer("jin tian", "今天") == "[ZH] 今天\njin tian");
-    assert(formatAuxUpWithBuffer("[ZH] 今天\njin tian", "") == "jin tian");
+    assert(formatAuxUpWithBuffer("", "今天天气") == "[SRC] 今天天气");
+    assert(formatAuxUpWithBuffer("[SRC] 今天", "今天天气") == "[SRC] 今天天气");
+    assert(formatAuxUpWithBuffer("jin tian", "今天") == "[SRC] 今天\njin tian");
+    assert(formatAuxUpWithBuffer("[SRC] 今天\njin tian", "") == "jin tian");
+    assert(formatAuxUpWithBuffer("", "Hello world") == "[SRC] Hello world");
+    assert(formatAuxUpWithBuffer("[SRC] Hello", "") == "");
 }
 
 void testTranslationCache() {
@@ -868,18 +883,42 @@ void testTargetLanguagesAndPrompts() {
     assert(ja.promptName == "Japanese");
     assert(!ja.usesSpaces);
 
+    const auto zh = resolveTargetLanguage("SimplifiedChinese");
+    assert(zh.id == "SimplifiedChinese");
+    assert(zh.code == "ZH");
+    assert(zh.promptName == "Simplified Chinese");
+    assert(!zh.usesSpaces);
+    assert(resolveTargetLanguage("ZH").id == "SimplifiedChinese");
+
+    const auto zhTw = resolveTargetLanguage("TraditionalChinese");
+    assert(zhTw.id == "TraditionalChinese");
+    assert(zhTw.code == "ZH-TW");
+    assert(zhTw.promptName == "Traditional Chinese");
+    assert(!zhTw.usesSpaces);
+    assert(resolveTargetLanguage("ZH-TW").id == "TraditionalChinese");
+
     const auto fallback = resolveTargetLanguage("unknown-lang");
     assert(fallback.id == "English");
     assert(fallback.code == "EN");
 
     assert(nextTargetLanguageId("English") == "Japanese");
     assert(nextTargetLanguageId("Japanese") == "Korean");
-    assert(nextTargetLanguageId("Russian") == "English");
+    assert(nextTargetLanguageId("Russian") == "SimplifiedChinese");
+    assert(nextTargetLanguageId("SimplifiedChinese") == "TraditionalChinese");
+    assert(nextTargetLanguageId("TraditionalChinese") == "English");
 
     assert(buildTranslationPrompt("你好", "Japanese") ==
            "Translate the following text into Japanese. Note that you should "
            "only output the translated result without any additional "
            "explanation: 你好");
+    assert(buildTranslationPrompt("Hello", "SimplifiedChinese") ==
+           "Translate the following text into Simplified Chinese. Note that "
+           "you should only output the translated result without any "
+           "additional explanation: Hello");
+    assert(buildTranslationPrompt("Hello", "TraditionalChinese") ==
+           "Translate the following text into Traditional Chinese. Note that "
+           "you should only output the translated result without any "
+           "additional explanation: Hello");
 
     RequestConfig jaCfg;
     jaCfg.targetLanguage = "Japanese";
@@ -889,11 +928,73 @@ void testTargetLanguagesAndPrompts() {
            buildTranslationPrompt("你好", "Japanese"));
 
     assert(makeCacheKey("English", "你好") != makeCacheKey("Japanese", "你好"));
+    assert(makeCacheKey("SimplifiedChinese", "Hello") !=
+           makeCacheKey("TraditionalChinese", "Hello"));
     TranslationCache cache(4);
     cache.put(makeCacheKey("English", "你好"), "Hello");
     cache.put(makeCacheKey("Japanese", "你好"), "こんにちは");
+    cache.put(makeCacheKey("SimplifiedChinese", "Hello"), "你好");
+    cache.put(makeCacheKey("TraditionalChinese", "Hello"), "你好（繁體）");
     assert(cache.get(makeCacheKey("English", "你好")) == "Hello");
     assert(cache.get(makeCacheKey("Japanese", "你好")) == "こんにちは");
+    assert(cache.get(makeCacheKey("SimplifiedChinese", "Hello")) == "你好");
+    assert(cache.get(makeCacheKey("TraditionalChinese", "Hello")) ==
+           "你好（繁體）");
+}
+
+void testEffectiveTargetRouting() {
+    using namespace hymt;
+
+    // Default bilingual setup: primary=English, second=SimplifiedChinese.
+    assert(resolveEffectiveTarget("今天天气真好", "English",
+                                  "SimplifiedChinese", true)
+               .id == "English");
+    // Mixed Chinese-English with CJK ideographs stays on English.
+    assert(resolveEffectiveTarget("使用 React 开发", "English",
+                                  "SimplifiedChinese", true)
+               .id == "English");
+    // Pure English routes to SimplifiedChinese (ZH, usesSpaces=false).
+    const auto enToZh = resolveEffectiveTarget("Hello world 123!", "English",
+                                               "SimplifiedChinese", true);
+    assert(enToZh.id == "SimplifiedChinese");
+    assert(enToZh.code == "ZH");
+    assert(!enToZh.usesSpaces);
+
+    // Reverse primary/second: primary=SimplifiedChinese, second=English.
+    assert(resolveEffectiveTarget("Hello world", "SimplifiedChinese", "English",
+                                  true)
+               .id == "SimplifiedChinese");
+    assert(
+        resolveEffectiveTarget("你好世界", "SimplifiedChinese", "English", true)
+            .id == "English");
+    assert(resolveEffectiveTarget("你好 world", "SimplifiedChinese", "English",
+                                  true)
+               .id == "English");
+
+    // Non-Latin scripts: Japanese, Korean, Russian.
+    assert(resolveEffectiveTarget("こんにちは", "Japanese", "SimplifiedChinese",
+                                  true)
+               .id == "SimplifiedChinese");
+    assert(resolveEffectiveTarget("你好", "Japanese", "SimplifiedChinese", true)
+               .id == "Japanese");
+    assert(resolveEffectiveTarget("안녕하세요", "Korean", "SimplifiedChinese",
+                                  true)
+               .id == "SimplifiedChinese");
+    assert(resolveEffectiveTarget("Привет мир", "Russian", "SimplifiedChinese",
+                                  true)
+               .id == "SimplifiedChinese");
+
+    // AutoDirection disabled always routes to primary target.
+    assert(resolveEffectiveTarget("Hello world", "English", "SimplifiedChinese",
+                                  false)
+               .id == "English");
+    assert(resolveEffectiveTarget("你好", "SimplifiedChinese", "English", false)
+               .id == "SimplifiedChinese");
+
+    // Same primary and second target returns primary cleanly.
+    assert(
+        resolveEffectiveTarget("Hello world", "English", "English", true).id ==
+        "English");
 }
 
 void testSchedulerTargetLanguageIsolation() {
@@ -929,24 +1030,35 @@ void testDynamicAuxAndBufferHints() {
     using namespace hymt;
 
     assert(formatBufferHintLegend("English") ==
-           "Enter: EN | Shift+Enter: ZH | Esc: Clear");
+           "Enter: EN | Shift+Enter: Raw | Esc: Clear");
     assert(formatBufferHintLegend("Japanese") ==
-           "Enter: JA | Shift+Enter: ZH | Esc: Clear");
+           "Enter: JA | Shift+Enter: Raw | Esc: Clear");
+    assert(formatBufferHintLegend("SimplifiedChinese") ==
+           "Enter: ZH | Shift+Enter: Raw | Esc: Clear");
+    assert(formatBufferHintLegend("TraditionalChinese") ==
+           "Enter: ZH-TW | Shift+Enter: Raw | Esc: Clear");
 
     const std::string withHints =
         formatAuxWithPreview("Page 1", "Hello", "English", true);
     assert(withHints ==
-           "Page 1\nEN: Hello\nEnter: EN | Shift+Enter: ZH | Esc: Clear");
+           "Page 1\nEN: Hello\nEnter: EN | Shift+Enter: Raw | Esc: Clear");
 
     // Switching language replaces previous language prefix and hint legend.
     const std::string switched =
         formatAuxWithPreview(withHints, "こんにちは", "Japanese", true);
     assert(switched ==
-           "Page 1\nJA: こんにちは\nEnter: JA | Shift+Enter: ZH | Esc: Clear");
+           "Page 1\nJA: こんにちは\nEnter: JA | Shift+Enter: Raw | Esc: Clear");
+
+    // Bidirectional switch to SimplifiedChinese strips previous lines cleanly.
+    const std::string toZh =
+        formatAuxWithPreview(switched, "你好", "SimplifiedChinese", true);
+    assert(toZh ==
+           "Page 1\nZH: 你好\nEnter: ZH | Shift+Enter: Raw | Esc: Clear");
 
     // Clearing preview and hints restores Rime's original auxDown text.
-    assert(formatAuxWithPreview(switched, "", "Japanese", false) == "Page 1");
-    assert(stripAuxPreview(switched) == "Page 1");
+    assert(formatAuxWithPreview(toZh, "", "SimplifiedChinese", false) ==
+           "Page 1");
+    assert(stripAuxPreview(toZh) == "Page 1");
 }
 
 void testChineseInputMethodDetection() {
@@ -964,41 +1076,51 @@ void testChineseInputMethodDetection() {
 void testPanelStateLifecycle() {
     using namespace hymt;
 
-    // 1. Focus loss and input reset clear all state and strip plugin panel
+    // 1. Focus loss pauses transient preview/commit state while preserving
+    // sentenceBuffer; input reset clears all state and strips plugin panel
     // text.
     PanelState state;
     state.sentenceBuffer = "今天天气";
     state.beginPreview("今天天气", "...");
     auto rendered = state.renderPanel("jin tian", "Page 1", "English", true);
-    assert(rendered.auxUp == "[ZH] 今天天气\njin tian");
+    assert(rendered.auxUp == "[SRC] 今天天气\njin tian");
     assert(rendered.auxDown ==
-           "Page 1\nEN: ...\nEnter: EN | Shift+Enter: ZH | Esc: Clear");
+           "Page 1\nEN: ...\nEnter: EN | Shift+Enter: Raw | Esc: Clear");
 
     // Rime repaint during in-flight or offline preview preserves buffer and
     // status.
     state.setPreviewResult("今天天气", "(offline - Shift+Enter: raw)");
     auto repainted = state.renderPanel("jin tian", "Page 2", "English", true);
-    assert(repainted.auxUp == "[ZH] 今天天气\njin tian");
+    assert(repainted.auxUp == "[SRC] 今天天气\njin tian");
     assert(repainted.auxDown ==
            "Page 2\nEN: (offline - Shift+Enter: raw)\nEnter: EN | Shift+Enter: "
-           "ZH | Esc: Clear");
+           "Raw | Esc: Clear");
 
-    state.onFocusOut();
+    // Focus-out clears transient preview/commit state while keeping buffer.
+    state.clearTransient();
+    assert(state.sentenceBuffer == "今天天气");
+    assert(state.activePreviewSource.empty());
+    assert(state.pendingCommitSource.empty());
+    assert(state.statusText.empty());
+    // When focus returns, the preserved buffer can immediately resume preview.
+    state.beginPreview("今天天气", "The weather today");
+    auto restored = state.renderPanel("jin tian", "Page 2", "English", true);
+    assert(restored.auxUp == "[SRC] 今天天气\njin tian");
+    assert(restored.auxDown ==
+           "Page 2\nEN: The weather today\nEnter: EN | Shift+Enter: Raw | Esc: "
+           "Clear");
+
+    // Reset clears everything including sentenceBuffer.
+    state.beginCommit("今天天气");
+    state.clearAll();
     assert(state.sentenceBuffer.empty());
     assert(state.activePreviewSource.empty());
     assert(state.pendingCommitSource.empty());
     assert(state.statusText.empty());
-    auto clearedFocus =
-        state.renderPanel(repainted.auxUp, repainted.auxDown, "English", true);
-    assert(clearedFocus.auxUp == "jin tian");
-    assert(clearedFocus.auxDown == "Page 2");
-
-    state.sentenceBuffer = "你好";
-    state.beginCommit("你好");
-    state.onReset();
-    assert(state.sentenceBuffer.empty());
-    assert(state.pendingCommitSource.empty());
-    assert(state.statusText.empty());
+    auto clearedReset =
+        state.renderPanel(restored.auxUp, restored.auxDown, "English", true);
+    assert(clearedReset.auxUp == "jin tian");
+    assert(clearedReset.auxDown == "Page 2");
 
     // 2. Manual Ctrl+T when AutoTranslate is off: keeps "translating..." while
     //    in flight, then clears on cancel or subsequent repaint after failure.
@@ -1031,7 +1153,7 @@ void testPanelStateLifecycle() {
     bufferedErr.setCommitFailure(formatCommitError(timeoutRes, true));
     assert(!bufferedErr.shouldShowBufferHints());
     auto errPanel = bufferedErr.renderPanel("", "", "English", true);
-    assert(errPanel.auxUp == "[ZH] 你好");
+    assert(errPanel.auxUp == "[SRC] 你好");
     assert(errPanel.auxDown ==
            "EN: (timeout; Enter: retry, Shift+Enter: raw, Esc: clear)");
 }
@@ -1180,6 +1302,7 @@ int main() {
     testSchedulerQueuesDifferentSourceWithoutPromoting();
     testSchedulerSkipsPromotionOnConfigChangeAndDropsFailedPreview();
     testTargetLanguagesAndPrompts();
+    testEffectiveTargetRouting();
     testSchedulerTargetLanguageIsolation();
     testDynamicAuxAndBufferHints();
     testChineseInputMethodDetection();

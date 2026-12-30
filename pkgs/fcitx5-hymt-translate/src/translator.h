@@ -67,6 +67,19 @@ std::string resolveApiKey(std::string_view apiKey,
 /// Return true if UTF-8 input contains at least one CJK ideograph.
 bool containsChinese(std::string_view text);
 
+/// Return true if UTF-8 input contains at least one translatable letter,
+/// ideograph, or syllabic character (excluding pure whitespace, digits, or
+/// punctuation).
+bool hasTranslatableText(std::string_view text);
+
+/// Resolve the effective target language for sourceText. When autoDirection is
+/// enabled and sourceText matches primaryTarget's script, routes to
+/// secondTarget; otherwise routes to primaryTarget.
+TargetLanguageInfo resolveEffectiveTarget(std::string_view sourceText,
+                                          std::string_view primaryTarget,
+                                          std::string_view secondTarget,
+                                          bool autoDirection);
+
 /// Return true if an Fcitx5 input method entry represents a Chinese IM.
 bool isChineseInputMethod(std::string_view languageCode,
                           std::string_view uniqueName);
@@ -81,9 +94,6 @@ void popLastUtf8Char(std::string &text);
 /// Build the Hy-MT2 translation user prompt for the given target language.
 std::string buildTranslationPrompt(std::string_view sourceText,
                                    std::string_view targetLanguage = "English");
-
-/// Build the official Hy-MT2 English translation user prompt.
-std::string buildEnglishPrompt(std::string_view sourceText);
 
 /// Build the OpenAI-compatible JSON payload for llama-server.
 std::string buildChatRequestJson(const RequestConfig &cfg,
@@ -121,11 +131,10 @@ std::string formatAuxWithPreview(std::string_view existingAux,
                                  std::string_view targetLanguage = "English",
                                  bool showBufferHints = false);
 
-/// Strip any previously prepended "[ZH] ..." buffer line from auxUp text.
+/// Strip any previously prepended "[SRC] ..." buffer line from auxUp text.
 std::string stripAuxBuffer(std::string_view existingAux);
 
-/// Format auxUp text combining the buffered Chinese sentence and existing
-/// auxUp.
+/// Format auxUp text combining the buffered source sentence and existing auxUp.
 std::string formatAuxUpWithBuffer(std::string_view existingAux,
                                   std::string_view buffer);
 
@@ -147,9 +156,8 @@ struct PanelState {
     bool cancelCommit();
     void setCommitFailure(std::string errorStatus);
     void cancelPreview();
+    void clearTransient();
     void clearAll();
-    void onFocusOut();
-    void onReset();
 
     bool shouldShowBufferHints() const;
     RenderedPanel renderPanel(std::string_view existingAuxUp,
@@ -165,7 +173,6 @@ public:
 
     std::optional<std::string> get(const std::string &key);
     void put(const std::string &key, std::string value);
-    void clear();
 
 private:
     std::size_t maxEntries_;
