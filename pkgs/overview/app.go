@@ -35,14 +35,21 @@ type settingRow struct {
 	Value any
 
 	// Precomputed display and search fields (populated once per cached panel).
-	empty      bool
-	label      string
-	haystack   string
-	codeBody   string
-	codeLines  int
-	tags       []settingTag
-	scalarRaw  string
-	scalarText string
+	empty       bool
+	label       string
+	haystack    string
+	codeBody    string
+	codeLines   int
+	tags        []settingTag
+	scalarRaw   string
+	scalarText  string
+	optionPath  string
+	scope       string
+	optionType  string
+	defaultVal  string
+	description string
+	snippet     string
+	panelTag    string
 }
 
 type codeValue struct {
@@ -69,7 +76,7 @@ type pkgKey struct {
 
 type pkgIndexEntry struct {
 	desc            string
-	haystack        string
+	fields          pkgSearchFields
 	licenseText     string
 	trimmedHomepage string
 }
@@ -110,6 +117,7 @@ type overviewRowsCache struct {
 	sectionID   string
 	query       string
 	localOnly   bool
+	scopeFilter string
 	sortMode    SortMode
 	cols        int
 	rows        []overviewRow
@@ -123,6 +131,7 @@ type filteredSectionsCache struct {
 	sectionID   string
 	query       string
 	localOnly   bool
+	scopeFilter string
 	sortMode    SortMode
 	sections    []Section
 	shown       int
@@ -135,6 +144,7 @@ type scenarioPkgCountsCache struct {
 	autoDescVer uint64
 	query       string
 	localOnly   bool
+	scopeFilter string
 	total       int
 	bySection   map[string]int
 }
@@ -175,14 +185,15 @@ type OverviewApp struct {
 	repoRoot   string
 	appIconSVG *ui.SVG
 
-	locale    string
-	themeMode ThemeMode
-	sortMode  SortMode
-	viewMode  activeView
-	sectionID string // "" means all sections
-	query     string
-	lastQuery string
-	localOnly bool
+	locale      string
+	themeMode   ThemeMode
+	sortMode    SortMode
+	viewMode    activeView
+	sectionID   string // "" means all sections
+	query       string
+	lastQuery   string
+	localOnly   bool
+	scopeFilter string // "" or "all", "home", "system"
 
 	// Live refresh & translation state
 	refreshing          bool
@@ -206,6 +217,8 @@ type OverviewApp struct {
 	selectedPkg           *Package
 	sheetOpenAt           time.Time
 	sheetProgramsExpanded bool
+	selectedOption        *settingRow
+	optionSheetOpenAt     time.Time
 	menuPkg               *Package
 	menuOpenAt            time.Time
 	menuX, menuY          float32
@@ -390,6 +403,9 @@ func (a *OverviewApp) sortLabel() string {
 	case SortLocalFirst:
 		return a.t("toolbar.sortLocalFirst", nil)
 	default:
+		if strings.TrimSpace(a.query) != "" {
+			return a.t("toolbar.sortRelevance", nil)
+		}
 		return a.t("toolbar.sortDefault", nil)
 	}
 }
@@ -406,10 +422,59 @@ func (a *OverviewApp) toggleLocalOnly() {
 	a.setLocalOnly(!a.localOnly)
 }
 
+func (a *OverviewApp) setScopeFilter(scope string) {
+	if scope == scopeAll {
+		scope = ""
+	}
+	if a.scopeFilter == scope {
+		return
+	}
+	a.scopeFilter = scope
+	a.resetMainScroll()
+}
+
+func (a *OverviewApp) hasActiveScopeFilter() bool {
+	return a.scopeFilter == scopeHome || a.scopeFilter == scopeSystem
+}
+
+func (a *OverviewApp) scopeFilterLabel(scope string) string {
+	switch scope {
+	case scopeHome:
+		return a.t("toolbar.scopeHome", nil)
+	case scopeSystem:
+		return a.t("toolbar.scopeSystem", nil)
+	default:
+		return a.t("toolbar.scopeAll", nil)
+	}
+}
+
+func (a *OverviewApp) detailScopeLabel(pkg Package) string {
+	switch effectiveScope(pkg) {
+	case scopeSystem:
+		return a.t("detail.scopeSystem", nil)
+	case scopeBoth:
+		return a.t("detail.scopeBoth", nil)
+	default:
+		return a.t("detail.scopeHome", nil)
+	}
+}
+
+func (a *OverviewApp) scopeSearchTerms(pkg Package) string {
+	switch effectiveScope(pkg) {
+	case scopeSystem:
+		return "system nixos " + a.t("card.scopeSystem", nil) + " " + a.t("detail.scopeSystem", nil)
+	case scopeBoth:
+		return "home user system nixos home-manager both " + a.t("card.scopeBoth", nil) + " " + a.t("detail.scopeBoth", nil)
+	default:
+		return "home user home-manager " + a.t("toolbar.scopeHome", nil) + " " + a.t("detail.scopeHome", nil)
+	}
+}
+
 func (a *OverviewApp) resetFilters() {
 	a.query = ""
 	a.lastQuery = ""
 	a.localOnly = false
+	a.scopeFilter = ""
 	a.sectionID = ""
 	a.resetMainScroll()
 }
@@ -490,6 +555,56 @@ func (a *OverviewApp) openPackageSource(c *ui.Context, pkg Package) {
 		return
 	}
 	a.copyAndFlash(c, pos)
+}
+
+func (a *OverviewApp) openModulePath(c *ui.Context, rawModule string) {
+	if absPath, displayPath, ok := localModulePath(a.repoRoot, rawModule); ok {
+		fileURI := (&url.URL{Scheme: "file", Path: absPath}).String()
+		c.OpenURL(fileURI)
+		a.flashNotice(c, a.t("island.opened", map[string]any{"text": displayPath}), 1800*time.Millisecond)
+		return
+	}
+	if relPath, _, ok := parsePackagePosition(rawModule); ok {
+		a.copyAndFlash(c, relPath)
+	}
+}
+
+// matchingSettingsPanel returns the best matching Settings panel for pkg by
+// checking exact .nix module file tag equality first, then falling back to a
+// panel in the package's scenario.
+func (a *OverviewApp) matchingSettingsPanel(pkg Package) (settingPanel, bool, bool) {
+	all, _ := a.cachedSettingsPanels()
+	mod := strings.TrimSpace(strVal(pkg.Module))
+	if mod != "" && strings.HasSuffix(mod, ".nix") {
+		for _, pan := range all {
+			if len(pan.nonEmptyRows) == 0 {
+				continue
+			}
+			if pan.tag == mod {
+				return pan, true, true
+			}
+		}
+	}
+	if pkg.Section != "" {
+		var fallback settingPanel
+		found := false
+		for _, pan := range all {
+			if len(pan.nonEmptyRows) == 0 || pan.Scenario != pkg.Section {
+				continue
+			}
+			if pan.Key == pkg.Section {
+				return pan, false, true
+			}
+			if !found {
+				fallback = pan
+				found = true
+			}
+		}
+		if found {
+			return fallback, false, true
+		}
+	}
+	return settingPanel{}, false, false
 }
 
 func launchDesktopApp(desktopID string) error {
@@ -742,21 +857,6 @@ func containsAll(hay string, words []string) bool {
 	return true
 }
 
-func pkgSearchHaystack(pkg Package, desc, secLabel string) string {
-	return strings.ToLower(strings.Join([]string{
-		pkg.Pname,
-		strVal(pkg.MainProgram),
-		strings.Join(pkg.Programs, " "),
-		strVal(pkg.Description),
-		desc,
-		strVal(pkg.Version),
-		strVal(pkg.Module),
-		pkg.Section,
-		secLabel,
-		strings.Join(pkg.License, " "),
-	}, " "))
-}
-
 func (a *OverviewApp) ensurePkgIndex() *pkgIndexCache {
 	ver := a.tr.AutoDescVersion()
 	if a.pkgIndex.snap == a.snap &&
@@ -777,7 +877,7 @@ func (a *OverviewApp) ensurePkgIndex() *pkgIndexCache {
 			if pkg.Section != sec.ID {
 				pkgSecLabel = a.t("sections."+pkg.Section, nil)
 			}
-			hay := pkgSearchHaystack(pkg, desc, pkgSecLabel)
+			fields := buildPkgSearchFields(pkg, desc, pkgSecLabel, a.scopeSearchTerms(pkg))
 			hp := strVal(pkg.Homepage)
 			trimmedHP := ""
 			if hp != "" {
@@ -785,7 +885,7 @@ func (a *OverviewApp) ensurePkgIndex() *pkgIndexCache {
 			}
 			entry := pkgIndexEntry{
 				desc:            desc,
-				haystack:        hay,
+				fields:          fields,
 				licenseText:     strings.Join(pkg.License, ", "),
 				trimmedHomepage: trimmedHP,
 			}
@@ -846,18 +946,22 @@ func sortPackages(items []Package, mode SortMode) {
 	}
 }
 
-// matchesPkg matches the exact multi-word case-insensitive semantics of the
-// original overview page, including localized descriptions and provided executables.
+// matchesPkg evaluates package visibility using the shared structured query
+// parser, scope filter, and local-only filter so counts and cards always agree.
 func (a *OverviewApp) matchesPkg(pkg Package) bool {
 	if a.localOnly && !pkg.Local {
 		return false
 	}
-	q := strings.TrimSpace(a.query)
-	if q == "" {
+	if !matchesScopeFilter(pkg, a.scopeFilter) {
+		return false
+	}
+	pq := parseSearchQuery(a.query)
+	if pq.isEmpty() {
 		return true
 	}
-	hay := pkgSearchHaystack(pkg, a.describe(pkg), a.t("sections."+pkg.Section, nil))
-	return containsAll(hay, strings.Fields(strings.ToLower(q)))
+	fields := buildPkgSearchFields(pkg, a.describe(pkg), a.t("sections."+pkg.Section, nil), a.scopeSearchTerms(pkg))
+	_, ok := scorePkgSearch(fields, pq)
+	return ok
 }
 
 func (a *OverviewApp) scenarioPkgCounts() (int, map[string]int) {
@@ -867,12 +971,13 @@ func (a *OverviewApp) scenarioPkgCounts() (int, map[string]int) {
 		a.pkgCountsCache.locale == a.locale &&
 		a.pkgCountsCache.autoDescVer == ver &&
 		a.pkgCountsCache.query == a.query &&
-		a.pkgCountsCache.localOnly == a.localOnly {
+		a.pkgCountsCache.localOnly == a.localOnly &&
+		a.pkgCountsCache.scopeFilter == a.scopeFilter {
 		return a.pkgCountsCache.total, a.pkgCountsCache.bySection
 	}
 
 	idx := a.ensurePkgIndex()
-	words := strings.Fields(strings.ToLower(strings.TrimSpace(a.query)))
+	pq := parseSearchQuery(a.query)
 	bySection := make(map[string]int, len(a.snap.Sections))
 	total := 0
 	for i, sec := range a.snap.Sections {
@@ -882,8 +987,13 @@ func (a *OverviewApp) scenarioPkgCounts() (int, map[string]int) {
 			if a.localOnly && !pkg.Local {
 				continue
 			}
-			if len(words) > 0 && !containsAll(entries[j].haystack, words) {
+			if !matchesScopeFilter(pkg, a.scopeFilter) {
 				continue
+			}
+			if !pq.isEmpty() {
+				if _, ok := scorePkgSearch(entries[j].fields, pq); !ok {
+					continue
+				}
 			}
 			n++
 		}
@@ -897,6 +1007,7 @@ func (a *OverviewApp) scenarioPkgCounts() (int, map[string]int) {
 		autoDescVer: ver,
 		query:       a.query,
 		localOnly:   a.localOnly,
+		scopeFilter: a.scopeFilter,
 		total:       total,
 		bySection:   bySection,
 	}
@@ -953,38 +1064,83 @@ func (a *OverviewApp) filteredSections() ([]Section, int) {
 		a.filteredSecCache.sectionID == a.sectionID &&
 		a.filteredSecCache.query == a.query &&
 		a.filteredSecCache.localOnly == a.localOnly &&
+		a.filteredSecCache.scopeFilter == a.scopeFilter &&
 		a.filteredSecCache.sortMode == a.sortMode {
 		return a.filteredSecCache.sections, a.filteredSecCache.shown
 	}
 
 	idx := a.ensurePkgIndex()
-	words := strings.Fields(strings.ToLower(strings.TrimSpace(a.query)))
-	out := make([]Section, 0, len(a.snap.Sections))
+	pq := parseSearchQuery(a.query)
+	useRelevance := a.sortMode == SortDefault && !pq.isEmpty()
+
+	type scoredPkg struct {
+		pkg   Package
+		score float64
+	}
+	type scoredSec struct {
+		sec      Section
+		topScore float64
+	}
+
+	scoredSecs := make([]scoredSec, 0, len(a.snap.Sections))
 	shown := 0
 	for i, sec := range a.snap.Sections {
 		if a.sectionID != "" && sec.ID != a.sectionID {
 			continue
 		}
 		entries := idx.sections[i]
-		items := make([]Package, 0, len(sec.Items))
+		scored := make([]scoredPkg, 0, len(sec.Items))
 		for j, pkg := range sec.Items {
 			if a.localOnly && !pkg.Local {
+				continue
+			}
+			if !matchesScopeFilter(pkg, a.scopeFilter) {
 				continue
 			}
 			if a.sectionID != "" && pkg.Section != a.sectionID {
 				continue
 			}
-			if len(words) > 0 && !containsAll(entries[j].haystack, words) {
-				continue
+			var sc float64
+			if !pq.isEmpty() {
+				var ok bool
+				sc, ok = scorePkgSearch(entries[j].fields, pq)
+				if !ok {
+					continue
+				}
 			}
-			items = append(items, pkg)
+			scored = append(scored, scoredPkg{pkg: pkg, score: sc})
 		}
-		if len(items) > 0 {
-			sortPackages(items, a.sortMode)
-			out = append(out, Section{ID: sec.ID, Label: sec.Label, Items: items})
+		if len(scored) > 0 {
+			if useRelevance {
+				sort.SliceStable(scored, func(a, b int) bool {
+					return scored[a].score > scored[b].score
+				})
+			}
+			items := make([]Package, len(scored))
+			for k, sp := range scored {
+				items[k] = sp.pkg
+			}
+			if !useRelevance {
+				sortPackages(items, a.sortMode)
+			}
+			topScore := scored[0].score
+			scoredSecs = append(scoredSecs, scoredSec{
+				sec:      Section{ID: sec.ID, Label: sec.Label, Items: items},
+				topScore: topScore,
+			})
 			shown += len(items)
 		}
 	}
+	if useRelevance {
+		sort.SliceStable(scoredSecs, func(i, j int) bool {
+			return scoredSecs[i].topScore > scoredSecs[j].topScore
+		})
+	}
+	out := make([]Section, len(scoredSecs))
+	for i, ss := range scoredSecs {
+		out[i] = ss.sec
+	}
+
 	a.filteredSecCache = filteredSectionsCache{
 		valid:       true,
 		snap:        a.snap,
@@ -993,11 +1149,31 @@ func (a *OverviewApp) filteredSections() ([]Section, int) {
 		sectionID:   a.sectionID,
 		query:       a.query,
 		localOnly:   a.localOnly,
+		scopeFilter: a.scopeFilter,
 		sortMode:    a.sortMode,
 		sections:    out,
 		shown:       shown,
 	}
 	return out, shown
+}
+
+func (a *OverviewApp) openOptionSheet(c *ui.Context, row settingRow, trigger *ui.Handle) {
+	rCopy := row
+	a.selectedOption = &rCopy
+	if c != nil {
+		a.optionSheetOpenAt = c.Now()
+	}
+	a.menuPkg = nil
+	a.selectedPkg = nil
+	a.overlayFocus.capture(trigger)
+}
+
+func (a *OverviewApp) closeOptionSheet(c *ui.Context) {
+	if a.selectedOption == nil {
+		return
+	}
+	a.selectedOption = nil
+	a.overlayFocus.scheduleRestore(c)
 }
 
 func (a *OverviewApp) openDetailSheet(c *ui.Context, pkg Package, trigger *ui.Handle) {
@@ -1112,7 +1288,7 @@ func (a *OverviewApp) view(c *ui.Context) {
 	}
 
 	// Keyboard shortcuts.
-	overlayOpen := a.menuPkg != nil || a.selectedPkg != nil || a.island.expanded
+	overlayOpen := a.menuPkg != nil || a.selectedPkg != nil || a.selectedOption != nil || a.island.expanded
 	if c.Shortcut(ui.Cmd, ui.KeyF) {
 		a.searchHandle.Focus(c)
 	}
@@ -1137,6 +1313,8 @@ func (a *OverviewApp) view(c *ui.Context) {
 			a.closeContextMenu(c)
 		case a.selectedPkg != nil:
 			a.closeDetailSheet(c)
+		case a.selectedOption != nil:
+			a.closeOptionSheet(c)
 		case a.island.expanded:
 			a.closeIsland(c)
 		case a.query != "":
@@ -1160,15 +1338,18 @@ func (a *OverviewApp) view(c *ui.Context) {
 	}
 
 	// Floating overlays: Caramel Island (top center), Detail Sheet (cp-pop),
-	// and right-click Context Menu (cp-menu).
+	// Option Detail Sheet, and right-click Context Menu (cp-menu).
 	a.buildIslandOverlay(c, pal, winW, winH)
 	if a.selectedPkg != nil {
 		a.buildDetailSheet(c, pal, winW)
 	}
+	if a.selectedOption != nil {
+		a.buildOptionSheet(c, pal, winW)
+	}
 	if a.menuPkg != nil {
 		a.buildContextMenu(c, pal, winW)
 	}
-	a.overlayFocus.flushRestore(c, a.menuPkg != nil || a.selectedPkg != nil || a.island.expanded)
+	a.overlayFocus.flushRestore(c, a.menuPkg != nil || a.selectedPkg != nil || a.selectedOption != nil || a.island.expanded)
 }
 
 func (a *OverviewApp) buildWideLayout(c *ui.Context, pal Palette, winW float32) {
@@ -1495,7 +1676,7 @@ func (a *OverviewApp) buildTopBar(c *ui.Context, pal Palette, narrow bool, avail
 		padX = 16
 	}
 	topPad := 10 + float32(islandCompactHeight(float64(ts.Scale))) + 10
-	compact := availW < ts.Px(460) || (a.viewMode == viewOverview && availW < ts.Px(680))
+	compact := availW < ts.Px(460) || (a.viewMode == viewOverview && availW < ts.Px(840))
 
 	renderSearch := func(fullWidth bool) {
 		// Search box (never pudding-animated: inputs stay rock-solid).
@@ -1516,15 +1697,57 @@ func (a *OverviewApp) buildTopBar(c *ui.Context, pal Palette, narrow bool, avail
 		a.syncQueryScroll()
 	}
 
+	renderScopeFilter := func() {
+		scopeOpts := []struct {
+			id    string
+			label string
+		}{
+			{"", a.t("toolbar.scopeAll", nil)},
+			{scopeHome, a.t("toolbar.scopeHome", nil)},
+			{scopeSystem, a.t("toolbar.scopeSystem", nil)},
+		}
+		ui.Row(c.Key("toolbar-scope-seg")).Padding(2).Gap(2).Radius(999).
+			Background(pal.Track).Border(1, pal.ControlBorder).
+			Role(ui.RoleTabList).Label(a.t("toolbar.scopeFilterLabel", nil)).FocusGroup(ui.Horizontal).
+			Shrink(0).Children(func() {
+			for _, opt := range scopeOpts {
+				active := a.scopeFilter == opt.id
+				bg := ui.RGBA(0, 0, 0, 0)
+				ink := pal.Mute
+				if active {
+					bg = pal.Soft
+					ink = pal.SoftInk
+				}
+				btn := applyFocusable(ui.Row(c.Key("scope-"+opt.id)), pal).
+					MinHeight(ts.Px(28)).Padding(ts.Px(3), ts.Px(9)).Radius(999).Center().
+					Background(bg).Cursor(ui.CursorPointer).
+					Role(ui.RoleTab).Label(opt.label).AccessSelected(active)
+				if btn.Hovered() && !active {
+					ink = pal.Ink
+				}
+				applyTinyFade(btn)
+				btn.Children(func() {
+					ui.Text(c, opt.label).FontSize(ts.Control()).FontWeight(650).TextColor(ink).SingleLine()
+				})
+				if btn.Clicked() {
+					a.setScopeFilter(opt.id)
+				}
+			}
+		})
+	}
+
 	renderActions := func() {
 		if a.viewMode == viewOverview {
+			renderScopeFilter()
+
 			localBtn := a.tinyChipButton(c.Key("toolbar-local"), pal, a.t("toolbar.localOnly", nil), a.localOnly).
 				Checked(a.localOnly).AccessSelected(a.localOnly)
 			if localBtn.Clicked() {
 				a.toggleLocalOnly()
 			}
 
-			sortBtn := a.tinyChipButton(c.Key("toolbar-sort"), pal, a.sortLabel(), a.sortMode != SortDefault)
+			sortActive := a.sortMode != SortDefault || strings.TrimSpace(a.query) != ""
+			sortBtn := a.tinyChipButton(c.Key("toolbar-sort"), pal, a.sortLabel(), sortActive)
 			if sortBtn.Clicked() {
 				a.cycleSortMode()
 			}
@@ -1567,10 +1790,14 @@ func (a *OverviewApp) buildTopBar(c *ui.Context, pal Palette, narrow bool, avail
 
 func (a *OverviewApp) buildActiveFilterChips(c *ui.Context, pal Palette) {
 	hasLocal := a.viewMode == viewOverview && a.localOnly
+	hasScope := a.viewMode == viewOverview && a.hasActiveScopeFilter()
 	hasSection := a.sectionID != ""
 	hasQuery := a.query != ""
 	activeCount := 0
 	if hasLocal {
+		activeCount++
+	}
+	if hasScope {
 		activeCount++
 	}
 	if hasSection {
@@ -1584,6 +1811,14 @@ func (a *OverviewApp) buildActiveFilterChips(c *ui.Context, pal Palette) {
 	}
 
 	ui.Row(c.Key("active-filters")).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+		if hasScope {
+			lbl := a.scopeFilterLabel(a.scopeFilter)
+			chip := a.activeFilterChip(c.Key("filter-chip-scope"), pal, lbl+" ×",
+				a.t("toolbar.removeFilter", map[string]any{"filter": lbl}))
+			if chip.Clicked() {
+				a.setScopeFilter("")
+			}
+		}
 		if hasLocal {
 			lbl := a.t("toolbar.localOnly", nil)
 			chip := a.activeFilterChip(c.Key("filter-chip-local"), pal, lbl+" ×",
@@ -1688,6 +1923,7 @@ func (a *OverviewApp) overviewRows(cols int) []overviewRow {
 		a.overviewRowCache.sectionID == a.sectionID &&
 		a.overviewRowCache.query == a.query &&
 		a.overviewRowCache.localOnly == a.localOnly &&
+		a.overviewRowCache.scopeFilter == a.scopeFilter &&
 		a.overviewRowCache.sortMode == a.sortMode &&
 		a.overviewRowCache.cols == cols {
 		return a.overviewRowCache.rows
@@ -1708,6 +1944,7 @@ func (a *OverviewApp) overviewRows(cols int) []overviewRow {
 			sectionID:   a.sectionID,
 			query:       a.query,
 			localOnly:   a.localOnly,
+			scopeFilter: a.scopeFilter,
 			sortMode:    a.sortMode,
 			cols:        cols,
 			rows:        rows,
@@ -1750,6 +1987,7 @@ func (a *OverviewApp) overviewRows(cols int) []overviewRow {
 		sectionID:   a.sectionID,
 		query:       a.query,
 		localOnly:   a.localOnly,
+		scopeFilter: a.scopeFilter,
 		sortMode:    a.sortMode,
 		cols:        cols,
 		rows:        rows,
@@ -2092,6 +2330,16 @@ func (a *OverviewApp) buildPackageCard(c *ui.Context, pal Palette, pkg Package) 
 						ui.Text(c, a.t("card.thisRepo", nil)).FontSize(ts.Micro()).FontWeight(700).TextColor(pal.Local).SingleLine()
 					})
 				}
+				switch effectiveScope(pkg) {
+				case scopeSystem:
+					ui.Box(c).Padding(1, 7).Radius(7).Background(pal.Soft).Children(func() {
+						ui.Text(c, a.t("card.scopeSystem", nil)).FontSize(ts.Micro()).FontWeight(700).TextColor(pal.SoftInk).SingleLine()
+					})
+				case scopeBoth:
+					ui.Box(c).Padding(1, 7).Radius(7).Background(pal.Soft).Children(func() {
+						ui.Text(c, a.t("card.scopeBoth", nil)).FontSize(ts.Micro()).FontWeight(700).TextColor(pal.SoftInk).SingleLine()
+					})
+				}
 			})
 
 			entry := a.cachedPkgEntry(pkg)
@@ -2147,7 +2395,7 @@ func (a *OverviewApp) buildEmptyState(c *ui.Context, pal Palette, msg string) {
 	ui.Column(c).Padding(36, 24).Gap(14).Radius(24).
 		Background(pal.Card).Border(1, pal.Line).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, msg).FontSize(ts.PanelTitle()).FontWeight(600).TextColor(pal.Mute)
-		if a.query != "" || a.localOnly || a.sectionID != "" {
+		if a.query != "" || a.localOnly || a.hasActiveScopeFilter() || a.sectionID != "" {
 			resetBtn := focusableButtonRow(c.Key("reset-filters"), pal, a.t("empty.reset", nil)).
 				MinHeight(ts.Px(38)).Padding(ts.Px(8), ts.Px(18)).Radius(14).
 				Background(pal.Caramel).Center()
@@ -2358,9 +2606,106 @@ func isEmptySettingValue(v any) bool {
 	return false
 }
 
-func (a *OverviewApp) prepareSettingRow(r settingRow) settingRow {
+func (a *OverviewApp) resolveOptionMeta(key string) (OptionMeta, bool) {
+	if a.snap == nil || len(a.snap.OptionMeta) == 0 {
+		return OptionMeta{}, false
+	}
+	if m, ok := a.snap.OptionMeta[key]; ok && m.Path != "" {
+		return m, true
+	}
+	// Compose freeform sub-key paths for settings maps (ghostty.*, git.*, jujutsu.*).
+	for _, prefix := range []struct {
+		rowPrefix string
+		parentKey string
+	}{
+		{"ghostty.", "ghostty.settings"},
+		{"git.", "git.settings"},
+		{"jujutsu.", "jujutsu.settings"},
+	} {
+		if strings.HasPrefix(key, prefix.rowPrefix) && key != prefix.rowPrefix+"enable" {
+			if parent, ok := a.snap.OptionMeta[prefix.parentKey]; ok && parent.Path != "" {
+				sub := strings.TrimPrefix(key, prefix.rowPrefix)
+				composed := parent
+				composed.Path = parent.Path + "." + sub
+				return composed, true
+			}
+		}
+	}
+	if strings.HasPrefix(key, "toolchain.") {
+		if parent, ok := a.snap.OptionMeta["toolchain"]; ok && parent.Path != "" {
+			return parent, true
+		}
+	}
+	return OptionMeta{}, false
+}
+
+func formatNixValue(v any) string {
+	switch x := v.(type) {
+	case bool:
+		if x {
+			return "true"
+		}
+		return "false"
+	case string:
+		b, _ := json.Marshal(x)
+		return string(b)
+	case codeValue:
+		return "''\n" + strings.TrimSpace(x.Code) + "\n''"
+	case []string:
+		if len(x) == 0 {
+			return "[ ]"
+		}
+		parts := make([]string, len(x))
+		for i, s := range x {
+			b, _ := json.Marshal(s)
+			parts[i] = string(b)
+		}
+		return "[ " + strings.Join(parts, " ") + " ]"
+	case map[string]string:
+		if len(x) == 0 {
+			return "{ }"
+		}
+		keys := sortedMapKeys(x)
+		var b strings.Builder
+		b.WriteString("{\n")
+		for _, k := range keys {
+			kb, _ := json.Marshal(k)
+			vb, _ := json.Marshal(x[k])
+			b.WriteString("  " + string(kb) + " = " + string(vb) + ";\n")
+		}
+		b.WriteString("}")
+		return b.String()
+	default:
+		b, err := json.Marshal(x)
+		if err != nil {
+			return fmt.Sprint(x)
+		}
+		return string(b)
+	}
+}
+
+func formatOptionSnippet(optionPath, scope string, val any) string {
+	if optionPath == "" {
+		return ""
+	}
+	header := "# configuration.nix\n"
+	if scope == "home-manager" {
+		header = "# home.nix\n"
+	}
+	return header + optionPath + " = " + formatNixValue(val) + ";"
+}
+
+func (a *OverviewApp) optionScopeLabel(scope string) string {
+	if scope == "home-manager" {
+		return a.t("settings.scopeHomeManager", nil)
+	}
+	return a.t("settings.scopeNixos", nil)
+}
+
+func (a *OverviewApp) prepareSettingRow(r settingRow, panelTag string) settingRow {
 	r.empty = isEmptySettingValue(r.Value)
 	r.label = a.ts(r.Key)
+	r.panelTag = panelTag
 
 	var raw string
 	switch x := r.Value.(type) {
@@ -2409,7 +2754,23 @@ func (a *OverviewApp) prepareSettingRow(r settingRow) settingRow {
 		r.scalarRaw = fmt.Sprint(x)
 		r.scalarText = prettyPath(r.scalarRaw)
 	}
-	r.haystack = strings.ToLower(r.label + " " + r.Key + " " + raw)
+
+	var metaExtra string
+	if meta, ok := a.resolveOptionMeta(r.Key); ok {
+		r.optionPath = meta.Path
+		r.scope = meta.Scope
+		r.optionType = meta.Type
+		r.defaultVal = meta.Default
+		r.description = meta.Description
+		r.snippet = formatOptionSnippet(meta.Path, meta.Scope, r.Value)
+		scopeTerms := meta.Scope
+		if meta.Scope == "home-manager" {
+			scopeTerms += " home manager"
+		}
+		metaExtra = " " + meta.Path + " " + scopeTerms + " " + meta.Type + " " + meta.Description
+	}
+
+	r.haystack = strings.ToLower(r.label + " " + r.Key + " " + raw + metaExtra)
 	return r
 }
 
@@ -2431,7 +2792,7 @@ func (a *OverviewApp) cachedSettingsPanels() ([]settingPanel, map[string]int) {
 		pan.headHay = strings.ToLower(pan.title + " " + pan.tag + " " + pan.Scenario + " " + pan.scenarioLabel)
 		nonEmpty := make([]settingRow, 0, len(pan.Rows))
 		for j := range pan.Rows {
-			pan.Rows[j] = a.prepareSettingRow(pan.Rows[j])
+			pan.Rows[j] = a.prepareSettingRow(pan.Rows[j], pan.tag)
 			if !pan.Rows[j].empty {
 				nonEmpty = append(nonEmpty, pan.Rows[j])
 			}
@@ -2453,7 +2814,7 @@ func (a *OverviewApp) settingRowMatches(r settingRow, words []string) bool {
 	}
 	hay := r.haystack
 	if hay == "" {
-		hay = a.prepareSettingRow(r).haystack
+		hay = a.prepareSettingRow(r, r.panelTag).haystack
 	}
 	return containsAll(hay, words)
 }
@@ -2535,12 +2896,24 @@ func (a *OverviewApp) buildSettingsContent(c *ui.Context, pal Palette, contentW 
 	}
 
 	for _, grp := range groups {
-		ui.Column(c.Key("set-grp-" + grp.id)).Gap(12).Children(func() {
+		grpID := grp.id
+		grpModPath := "modules/" + grpID
+		ui.Column(c.Key("set-grp-" + grpID)).Gap(12).Children(func() {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Text(c, a.t("sections."+grp.id, nil)).FontSize(ts.SectionTitle()).FontWeight(750).TextColor(pal.Ink)
-				ui.Box(c).Padding(2, 9).Radius(999).Background(pal.Track).Children(func() {
-					ui.Text(c, "modules/"+grp.id).Font("monospace").FontSize(ts.Badge()).FontWeight(650).TextColor(pal.Mute)
+				ui.Text(c, a.t("sections."+grpID, nil)).FontSize(ts.SectionTitle()).FontWeight(750).TextColor(pal.Ink)
+				grpTagBtn := focusableButtonBox(c.Key("set-grp-mod-"+grpID), pal, grpModPath).
+					Padding(2, 9).Radius(999).Background(pal.Track).Border(1, pal.Line).
+					MaxWidthPercent(100).MinWidth(0).Shrink(1)
+				if grpTagBtn.Hovered() || grpTagBtn.Focused() {
+					grpTagBtn.Background(pal.Soft).Border(1, pal.Caramel)
+				}
+				applyTinyFade(grpTagBtn)
+				grpTagBtn.Children(func() {
+					ui.Text(c, softWrapToken(grpModPath)+" ↗").Font("monospace").FontSize(ts.Badge()).FontWeight(650).TextColor(pal.SoftInk).MaxWidthPercent(100).MinWidth(0).Shrink(1)
 				})
+				if grpTagBtn.Clicked() {
+					a.openModulePath(c, grpModPath)
+				}
 			})
 
 			for _, pan := range grp.panels {
@@ -2564,34 +2937,98 @@ func (a *OverviewApp) buildSettingsContent(c *ui.Context, pal Palette, contentW 
 								ui.Box(c).Size(8, 8).Radius(4).Background(pal.Local).Shrink(0)
 								ui.Text(c, title).FontSize(ts.PanelTitle()).FontWeight(750).TextColor(pal.Ink).MinWidth(0).Shrink(1)
 							})
-							ui.Box(c).Padding(2, 9).Radius(8).Background(pal.Track).MaxWidthPercent(100).MinWidth(0).Shrink(1).Children(func() {
-								ui.Text(c, softWrapToken(tag)).Font("monospace").FontSize(ts.Badge()).TextColor(pal.Mute).MaxWidthPercent(100).MinWidth(0).Shrink(1)
+							tagBtn := focusableButtonBox(c.Key("panel-mod-"+pan.Key), pal, tag).
+								Padding(2, 9).Radius(8).Background(pal.Track).Border(1, pal.Line).
+								MaxWidthPercent(100).MinWidth(0).Shrink(1)
+							if tagBtn.Hovered() || tagBtn.Focused() {
+								tagBtn.Background(pal.Soft).Border(1, pal.Caramel)
+							}
+							applyTinyFade(tagBtn)
+							tagBtn.Children(func() {
+								ui.Text(c, softWrapToken(tag)+" ↗").Font("monospace").FontSize(ts.Badge()).FontWeight(600).TextColor(pal.SoftInk).MaxWidthPercent(100).MinWidth(0).Shrink(1)
 							})
+							if tagBtn.Clicked() {
+								a.openModulePath(c, tag)
+							}
 						})
 
 						// Panel Rows
 						for i, r := range pan.Rows {
+							row := r
 							var bw float32 = 1
 							if i == len(pan.Rows)-1 {
 								bw = 0
 							}
-							rowLabel := r.label
+							rowLabel := row.label
 							if rowLabel == "" {
-								rowLabel = a.ts(r.Key)
+								rowLabel = a.ts(row.Key)
+							}
+							renderMetaControls := func() {
+								if row.optionPath == "" {
+									return
+								}
+								ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).MinWidth(0).MaxWidthPercent(100).Children(func() {
+									// Compact scope badge (NixOS or Home Manager)
+									scopeBg := pal.Soft
+									scopeInk := pal.SoftInk
+									if row.scope == "home-manager" {
+										scopeBg = pal.LocalWash
+										scopeInk = pal.Local
+									}
+									ui.Box(c).Padding(1, 6).Radius(6).Background(scopeBg).Shrink(0).Children(func() {
+										ui.Text(c, a.optionScopeLabel(row.scope)).FontSize(ts.Micro()).FontWeight(700).TextColor(scopeInk).SingleLine()
+									})
+
+									// Clickable monospace option path chip (copies canonical path)
+									pathChip := focusableButtonBox(c.Key("opt-path-"+row.Key), pal, row.optionPath).
+										Padding(1, 7).Radius(7).Background(pal.Track).Border(1, pal.Line).
+										MaxWidthPercent(100).MinWidth(0).Shrink(1)
+									if pathChip.Hovered() || pathChip.Focused() {
+										pathChip.Border(1, pal.ControlBorderHover)
+									}
+									applyTinyFade(pathChip)
+									pathChip.Children(func() {
+										ui.Text(c, softWrapToken(row.optionPath)).Font("monospace").FontSize(ts.Micro()).
+											TextColor(pal.Mute).MaxWidthPercent(100).MinWidth(0).Shrink(1)
+									})
+									if pathChip.Clicked() {
+										a.copyAndFlash(c, row.optionPath)
+									}
+
+									// Inspect button opening the Option Detail Sheet
+									optHandle := a.overlayFocus.optionHandle(row.Key)
+									inspectLabel := a.t("settings.inspectOptionLabel", map[string]any{"path": row.optionPath})
+									inspectBtn := focusableButtonBox(c.Key("opt-inspect-"+row.Key), pal, inspectLabel).
+										Padding(1, 7).Radius(7).Background(pal.Card).Border(1, pal.ControlBorder).Shrink(0)
+									inspectBtn.Bind(optHandle)
+									if inspectBtn.Hovered() || inspectBtn.Focused() {
+										inspectBtn.Background(pal.Soft).Border(1, pal.Caramel)
+									}
+									applyTinyFade(inspectBtn)
+									inspectBtn.Children(func() {
+										ui.Text(c, a.t("settings.inspectOption", nil)).FontSize(ts.Micro()).FontWeight(650).TextColor(pal.SoftInk).SingleLine()
+									})
+									if inspectBtn.Clicked() {
+										a.openOptionSheet(c, row, optHandle)
+									}
+								})
 							}
 							if narrowRows {
-								ui.Column(c.Key(r.Key)).Padding(10, 18).Gap(4).
+								ui.Column(c.Key(row.Key)).Padding(10, 18).Gap(6).
 									BorderWidth(0, 0, bw, 0).BorderColor(pal.Line).Children(func() {
 									ui.Text(c, rowLabel).Font("monospace").FontSize(ts.Control()).TextColor(pal.Mute)
-									a.renderSettingValue(c, pal, r)
+									renderMetaControls()
+									a.renderSettingValue(c, pal, row)
 								})
 							} else {
-								ui.Row(c.Key(r.Key)).Padding(10, 18).Gap(16).AlignItems(ui.Start).
+								ui.Row(c.Key(row.Key)).Padding(10, 18).Gap(16).AlignItems(ui.Start).
 									BorderWidth(0, 0, bw, 0).BorderColor(pal.Line).Children(func() {
-									ui.Text(c, rowLabel).Width(ts.Px(210)).Shrink(0).
-										Font("monospace").FontSize(ts.BodySmall()).TextColor(pal.Mute)
-									ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-										a.renderSettingValue(c, pal, r)
+									ui.Column(c).Width(ts.Px(210)).Shrink(0).Gap(4).MinWidth(0).Children(func() {
+										ui.Text(c, rowLabel).Font("monospace").FontSize(ts.BodySmall()).TextColor(pal.Mute)
+									})
+									ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(6).Children(func() {
+										a.renderSettingValue(c, pal, row)
+										renderMetaControls()
 									})
 								})
 							}
@@ -2744,7 +3181,7 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW, winH 
 				"count": totalPanels,
 			})
 		}
-	case a.viewMode == viewOverview && (a.query != "" || a.localOnly || a.sectionID != ""):
+	case a.viewMode == viewOverview && (a.query != "" || a.localOnly || a.hasActiveScopeFilter() || a.sectionID != ""):
 		_, shown := a.filteredSections()
 		pillText = a.snap.Meta.Hostname
 		pillRight = a.t("island.filtered", map[string]any{
@@ -3150,7 +3587,25 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 						})
 					}
 					metaRow(a.t("detail.section", nil), a.t("sections."+pkg.Section, nil))
-					metaRow(a.t("detail.module", nil), strVal(pkg.Module))
+					metaRow(a.t("detail.installScope", nil), a.detailScopeLabel(pkg))
+					if mod := strings.TrimSpace(strVal(pkg.Module)); mod != "" {
+						ui.Row(c).Gap(12).AlignItems(ui.Start).Children(func() {
+							ui.Text(c, a.t("detail.module", nil)).Width(labelW).Shrink(0).Padding(1, 0, 0, 0).FontSize(ts.Control()).TextColor(pal.Mute)
+							modLink := applyFocusable(ui.Row(c.Key("sheet-module-link")), pal).
+								Grow(1).MinWidth(0).Radius(6).Padding(1, 0).
+								Cursor(ui.CursorPointer).Role(ui.RoleLink).Label(mod)
+							if modLink.Hovered() || modLink.Focused() {
+								modLink.Background(pal.Soft)
+							}
+							applyTinyFade(modLink)
+							modLink.Children(func() {
+								ui.Text(c, softWrapToken(mod)+" ↗").Font("monospace").FontSize(ts.Control()).FontWeight(600).TextColor(pal.SoftInk).MaxWidthPercent(100).MinWidth(0).Shrink(1)
+							})
+							if modLink.Clicked() {
+								a.openModulePath(c, mod)
+							}
+						})
+					}
 
 					if len(programs) > 0 {
 						ui.Row(c).Gap(12).AlignItems(ui.Start).Children(func() {
@@ -3271,9 +3726,10 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 					})
 				}
 
-				// Secondary detail actions (version copy & scenario filter)
+				// Secondary detail actions (version copy, scenario filter, and View in Settings)
 				ver := strVal(pkg.Version)
-				if ver != "" || pkg.Section != "" {
+				matchedPanel, exactPanelMatch, hasSettingsMatch := a.matchingSettingsPanel(pkg)
+				if ver != "" || pkg.Section != "" || hasSettingsMatch {
 					ui.Row(c).Gap(8).Wrap().Children(func() {
 						if ver != "" {
 							verBtn := a.tinyChipButton(c.Key("sheet-copy-ver"), pal, a.t("detail.copyVersion", nil), false)
@@ -3287,6 +3743,22 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 								a.viewMode = viewOverview
 								a.sectionID = pkg.Section
 								a.mainScroll.Y = 0
+								a.closeDetailSheet(c)
+							}
+						}
+						if hasSettingsMatch {
+							setBtn := a.tinyChipButton(c.Key("sheet-view-settings"), pal, a.t("detail.viewInSettings", nil), true)
+							if setBtn.Clicked() {
+								a.viewMode = viewSettings
+								a.sectionID = matchedPanel.Scenario
+								if exactPanelMatch {
+									a.query = matchedPanel.tag
+									a.lastQuery = matchedPanel.tag
+								} else {
+									a.query = ""
+									a.lastQuery = ""
+								}
+								a.resetMainScroll()
 								a.closeDetailSheet(c)
 							}
 						}
@@ -3393,6 +3865,191 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 
 			if sheet.PressedOutside() || scrim.OverlayShortcut(0, ui.KeyEscape) {
 				a.closeDetailSheet(c)
+			}
+		})
+	})
+}
+
+// buildOptionSheet renders the Nix Option Detail Sheet for a curated Settings
+// row, matching Caramel Pudding's elevated modal dialog pattern.
+func (a *OverviewApp) buildOptionSheet(c *ui.Context, pal Palette, winW float32) {
+	ts := a.typeScale()
+	row := *a.selectedOption
+
+	var op, dy, sx, sy float32 = 1, 0, 1, 1
+	if !c.Preferences().ReduceMotion {
+		const dur = 0.58
+		t := float32(c.Now().Sub(a.optionSheetOpenAt).Seconds() / dur)
+		if t < 1 {
+			op, dy, sx, sy = evalPopEntrance(t)
+			c.Invalidate()
+		}
+	}
+
+	sheetW := min(ts.Px(600), winW-32)
+	title := row.optionPath
+	if title == "" {
+		title = row.label
+	}
+
+	currentValStr := ""
+	switch x := row.Value.(type) {
+	case bool:
+		if x {
+			currentValStr = a.t("value.on", nil) + " (true)"
+		} else {
+			currentValStr = a.t("value.off", nil) + " (false)"
+		}
+	case codeValue:
+		currentValStr = a.t("card.lines", map[string]any{"n": row.codeLines})
+	case []string, []any, map[string]string, map[string]any:
+		parts := make([]string, 0, len(row.tags))
+		for _, tg := range row.tags {
+			parts = append(parts, tg.pretty)
+		}
+		currentValStr = strings.Join(parts, ", ")
+	default:
+		currentValStr = row.scalarText
+	}
+
+	ui.Overlay(c, func() {
+		scrim := ui.Column(c.Key("option-scrim")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+			Background(pal.Scrim).Center().Modal()
+
+		scrim.Children(func() {
+			sheet := ui.Column(c.Key("option-sheet")).Width(sheetW).Padding(22, 24).Gap(14).
+				Radius(28).Background(pal.Card).Border(1, pal.Line).
+				Shadow(0, 28, 56, -20, ui.RGBA(30, 14, 4, 0.52)).
+				Opacity(op).Translate(0, dy).Scale(sx, sy).
+				Role(ui.RoleDialog).Label(title)
+
+			sheet.Children(func() {
+				// Grab handle
+				ui.Box(c).Width(42).Height(5).Radius(9).Background(pal.Line).AlignSelf(ui.Center)
+
+				// Header: canonical option path + scope pill
+				ui.Column(c).Gap(6).Children(func() {
+					ui.Text(c, softWrapToken(title)).Font("monospace").FontSize(ts.SectionTitle()).FontWeight(800).TextColor(pal.Ink)
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+						scopeBg := pal.Soft
+						scopeInk := pal.SoftInk
+						if row.scope == "home-manager" {
+							scopeBg = pal.LocalWash
+							scopeInk = pal.Local
+						}
+						ui.Box(c).Padding(2, 9).Radius(999).Background(scopeBg).Children(func() {
+							ui.Text(c, a.optionScopeLabel(row.scope)).FontSize(ts.Caption()).FontWeight(700).TextColor(scopeInk).SingleLine()
+						})
+						if row.label != "" {
+							ui.Text(c, row.label).FontSize(ts.BodySmall()).TextColor(pal.Mute)
+						}
+					})
+				})
+
+				// Description
+				if row.description != "" {
+					ui.Text(c, row.description).FontSize(ts.BodySmall()).LineHeight(1.5).TextColor(pal.Ink).Selectable()
+				}
+
+				// Metadata well
+				labelW := min(ts.Px(116), sheetW*0.32)
+				ui.Column(c).Padding(12, 14).Gap(8).Radius(18).Background(pal.Bg).Border(1, pal.Line).Children(func() {
+					metaRow := func(label, val string) {
+						if val == "" {
+							return
+						}
+						ui.Row(c).Gap(12).AlignItems(ui.Start).Children(func() {
+							ui.Text(c, label).Width(labelW).Shrink(0).FontSize(ts.Control()).TextColor(pal.Mute)
+							ui.Text(c, softWrapToken(val)).Font("monospace").FontSize(ts.Control()).TextColor(pal.Ink).Grow(1).MinWidth(0).Selectable()
+						})
+					}
+					metaRow(a.t("settings.optionPath", nil), row.optionPath)
+					metaRow(a.t("settings.optionScope", nil), a.optionScopeLabel(row.scope))
+					metaRow(a.t("settings.optionType", nil), row.optionType)
+					metaRow(a.t("settings.optionDefault", nil), row.defaultVal)
+					metaRow(a.t("settings.optionCurrent", nil), currentValStr)
+					if row.panelTag != "" {
+						ui.Row(c).Gap(12).AlignItems(ui.Start).Children(func() {
+							ui.Text(c, a.t("detail.module", nil)).Width(labelW).Shrink(0).Padding(1, 0, 0, 0).FontSize(ts.Control()).TextColor(pal.Mute)
+							modLink := applyFocusable(ui.Row(c.Key("opt-sheet-module")), pal).
+								Grow(1).MinWidth(0).Radius(6).Padding(1, 0).
+								Cursor(ui.CursorPointer).Role(ui.RoleLink).Label(row.panelTag)
+							if modLink.Hovered() || modLink.Focused() {
+								modLink.Background(pal.Soft)
+							}
+							applyTinyFade(modLink)
+							modLink.Children(func() {
+								ui.Text(c, softWrapToken(row.panelTag)+" ↗").Font("monospace").FontSize(ts.Control()).FontWeight(600).TextColor(pal.SoftInk).MaxWidthPercent(100).MinWidth(0).Shrink(1)
+							})
+							if modLink.Clicked() {
+								a.openModulePath(c, row.panelTag)
+							}
+						})
+					}
+				})
+
+				// Copyable Nix config snippet block
+				if row.snippet != "" {
+					ui.Column(c).Gap(6).Children(func() {
+						ui.Text(c, a.t("settings.optionSnippet", nil)).FontSize(ts.Control()).FontWeight(700).TextColor(pal.Mute)
+						ui.Box(c).Padding(10, 12).Radius(14).Background(pal.Bg).Border(1, pal.Line).Children(func() {
+							ui.Text(c, row.snippet).Font("monospace").FontSize(ts.Caption()).LineHeight(1.45).TextColor(pal.Ink).Selectable()
+						})
+					})
+				}
+
+				// Action row
+				ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+					if row.optionPath != "" {
+						copyPathBtn := focusableButtonRow(c.Key("opt-sheet-copy-path"), pal, a.t("settings.copyPath", nil)).
+							MinHeight(ts.Px(40)).Padding(ts.Px(6), ts.Px(14)).Radius(14).
+							Background(pal.Caramel).Shadow(0, 10, 20, -10, pal.CarShadow).
+							Center().AutoFocus()
+						applyPudding(c, copyPathBtn, 0.60)
+						copyPathBtn.Children(func() {
+							ui.Text(c, a.t("settings.copyPath", nil)).FontSize(ts.Action()).FontWeight(750).TextColor(pal.CaramelInk).SingleLine()
+						})
+						if copyPathBtn.Clicked() {
+							a.copyAndFlash(c, row.optionPath)
+						}
+					}
+
+					if row.snippet != "" {
+						copySnipBtn := focusableButtonRow(c.Key("opt-sheet-copy-snippet"), pal, a.t("settings.copySnippet", nil)).
+							MinHeight(ts.Px(40)).Padding(ts.Px(6), ts.Px(14)).Radius(14).
+							Background(pal.Track).Center()
+						if row.optionPath == "" {
+							copySnipBtn.AutoFocus()
+						}
+						applyPudding(c, copySnipBtn, 0.55)
+						copySnipBtn.Children(func() {
+							ui.Text(c, a.t("settings.copySnippet", nil)).FontSize(ts.Action()).FontWeight(700).TextColor(pal.Ink).SingleLine()
+						})
+						if copySnipBtn.Clicked() {
+							a.copyAndFlash(c, row.snippet)
+						}
+					}
+
+					ui.Spacer(c)
+
+					closeBtn := focusableButtonRow(c.Key("opt-sheet-close"), pal, a.t("detail.close", nil)).
+						MinHeight(ts.Px(40)).Padding(ts.Px(6), ts.Px(16)).Radius(14).
+						Background(pal.Soft).Center()
+					if row.optionPath == "" && row.snippet == "" {
+						closeBtn.AutoFocus()
+					}
+					applyPudding(c, closeBtn, 0.55)
+					closeBtn.Children(func() {
+						ui.Text(c, a.t("detail.close", nil)).FontSize(ts.Action()).FontWeight(700).TextColor(pal.SoftInk).SingleLine()
+					})
+					if closeBtn.Clicked() {
+						a.closeOptionSheet(c)
+					}
+				})
+			})
+
+			if sheet.PressedOutside() || scrim.OverlayShortcut(0, ui.KeyEscape) {
+				a.closeOptionSheet(c)
 			}
 		})
 	})

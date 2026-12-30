@@ -19,17 +19,26 @@ var embeddedSnapshot []byte
 
 // Snapshot matches the JSON emitted by `nix eval --json -f pkgs/overview/data.nix`.
 type Snapshot struct {
-	Meta      Meta              `json:"meta"`
-	Sections  []Section         `json:"sections"`
-	Total     int               `json:"total"`
-	Core      CoreConfig        `json:"core"`
-	Programs  Programs          `json:"programs"`
-	Desktop   DesktopConfig     `json:"desktop"`
-	AI        AIConfig          `json:"ai"`
-	Network   NetworkConfig     `json:"network"`
-	Gaming    GamingConfig      `json:"gaming"`
-	Media     MediaConfig       `json:"media"`
-	Toolchain map[string]string `json:"toolchain"`
+	Meta       Meta                  `json:"meta"`
+	Sections   []Section             `json:"sections"`
+	Total      int                   `json:"total"`
+	OptionMeta map[string]OptionMeta `json:"optionMeta,omitempty"`
+	Core       CoreConfig            `json:"core"`
+	Programs   Programs              `json:"programs"`
+	Desktop    DesktopConfig         `json:"desktop"`
+	AI         AIConfig              `json:"ai"`
+	Network    NetworkConfig         `json:"network"`
+	Gaming     GamingConfig          `json:"gaming"`
+	Media      MediaConfig           `json:"media"`
+	Toolchain  map[string]string     `json:"toolchain"`
+}
+
+type OptionMeta struct {
+	Path        string `json:"path"`
+	Scope       string `json:"scope"`
+	Type        string `json:"type"`
+	Default     string `json:"default"`
+	Description string `json:"description"`
 }
 
 type CoreConfig struct {
@@ -53,6 +62,7 @@ type Meta struct {
 	HomeManagerRev string `json:"homeManagerRev"`
 	PackageCount   int    `json:"packageCount"`
 	LocalCount     int    `json:"localCount"`
+	SystemCount    int    `json:"systemCount,omitempty"`
 }
 
 type Section struct {
@@ -68,6 +78,7 @@ type Package struct {
 	Homepage    *string  `json:"homepage"`
 	License     []string `json:"license"`
 	Local       bool     `json:"local"`
+	Scope       string   `json:"scope,omitempty"`
 	Section     string   `json:"section"`
 	Module      *string  `json:"module"`
 	Icon        *string  `json:"icon"`
@@ -75,6 +86,22 @@ type Package struct {
 	MainProgram *string  `json:"mainProgram"`
 	Programs    []string `json:"programs"`
 	DesktopID   *string  `json:"desktopId,omitempty"`
+}
+
+const (
+	scopeAll    = "all"
+	scopeHome   = "home"
+	scopeSystem = "system"
+	scopeBoth   = "both"
+)
+
+func effectiveScope(pkg Package) string {
+	switch pkg.Scope {
+	case scopeHome, scopeSystem, scopeBoth:
+		return pkg.Scope
+	default:
+		return scopeHome
+	}
 }
 
 type Programs struct {

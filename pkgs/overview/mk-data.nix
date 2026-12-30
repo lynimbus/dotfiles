@@ -98,6 +98,114 @@ let
       fromFirstPkg
     ];
 
+  originFromNixosEnable =
+    group: name:
+    if
+      name != null
+      && name != ""
+      && builtins.isAttrs group
+      && group ? ${name}
+      && builtins.isAttrs group.${name}
+      && group.${name} ? enable
+    then
+      originFromEnable group.${name}.enable
+    else
+      null;
+
+  # Resolve the owning modules/<scenario>/ file for each NixOS
+  # environment.systemPackages definition. Unattributed NixOS base closure
+  # packages return null so they are excluded from the Overview catalog.
+  originForSystemDef =
+    definition:
+    let
+      direct = originOf definition.file;
+      progMatch = builtins.match ".*/modules/programs/(.*/)?([^/.]+)(\\.nix)?" definition.file;
+      progName = if progMatch == null then null else builtins.elemAt progMatch 1;
+      fromProg = originFromNixosEnable nixos.options.programs progName;
+
+      virtMatch = builtins.match ".*/modules/virtualisation/(.*/)?([^/.]+)(\\.nix)?" definition.file;
+      virtName = if virtMatch == null then null else builtins.elemAt virtMatch 1;
+      fromVirt = originFromNixosEnable nixos.options.virtualisation virtName;
+
+      svcMatch = builtins.match ".*/modules/services/(.*/)?([^/.]+)(\\.nix)?" definition.file;
+      svcName = if svcMatch == null then null else builtins.elemAt svcMatch 1;
+      fromSvc = originFromNixosEnable nixos.options.services svcName;
+
+      firstPkgName =
+        if builtins.isList definition.value && definition.value != [ ] then
+          let
+            firstPkg = builtins.head definition.value;
+          in
+          if builtins.isAttrs firstPkg then firstPkg.pname or firstPkg.name or "" else ""
+        else
+          "";
+      fromFirstProg = originFromNixosEnable nixos.options.programs firstPkgName;
+      fromFirstVirt = originFromNixosEnable nixos.options.virtualisation firstPkgName;
+      fromFirstSvc = originFromNixosEnable nixos.options.services firstPkgName;
+    in
+    lib.findFirst (origin: origin != null) null [
+      direct
+      fromProg
+      fromVirt
+      fromSvc
+      fromFirstProg
+      fromFirstVirt
+      fromFirstSvc
+    ];
+
+  systemDefsWithOrigin = builtins.concatMap (
+    definition:
+    let
+      origin = originForSystemDef definition;
+    in
+    if origin == null || !builtins.isList definition.value then
+      [ ]
+    else
+      builtins.concatMap (
+        pkg:
+        if builtins.isAttrs pkg then
+          [
+            {
+              inherit pkg origin;
+            }
+          ]
+        else
+          [ ]
+      ) definition.value
+  ) nixos.options.environment.systemPackages.definitionsWithLocations;
+
+  # Some NixOS program modules (e.g. programs.gamescope with capSysNice = true)
+  # expose their binary via security.wrappers instead of environment.systemPackages.
+  # Include any flake-enabled nixos.options.programs.<name> that declares a derivation
+  # in programs.<name>.package so those user-enabled programs appear in Overview too.
+  enabledNixosProgramDefs = builtins.concatMap (
+    name:
+    let
+      cfg = systemConfig.programs.${name} or { };
+      origin = originFromNixosEnable nixos.options.programs name;
+      pkg = cfg.package or null;
+    in
+    if
+      origin != null && (cfg.enable or false) && builtins.isAttrs pkg && (pkg.type or "") == "derivation"
+    then
+      [
+        {
+          inherit pkg origin;
+        }
+      ]
+    else
+      [ ]
+  ) (builtins.attrNames nixos.options.programs);
+
+  allSystemDefsWithOrigin = systemDefsWithOrigin ++ enabledNixosProgramDefs;
+
+  systemOriginMap = builtins.listToAttrs (
+    map (entry: {
+      name = entry.pkg.pname or entry.pkg.name or "?";
+      value = entry.origin;
+    }) allSystemDefsWithOrigin
+  );
+
   originMap = builtins.listToAttrs (
     builtins.concatMap (
       definition:
@@ -252,12 +360,12 @@ let
       null;
 
   pkgInfo =
-    drv:
+    scope: originLookup: drv:
     let
       pname = drv.pname or drv.name or "unknown";
       meta = drv.meta or { };
       origin =
-        originMap.${pname} or {
+        originLookup.${pname} or {
           scenario = "core";
           module = null;
         };
@@ -268,7 +376,7 @@ let
           map (l: l.shortName or l.spdxId or "unknown") (lib.toList meta.license);
     in
     {
-      inherit pname;
+      inherit pname scope;
       version = drv.version or null;
       description = meta.description or null;
       homepage = meta.homepage or null;
@@ -304,7 +412,376 @@ let
     in
     map (entry: entry.item) (builtins.sort (a: b: a.index < b.index) unique);
 
-  packages = builtins.filter (p: !isInternal p.pname) (dedupe (map pkgInfo home.home.packages));
+  homePackages = builtins.filter (p: !isInternal p.pname) (
+    dedupe (map (pkgInfo "home" originMap) home.home.packages)
+  );
+
+  systemPackages = builtins.filter (p: !isInternal p.pname) (
+    dedupe (map (entry: pkgInfo "system" systemOriginMap entry.pkg) allSystemDefsWithOrigin)
+  );
+
+  systemPkgByName = builtins.listToAttrs (
+    map (p: {
+      name = p.pname;
+      value = p;
+    }) systemPackages
+  );
+
+  homePkgSet = builtins.listToAttrs (
+    map (p: {
+      name = p.pname;
+      value = true;
+    }) homePackages
+  );
+
+  mergedHomePackages = map (
+    p:
+    if systemPkgByName ? ${p.pname} then
+      let
+        sysPkg = systemPkgByName.${p.pname};
+      in
+      p
+      // {
+        scope = "both";
+        module = if p.module != null then p.module else sysPkg.module;
+        section = if p.module != null then p.section else sysPkg.section;
+      }
+    else
+      p
+  ) homePackages;
+
+  onlySystemPackages = builtins.filter (p: !(homePkgSet ? ${p.pname})) systemPackages;
+
+  packages = mergedHomePackages ++ onlySystemPackages;
+
+  # Safely format option default values without ever failing nix eval on
+  # derivations, functions, or unserializable structures.
+  formatDefaultVal =
+    val:
+    let
+      tried = builtins.tryEval (
+        if val == null then
+          "null"
+        else if builtins.isBool val then
+          if val then "true" else "false"
+        else if builtins.isInt val || builtins.isFloat val then
+          toString val
+        else if builtins.isString val then
+          builtins.toJSON val
+        else if builtins.isList val then
+          if val == [ ] then
+            "[ ]"
+          else if
+            builtins.length val <= 6
+            && builtins.all (x: builtins.isString x || builtins.isInt x || builtins.isBool x) val
+          then
+            "[ " + lib.concatStringsSep " " (map formatDefaultVal val) + " ]"
+          else
+            "[ ... ]"
+        else if builtins.isAttrs val then
+          if val ? _type && val._type == "literalExpression" && val ? text then
+            val.text
+          else if val ? type && val.type == "derivation" then
+            "<derivation>"
+          else if val == { } then
+            "{ }"
+          else
+            "{ ... }"
+        else if builtins.isFunction val then
+          "<function>"
+        else
+          ""
+      );
+    in
+    if tried.success && builtins.isString tried.value then tried.value else "";
+
+  extractText =
+    v:
+    let
+      tried = builtins.tryEval (
+        if builtins.isString v then
+          v
+        else if builtins.isAttrs v && v ? text && builtins.isString v.text then
+          v.text
+        else
+          ""
+      );
+    in
+    if tried.success then lib.strings.trim tried.value else "";
+
+  extractOptionMeta =
+    rootOpts: scope: attrPath:
+    let
+      opt = lib.attrByPath attrPath null rootOpts;
+      typeTry = builtins.tryEval (
+        if builtins.isAttrs opt && opt ? type && builtins.isAttrs opt.type && opt.type ? description then
+          toString opt.type.description
+        else
+          ""
+      );
+      defaultStr =
+        if !builtins.isAttrs opt then
+          ""
+        else if opt ? defaultText then
+          extractText opt.defaultText
+        else if opt ? default then
+          formatDefaultVal opt.default
+        else
+          "";
+      descStr = if builtins.isAttrs opt && opt ? description then extractText opt.description else "";
+    in
+    {
+      path = lib.concatStringsSep "." attrPath;
+      inherit scope;
+      type = if typeTry.success then lib.strings.trim typeTry.value else "";
+      default = defaultStr;
+      description = descStr;
+    };
+
+  nixosOpt = extractOptionMeta nixos.options "nixos";
+  hmOpt = extractOptionMeta hmOpts "home-manager";
+
+  optionMeta = {
+    "core.kernel" = nixosOpt [
+      "boot"
+      "kernelPackages"
+    ];
+    "core.bootloader" = nixosOpt [
+      "boot"
+      "loader"
+      "systemd-boot"
+      "enable"
+    ];
+    "core.timezone" = nixosOpt [
+      "time"
+      "timeZone"
+    ];
+    "core.locale" = nixosOpt [
+      "i18n"
+      "defaultLocale"
+    ];
+    "core.etcOverlay" = nixosOpt [
+      "system"
+      "etc"
+      "overlay"
+      "enable"
+    ];
+    "core.zramSwap" = nixosOpt [
+      "zramSwap"
+      "enable"
+    ];
+    "core.nixLd" = nixosOpt [
+      "programs"
+      "nix-ld"
+      "enable"
+    ];
+    "core.comma" = nixosOpt [
+      "programs"
+      "comma"
+      "enable"
+    ];
+    "core.nh" = nixosOpt [
+      "programs"
+      "nh"
+      "enable"
+    ];
+
+    "fish.enable" = hmOpt [
+      "programs"
+      "fish"
+      "enable"
+    ];
+    "fish.aliases" = hmOpt [
+      "programs"
+      "fish"
+      "shellAliases"
+    ];
+    "fish.init" = hmOpt [
+      "programs"
+      "fish"
+      "interactiveShellInit"
+    ];
+
+    "ghostty.enable" = hmOpt [
+      "programs"
+      "ghostty"
+      "enable"
+    ];
+    "ghostty.settings" = hmOpt [
+      "programs"
+      "ghostty"
+      "settings"
+    ];
+
+    "zoxide.enable" = hmOpt [
+      "programs"
+      "zoxide"
+      "enable"
+    ];
+    "zoxide.options" = hmOpt [
+      "programs"
+      "zoxide"
+      "options"
+    ];
+
+    "git.enable" = hmOpt [
+      "programs"
+      "git"
+      "enable"
+    ];
+    "git.settings" = hmOpt [
+      "programs"
+      "git"
+      "settings"
+    ];
+
+    "jujutsu.enable" = hmOpt [
+      "programs"
+      "jujutsu"
+      "enable"
+    ];
+    "jujutsu.settings" = hmOpt [
+      "programs"
+      "jujutsu"
+      "settings"
+    ];
+
+    "direnv.enable" = hmOpt [
+      "programs"
+      "direnv"
+      "enable"
+    ];
+    "direnv.nix-direnv" = hmOpt [
+      "programs"
+      "direnv"
+      "nix-direnv"
+      "enable"
+    ];
+
+    "ssh.enable" = hmOpt [
+      "programs"
+      "ssh"
+      "enable"
+    ];
+    "ssh.hosts" = hmOpt [
+      "programs"
+      "ssh"
+      "settings"
+    ];
+
+    "desktop.compositors" = hmOpt [
+      "programs"
+      "umbriel"
+      "enable"
+    ];
+    "desktop.shell" = hmOpt [
+      "programs"
+      "noctalia"
+      "enable"
+    ];
+    "desktop.greeter" = nixosOpt [
+      "services"
+      "displayManager"
+      "noctalia-greeter"
+      "enable"
+    ];
+    "desktop.inputMethod" = nixosOpt [
+      "i18n"
+      "inputMethod"
+      "type"
+    ];
+    "desktop.sessionVariables" = hmOpt [
+      "home"
+      "sessionVariables"
+    ];
+    "desktop.userServices" = hmOpt [
+      "systemd"
+      "user"
+      "services"
+    ];
+    "desktop.userTimers" = hmOpt [
+      "systemd"
+      "user"
+      "timers"
+    ];
+    "desktop.fonts" = nixosOpt [
+      "fonts"
+      "packages"
+    ];
+
+    "ai.docker" = nixosOpt [
+      "virtualisation"
+      "docker"
+      "enable"
+    ];
+    "ai.hyMt2" = hmOpt [
+      "systemd"
+      "user"
+      "services"
+    ];
+
+    "gaming.steam" = nixosOpt [
+      "programs"
+      "steam"
+      "enable"
+    ];
+    "gaming.gamescope" = nixosOpt [
+      "programs"
+      "gamescope"
+      "enable"
+    ];
+    "gaming.gamemode" = nixosOpt [
+      "programs"
+      "gamemode"
+      "enable"
+    ];
+    "gaming.ntsync" = nixosOpt [
+      "boot"
+      "kernelModules"
+    ];
+    "gaming.dynamicBoost" = nixosOpt [
+      "hardware"
+      "nvidia"
+      "dynamicBoost"
+      "enable"
+    ];
+
+    "media.pipewire" = nixosOpt [
+      "services"
+      "pipewire"
+      "enable"
+    ];
+    "media.rnnoise" = hmOpt [
+      "xdg"
+      "configFile"
+    ];
+    "media.mpv" = hmOpt [
+      "programs"
+      "mpv"
+      "enable"
+    ];
+
+    "network.networkManager" = nixosOpt [
+      "networking"
+      "networkmanager"
+      "enable"
+    ];
+    "network.singBox" = nixosOpt [
+      "services"
+      "sing-box"
+      "enable"
+    ];
+    "network.openssh" = nixosOpt [
+      "services"
+      "openssh"
+      "enable"
+    ];
+
+    "toolchain" = hmOpt [
+      "home"
+      "packages"
+    ];
+  };
 
   sections = builtins.filter (s: s.items != [ ]) (
     map (key: {
@@ -324,9 +801,12 @@ in
     homeManagerRev = inputs.home-manager.shortRev or "unknown";
     packageCount = builtins.length packages;
     localCount = builtins.length (builtins.filter (p: p.local) packages);
+    systemCount = builtins.length (
+      builtins.filter (p: p.scope == "system" || p.scope == "both") packages
+    );
   };
 
-  inherit sections;
+  inherit sections optionMeta;
   total = builtins.length (builtins.concatMap (section: section.items) sections);
 
   core = {

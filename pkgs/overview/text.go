@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/url"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -280,4 +281,31 @@ func localSourcePath(repoRoot, position string) (string, bool) {
 		return "", false
 	}
 	return absPath, true
+}
+
+// localModulePath resolves a repo-relative module file or directory against
+// repoRoot while ensuring the target stays within repoRoot. When the resolved
+// path is a directory containing default.nix, it resolves directly to that
+// default.nix file. Returns ok=false if repoRoot is empty, the path is unsafe,
+// or the target does not exist on disk.
+func localModulePath(repoRoot, rawModule string) (absPath, displayPath string, ok bool) {
+	relPath, _, valid := parsePackagePosition(rawModule)
+	if !valid {
+		return "", "", false
+	}
+	resolved, inRepo := localSourcePath(repoRoot, relPath)
+	if !inRepo {
+		return "", relPath, false
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", relPath, false
+	}
+	if info.IsDir() {
+		defaultNix := filepath.Join(resolved, "default.nix")
+		if defInfo, err := os.Stat(defaultNix); err == nil && !defInfo.IsDir() {
+			return defaultNix, path.Join(relPath, "default.nix"), true
+		}
+	}
+	return resolved, relPath, true
 }
