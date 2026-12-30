@@ -32,8 +32,28 @@ namespace fcitx {
 FCITX_CONFIG_ENUM(TargetLanguage, English, Japanese, Korean, French, German,
                   Spanish, Russian);
 
+FCITX_CONFIG_ENUM(ProviderSlot, Primary, Secondary);
+
+FCITX_CONFIGURATION(
+    SecondaryProviderConfig,
+    Option<std::string> endpoint{this, "SecondaryEndpoint",
+                                 "Secondary translation server address", ""};
+    Option<std::string> model{this, "SecondaryModel",
+                              "Secondary translation model name", ""};
+    Option<std::string> apiKey{
+        this, "SecondaryApiKey",
+        "Secondary API key for Bearer authentication (optional)", ""};
+    Option<std::string> apiKeyEnvVar{
+        this, "SecondaryApiKeyEnvVar",
+        "Secondary environment variable name containing API key (used when "
+        "SecondaryApiKey is empty)",
+        ""};);
+
 FCITX_CONFIGURATION(
     HyMtTranslateConfig,
+    Option<ProviderSlot> activeProvider{this, "ActiveProvider",
+                                        "Active provider profile",
+                                        ProviderSlot::Primary};
     Option<std::string> endpoint{this, "Endpoint", "Translation server address",
                                  "http://127.0.0.1:11435/v1/chat/completions"};
     Option<std::string> model{this, "Model", "Translation model name",
@@ -47,6 +67,34 @@ FCITX_CONFIGURATION(
                                      "Environment variable name containing API "
                                      "key (used when ApiKey is empty)",
                                      ""};
+    Option<SecondaryProviderConfig> secondary{this, "Secondary",
+                                              "Secondary provider profile"};
+    Option<std::string> systemPrompt{
+        this, "SystemPrompt", "Optional system prompt prepended to requests",
+        ""};
+    Option<std::string> promptTemplate{
+        this, "PromptTemplate",
+        "User prompt template ({target_lang} and {text} placeholders)",
+        std::string(hymt::kDefaultPromptTemplate)};
+    Option<int, IntConstrain> maxTokens{this, "MaxTokens",
+                                        "Maximum output tokens", 512,
+                                        IntConstrain(64, 4096)};
+    Option<int, IntConstrain> temperature{
+        this, "Temperature", "Sampling temperature (percent, 70 = 0.70)", 70,
+        IntConstrain(0, 200)};
+    Option<int, IntConstrain> topP{
+        this, "TopP", "Nucleus sampling top-p (percent, 60 = 0.60)", 60,
+        IntConstrain(0, 100)};
+    Option<bool> enableLlamaCppSampling{
+        this, "EnableLlamaCppSampling",
+        "Include llama.cpp top_k and repetition_penalty fields", false};
+    Option<int, IntConstrain> topK{this, "TopK",
+                                   "llama.cpp top-k sampling (when enabled)",
+                                   20, IntConstrain(0, 200)};
+    Option<int, IntConstrain> repetitionPenalty{
+        this, "RepetitionPenalty",
+        "llama.cpp repetition penalty (percent, 105 = 1.05)", 105,
+        IntConstrain(100, 200)};
     Option<bool> stream{
         this, "Stream",
         "Stream partial translations via Server-Sent Events (SSE)", true};
@@ -65,6 +113,15 @@ FCITX_CONFIGURATION(
                                    "CycleTargetKey",
                                    "Switch target translation language",
                                    {Key("Control+Alt+Shift+L")}};
+    Option<KeyList> switchProviderKey{
+        this,
+        "SwitchProviderKey",
+        "Switch between Primary and Secondary provider",
+        {Key("Control+Alt+Shift+P")}};
+    Option<KeyList> retranslateKey{this,
+                                   "RetranslateKey",
+                                   "Evict cache and re-translate current text",
+                                   {Key("Control+Alt+Shift+R")}};
     Option<KeyList> translateKey{this,
                                  "TranslateKey",
                                  "Translate current text immediately",
@@ -118,9 +175,22 @@ private:
     using TaskScheduler =
         hymt::TranslationScheduler<TrackableObjectReference<InputContext>>;
 
+    struct PendingProbe {
+        TrackableObjectReference<InputContext> icRef;
+        hymt::RequestConfig reqCfg;
+        std::string providerLabel;
+        uint64_t generation = 0;
+    };
+
     void workerLoop();
+    void cancelActiveTasks();
     void enqueueTranslation(InputContext *ic, const std::string &source,
                             bool commitOnDone);
+    void enqueueConnectionProbe(InputContext *ic);
+    void handleProbeDone(uint64_t generation,
+                         TrackableObjectReference<InputContext> icRef,
+                         const std::string &providerLabel,
+                         hymt::TranslationResult result);
     void handleTranslationPartial(uint64_t generation,
                                   TrackableObjectReference<InputContext> icRef,
                                   const std::string &source,
@@ -128,7 +198,7 @@ private:
     void handleTranslationDone(uint64_t generation,
                                TrackableObjectReference<InputContext> icRef,
                                const std::string &source,
-                               const std::string &targetLanguage,
+                               hymt::RequestConfig reqCfg,
                                hymt::TranslationResult result,
                                bool commitOnDone);
 
@@ -137,6 +207,7 @@ private:
     void onCommitFilter(InputContext *ic, std::string &orig);
 
     std::string currentTargetLanguage() const;
+    std::string currentProviderLabel() const;
     hymt::RequestConfig currentRequestConfig() const;
     bool isChineseInputMethod(InputContext *ic) const;
     static std::optional<std::string> currentCandidateText(InputContext *ic);
@@ -148,6 +219,9 @@ private:
     void syncStatusAction(InputContext *ic = nullptr);
     void toggleAutoTranslate(InputContext *ic, bool showToast);
     void cycleTargetLanguage(InputContext *ic);
+    void switchProvider(InputContext *ic);
+    void retranslateCurrent(InputContext *ic, HyMtContextState *state,
+                            const std::string &source);
 
     void updatePanelDisplay(InputContext *ic, std::string_view buffer,
                             std::string_view preview, bool showBufferHints,
@@ -170,12 +244,17 @@ private:
 
     SimpleAction statusAction_;
     ScopedConnection statusActionConn_;
+    SimpleAction switchProviderAction_;
+    ScopedConnection switchProviderActionConn_;
+    SimpleAction testConnectionAction_;
+    ScopedConnection testConnectionActionConn_;
 
     std::vector<std::unique_ptr<HandlerTableEntry<EventHandler>>>
         eventWatchers_;
     ScopedConnection commitFilterConn_;
 
     std::shared_ptr<std::atomic<bool>> alive_;
+    std::optional<hymt::RequestConfig> lastLoadedReqCfg_;
     bool autoTranslateActive_ = false;
     bool updatingPanel_ = false;
     bool bypassCommitFilter_ = false;
@@ -183,6 +262,8 @@ private:
     std::mutex taskMutex_;
     std::condition_variable taskCv_;
     TaskScheduler scheduler_;
+    std::optional<PendingProbe> pendingProbe_;
+    std::atomic<uint64_t> latestProbeGeneration_{0};
     bool stopping_ = false;
     std::thread workerThread_;
 };
