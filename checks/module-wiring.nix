@@ -113,8 +113,7 @@ let
   radminTrustedMsg = "modules/network/radmin-vpn.nix: radminvpn0 must not be in trustedInterfaces";
   blackholeScopeMsg = "modules/ai/blackhole.nix: scope 0x2024/0x2027 mark rule to -i docker0";
   firewallFailures =
-    lib.optional radminTrusted radminTrustedMsg
-    ++ lib.optional (!blackholeScoped) blackholeScopeMsg;
+    lib.optional radminTrusted radminTrustedMsg ++ lib.optional (!blackholeScoped) blackholeScopeMsg;
 
   liveFilesForced = builtins.deepSeq (builtins.attrNames homeCfg.home.file) (
     builtins.deepSeq (builtins.attrNames homeCfg.xdg.configFile) (
