@@ -110,11 +110,11 @@ let
   radminTrusted = builtins.elem "radminvpn0" firewallCfg.trustedInterfaces;
   blackholeRule = "-i docker0 -s 172.17.0.0/16 -j MARK --set-xmark 0x2024/0x2027";
   blackholeScoped = lib.hasInfix blackholeRule firewallCfg.extraCommands;
+  radminTrustedMsg = "modules/network/radmin-vpn.nix: radminvpn0 must not be in trustedInterfaces";
+  blackholeScopeMsg = "modules/ai/blackhole.nix: scope 0x2024/0x2027 mark rule to -i docker0";
   firewallFailures =
-    lib.optional radminTrusted
-      "modules/network/radmin-vpn.nix: radminvpn0 must not be in networking.firewall.trustedInterfaces"
-    ++ lib.optional (!blackholeScoped)
-      "modules/ai/blackhole.nix: networking.firewall.extraCommands must scope 0x2024/0x2027 to -i docker0";
+    lib.optional radminTrusted radminTrustedMsg
+    ++ lib.optional (!blackholeScoped) blackholeScopeMsg;
 
   liveFilesForced = builtins.deepSeq (builtins.attrNames homeCfg.home.file) (
     builtins.deepSeq (builtins.attrNames homeCfg.xdg.configFile) (
