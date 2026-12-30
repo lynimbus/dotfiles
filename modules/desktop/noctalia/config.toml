@@ -11,6 +11,10 @@ order = ["bar"]
 
 [bar.bar]
 background_opacity = 0.0
+# Stop publishing the bar shape via ext-background-effect-v1; Umbriel applies
+# client blur regions without layer_rule/blur_ignore_alpha, painting a tinted
+# glass backdrop across the transparent bar gaps.
+compositor_blur = false
 border_width = 0.0
 capsule = true
 capsule_border = "outline_variant"
