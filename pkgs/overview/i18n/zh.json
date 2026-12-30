@@ -48,6 +48,7 @@
     "copyError": "复制错误",
     "dismiss": "关闭提示",
     "keepNoticesOpen": "保持通知常驻",
+    "disableSingleKeyShortcuts": "停用单键快捷键",
     "translating": "正在翻译 {done}/{total}",
     "translateFailed": "翻译服务不可用",
     "retryTranslate": "重试翻译",

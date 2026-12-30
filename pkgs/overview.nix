@@ -31,7 +31,7 @@ buildMyGoApp {
     version
     src
     ;
-  vendorHash = "sha256-TNAiiIsSkFQGvPr8d2lLVALjWrzS0ElRcgo2rl4zwMU=";
+  vendorHash = "sha256-DlKieXNAf4JeXL9Ng6zwDMt65W/D3qqo7HgxYpAoKXY=";
   packageName = "Overview";
   packageIdentifier = "dev.lynimbus.overview";
   extraLdflags = [

@@ -1666,17 +1666,23 @@ func TestTextScaleThemeAndControls(t *testing.T) {
 	})
 
 	type metrics struct {
-		fontSize    float32
-		searchH     float32
-		viewTabH    float32
-		langTabH    float32
-		shelfH      float32
-		chipH       float32
-		pkgCardH    float32
-		resetBtnH   float32
-		detailBtnH  float32
-		menuItemH   float32
-		narrowChipH float32
+		fontSize       float32
+		searchH        float32
+		viewTabH       float32
+		langTabH       float32
+		shelfH         float32
+		chipH          float32
+		pkgCardH       float32
+		resetBtnH      float32
+		errRetryH      float32
+		errCopyH       float32
+		errDismissH    float32
+		detailBtnH     float32
+		detailProgH    float32
+		detailMoreH    float32
+		detailSrcLinkH float32
+		menuItemH      float32
+		narrowChipH    float32
 	}
 
 	measure := func(t *testing.T, scale float32) metrics {
@@ -1696,6 +1702,17 @@ func TestTextScaleThemeAndControls(t *testing.T) {
 			pkgCardH: mustFindBounds(t, tt, pkg.Pname).H,
 		}
 
+		// Refresh Error Banner buttons scale monotonically without overflow.
+		app.refreshErr = "exit status 1: flake evaluation failed at /etc/nixos/flake.nix:42"
+		app.refreshErrDismissed = false
+		tt.Frame()
+		assertNoHorizontalOverflow(t, tt, 1280, fmt.Sprintf("wide-err-banner-%.1fx", scale))
+		m.errRetryH = mustFindBounds(t, tt, app.t("error.retry", nil)).H
+		m.errCopyH = mustFindBounds(t, tt, app.t("error.copy", nil)).H
+		m.errDismissH = mustFindBounds(t, tt, app.t("error.dismiss", nil)).H
+		app.refreshErr = ""
+		tt.Frame()
+
 		// Empty-state reset button.
 		app.query = "zzzz-nothing-matches"
 		tt.Frame()
@@ -1710,12 +1727,24 @@ func TestTextScaleThemeAndControls(t *testing.T) {
 		app.viewMode = viewOverview
 		tt.Frame()
 
-		// Detail sheet action buttons.
-		app.selectedPkg = &pkg
+		// Detail sheet action buttons, provided programs, source link, and Nix snippets.
+		richPkg := pkg
+		richPkg.Programs = []string{"prog-a", "prog-b", "prog-c", "prog-d", "prog-e", "prog-f", "prog-g", "prog-h", "prog-i", "prog-j"}
+		mainProg := "prog-a"
+		richPkg.MainProgram = &mainProg
+		pos := "/nix/store/00000000000000000000000000000000-source/pkgs/by-name/gi/git/package.nix:42"
+		richPkg.Position = &pos
+		richPkg.Local = false
+		srcDisplay, _, _, _ := app.packageSourceTarget(richPkg)
+		app.selectedPkg = &richPkg
+		app.sheetProgramsExpanded = false
 		app.sheetOpenAt = tt.Now()
 		tt.Frame()
 		assertNoHorizontalOverflow(t, tt, 1280, fmt.Sprintf("wide-detail-%.1fx", scale))
 		m.detailBtnH = mustFindBounds(t, tt, app.t("detail.copyName", nil)).H
+		m.detailProgH = mustFindBounds(t, tt, "prog-a").H
+		m.detailMoreH = mustFindBounds(t, tt, app.t("detail.showMorePrograms", map[string]any{"count": len(richPkg.Programs) - 8})).H
+		m.detailSrcLinkH = mustFindBounds(t, tt, srcDisplay).H
 		app.selectedPkg = nil
 		tt.Frame()
 
@@ -1729,11 +1758,27 @@ func TestTextScaleThemeAndControls(t *testing.T) {
 		app.menuPkg = nil
 		tt.Frame()
 
-		// Narrow viewport (<860px) overview + settings overflow and horizontal shelf chips.
+		// Narrow viewport (<860px) overview, error banner, detail sheet (with long source path), and settings overflow.
 		narrowApp := mustTestApp(t)
 		ntt := newTextScaleTester(narrowApp, 760, 900, scale)
 		assertNoHorizontalOverflow(t, ntt, 760, fmt.Sprintf("narrow-overview-%.1fx", scale))
 		m.narrowChipH = mustFindBounds(t, ntt, narrowApp.t("nav.allSections", nil)).H
+
+		narrowApp.refreshErr = "exit status 1: narrow flake refresh error"
+		narrowApp.refreshErrDismissed = false
+		ntt.Frame()
+		assertNoHorizontalOverflow(t, ntt, 760, fmt.Sprintf("narrow-err-banner-%.1fx", scale))
+		narrowApp.refreshErr = ""
+
+		narrowDetailPkg := richPkg
+		longPos := "/nix/store/00000000000000000000000000000000-source/pkgs/by-name/ve/very-long-package-directory-name/package.nix:42"
+		narrowDetailPkg.Position = &longPos
+		narrowApp.selectedPkg = &narrowDetailPkg
+		narrowApp.sheetProgramsExpanded = false
+		narrowApp.sheetOpenAt = ntt.Now()
+		ntt.Frame()
+		assertNoHorizontalOverflow(t, ntt, 760, fmt.Sprintf("narrow-detail-%.1fx", scale))
+		narrowApp.selectedPkg = nil
 
 		narrowApp.viewMode = viewSettings
 		ntt.Frame()
@@ -1770,7 +1815,13 @@ func TestTextScaleThemeAndControls(t *testing.T) {
 	checkGrowth("chip button height", m1.chipH, m15.chipH, m2.chipH)
 	checkGrowth("package card height", m1.pkgCardH, m15.pkgCardH, m2.pkgCardH)
 	checkGrowth("empty reset button height", m1.resetBtnH, m15.resetBtnH, m2.resetBtnH)
+	checkGrowth("error banner retry button height", m1.errRetryH, m15.errRetryH, m2.errRetryH)
+	checkGrowth("error banner copy button height", m1.errCopyH, m15.errCopyH, m2.errCopyH)
+	checkGrowth("error banner dismiss button height", m1.errDismissH, m15.errDismissH, m2.errDismissH)
 	checkGrowth("detail sheet button height", m1.detailBtnH, m15.detailBtnH, m2.detailBtnH)
+	checkGrowth("detail sheet program chip height", m1.detailProgH, m15.detailProgH, m2.detailProgH)
+	checkGrowth("detail sheet more programs toggle height", m1.detailMoreH, m15.detailMoreH, m2.detailMoreH)
+	checkGrowth("detail sheet source link height", m1.detailSrcLinkH, m15.detailSrcLinkH, m2.detailSrcLinkH)
 	checkGrowth("context menu item height", m1.menuItemH, m15.menuItemH, m2.menuItemH)
 }
 
@@ -1826,7 +1877,12 @@ func TestTextScaleCaramelIslandAndTopBarClearance(t *testing.T) {
 				islandLeft := max(float32(10), (float32(tc.w)-expandedW)*0.5)
 				islandRight := islandLeft + expandedW
 				expBottom := float32(10) + expandedH
-				for _, btnLabel := range []string{app.t("island.refreshNow", nil), app.t("island.close", nil)} {
+				for _, btnLabel := range []string{
+					app.t("island.keepNoticesOpen", nil),
+					app.t("island.disableSingleKeyShortcuts", nil),
+					app.t("island.refreshNow", nil),
+					app.t("island.close", nil),
+				} {
 					b := mustFindBounds(t, tt, btnLabel)
 					if b.X < islandLeft-1 || b.X+b.W > islandRight+1 || b.Y < 10 || b.Y+b.H > expBottom+1 {
 						t.Errorf("scale=%.1f: expanded island button %q bounds %+v clipped outside [%.1f..%.1f, 10..%.1f]",
@@ -1836,6 +1892,90 @@ func TestTextScaleCaramelIslandAndTopBarClearance(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("expanded-island-error-and-translate-controls-scale-monotonically", func(t *testing.T) {
+		type islMetrics struct {
+			width            float32
+			height           float32
+			copyErrH         float32
+			dismissErrH      float32
+			keepNoticesH     float32
+			disableShortcutH float32
+			retryTranslateH  float32
+			dismissNoticeH   float32
+		}
+		measureIsland := func(scale float32) islMetrics {
+			app := mustTestApp(t)
+			tt := newTextScaleTester(app, 1280, 900, scale)
+			app.refreshErr = "exit status 1: error in flake.nix"
+			app.translateErr = "translation service offline"
+			tt.Frame()
+			errIslandLabel := app.t("island.label", map[string]any{"host": app.snap.Meta.Hostname}) + " — " + app.t("island.refreshFailed", nil)
+			if err := tt.Click(errIslandLabel); err != nil {
+				t.Fatalf("scale=%.1f: click island: %v", scale, err)
+			}
+			assertNoHorizontalOverflow(t, tt, 1280, fmt.Sprintf("island-err-%.1fx", scale))
+			m := islMetrics{
+				width:            app.island.Width(),
+				height:           app.island.Height(),
+				copyErrH:         mustFindBounds(t, tt, app.t("island.copyError", nil)).H,
+				dismissErrH:      mustFindBounds(t, tt, app.t("island.dismiss", nil)).H,
+				keepNoticesH:     mustFindBounds(t, tt, app.t("island.keepNoticesOpen", nil)).H,
+				disableShortcutH: mustFindBounds(t, tt, app.t("island.disableSingleKeyShortcuts", nil)).H,
+				retryTranslateH:  mustFindBounds(t, tt, app.t("island.retryTranslate", nil)).H,
+			}
+
+			// Switch to notice row to measure isl-dismiss-notice scaling.
+			app.refreshErr = ""
+			app.island.noticeText = "Copied git"
+			tt.Frame()
+			m.dismissNoticeH = mustFindBounds(t, tt, app.t("island.dismiss", nil)).H
+			return m
+		}
+
+		m1 := measureIsland(1.0)
+		m15 := measureIsland(1.5)
+		m2 := measureIsland(2.0)
+
+		checkGrowth := func(name string, v1, v15, v2 float32) {
+			t.Helper()
+			if !(v15 > v1 && v2 > v15) {
+				t.Errorf("%s did not grow monotonically: 1.0x=%.1f 1.5x=%.1f 2.0x=%.1f", name, v1, v15, v2)
+			}
+		}
+		checkGrowth("expanded island width with error", m1.width, m15.width, m2.width)
+		checkGrowth("expanded island height with error", m1.height, m15.height, m2.height)
+		checkGrowth("isl-copy-err height", m1.copyErrH, m15.copyErrH, m2.copyErrH)
+		checkGrowth("isl-dismiss-err height", m1.dismissErrH, m15.dismissErrH, m2.dismissErrH)
+		checkGrowth("isl-dismiss-notice height", m1.dismissNoticeH, m15.dismissNoticeH, m2.dismissNoticeH)
+		checkGrowth("isl-keep-notices height", m1.keepNoticesH, m15.keepNoticesH, m2.keepNoticesH)
+		checkGrowth("isl-disable-single-key-shortcuts height", m1.disableShortcutH, m15.disableShortcutH, m2.disableShortcutH)
+		checkGrowth("isl-retry-translate height", m1.retryTranslateH, m15.retryTranslateH, m2.retryTranslateH)
+	})
+
+	t.Run("short-viewport-2x-clamps-and-scrolls-expanded-island", func(t *testing.T) {
+		app := mustTestApp(t)
+		tt := newTextScaleTester(app, 1280, 560, 2.0)
+		app.refreshErr = "exit status 1: error in flake.nix"
+		app.translateErr = "translation service offline"
+		tt.Frame()
+		errIslandLabel := app.t("island.label", map[string]any{"host": app.snap.Meta.Hostname}) + " — " + app.t("island.refreshFailed", nil)
+		if err := tt.Click(errIslandLabel); err != nil {
+			t.Fatalf("click island: %v", err)
+		}
+		// Height must be clamped to winHeight - 32 = 528.
+		if got := app.island.Height(); math.Abs(float64(got-528)) > 1.5 {
+			t.Fatalf("expected clamped expanded island height ~528 on 560px window, got %.1f", got)
+		}
+		// Footer controls remain present in the accessibility tree inside the scroll container.
+		for _, label := range []string{
+			app.t("island.retryRefresh", nil),
+			app.t("island.retryTranslate", nil),
+			app.t("island.close", nil),
+		} {
+			mustFindBounds(t, tt, label)
+		}
+	})
 }
 
 func TestTextScaleDynamicPreferenceUpdate(t *testing.T) {
@@ -1879,9 +2019,88 @@ func TestTextScaleDynamicPreferenceUpdate(t *testing.T) {
 	if math.Abs(float64(app.cachedTheme.FontSize-21.0)) > 0.01 {
 		t.Fatalf("1.5x FontSize = %.2f, want 21.0", app.cachedTheme.FontSize)
 	}
-	if app.island.Height() >= expH2 || math.Abs(float64(app.island.Height()-252)) > 2 {
-		t.Fatalf("expected expanded island height ~252 at 1.5x (was %.1f at 2.0x), got %.1f",
-			expH2, app.island.Height())
+	if app.island.Height() >= expH2 || math.Abs(float64(app.island.Height())-islandExpandedBaseHeight*1.5) > 2 {
+		t.Fatalf("expected expanded island height ~%.0f at 1.5x (was %.1f at 2.0x), got %.1f",
+			islandExpandedBaseHeight*1.5, expH2, app.island.Height())
+	}
+
+	// Dynamic TextScale update while expanded with an active error recomputes both width and height immediately.
+	app.refreshErr = "exit status 1: dynamic scale error"
+	tt.Frame()
+	errW15, errH15 := app.island.Width(), app.island.Height()
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2.0})
+	if app.island.Width() <= errW15 || app.island.Height() <= errH15 {
+		t.Fatalf("expected dynamic TextScale 1.5x->2.0x with active error to grow both W and H: before=(%.1f,%.1f) after=(%.1f,%.1f)",
+			errW15, errH15, app.island.Width(), app.island.Height())
+	}
+}
+
+func TestDisableSingleKeyShortcutsIslandToggleAndPersistence(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	t.Setenv("HOME", cfgDir)
+
+	tr, err := loadI18n()
+	if err != nil {
+		t.Fatalf("loadI18n: %v", err)
+	}
+	snap, err := parseSnapshot(embeddedSnapshot)
+	if err != nil {
+		t.Fatalf("parseSnapshot: %v", err)
+	}
+	app := newOverviewApp(snap, tr, "", time.Time{}, false, true)
+	app.syncLocaleFunc = nil // avoid mutating global MyGo locale in test
+	t.Cleanup(app.icons.Close)
+
+	tt := newTextScaleTester(app, 1280, 900, 1.0)
+	islandLabel := app.t("island.label", map[string]any{"host": app.snap.Meta.Hostname})
+	shortcutsLabel := app.t("island.disableSingleKeyShortcuts", nil)
+
+	if err := tt.Click(islandLabel); err != nil {
+		t.Fatalf("click island: %v", err)
+	}
+
+	toggleChecked := func() bool {
+		t.Helper()
+		info, ok := tt.Access(shortcutsLabel)
+		if !ok {
+			t.Fatalf("toggle %q not found in access tree", shortcutsLabel)
+		}
+		return info.Checked
+	}
+
+	if toggleChecked() {
+		t.Fatalf("expected initial toggle Checked=false, got true")
+	}
+
+	if err := tt.Click(shortcutsLabel); err != nil {
+		t.Fatalf("click toggle: %v", err)
+	}
+	if !app.disableSingleKeyShortcuts {
+		t.Fatalf("expected app.disableSingleKeyShortcuts=true after click")
+	}
+	if !toggleChecked() {
+		t.Fatalf("expected toggle Checked=true after click, got false")
+	}
+
+	// Verify persisted to prefs.json.
+	saved := loadPrefs()
+	if !saved.DisableSingleKeyShortcuts {
+		t.Fatalf("expected DisableSingleKeyShortcuts=true persisted in prefs.json, got %+v", saved)
+	}
+
+	// Verify toggle renders without clipping or horizontal overflow across 1.0x, 1.5x, 2.0x.
+	for _, scale := range []float32{1.0, 1.5, 2.0} {
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: scale})
+		assertNoHorizontalOverflow(t, tt, 1280, fmt.Sprintf("shortcuts-toggle-%.1fx", scale))
+		b := mustFindBounds(t, tt, shortcutsLabel)
+		islandW := app.island.Width()
+		islandH := app.island.Height()
+		islandLeft := max(float32(10), (1280-islandW)*0.5)
+		if b.X < islandLeft-1 || b.X+b.W > islandLeft+islandW+1 || b.Y < 10 || b.Y+b.H > 10+islandH+1 {
+			t.Errorf("scale=%.1f: toggle bounds %+v clipped outside island [%.1f..%.1f, 10..%.1f]",
+				scale, b, islandLeft, islandLeft+islandW, 10+islandH)
+		}
 	}
 }
 

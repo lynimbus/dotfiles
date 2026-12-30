@@ -1,6 +1,7 @@
 package main
 
 import (
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -265,4 +266,88 @@ func TestFlattenI18nMapKeyFiltering(t *testing.T) {
 			t.Errorf("expected key %q to be skipped, got %q", skipped, v)
 		}
 	}
+}
+
+func TestBCP47LocaleAndMyGoSync(t *testing.T) {
+	t.Run("bcp47Locale-mapping-and-fallback", func(t *testing.T) {
+		cases := []struct {
+			in   string
+			want string
+		}{
+			{"zh", "zh-Hans"},
+			{"ZH", "zh-Hans"},
+			{"en", "en"},
+			{"zh-Hant-TW", "zh-Hant-TW"},
+			{"ja", "ja"},
+			{"", "en"},
+			{"   ", "en"},
+			{"und", "en"},
+			{"not a valid tag!!!", "en"},
+		}
+		for _, tc := range cases {
+			if got := bcp47Locale(tc.in); got != tc.want {
+				t.Errorf("bcp47Locale(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("MyGoLanguages-default-first", func(t *testing.T) {
+		tr, err := loadI18n()
+		if err != nil {
+			t.Fatalf("loadI18n: %v", err)
+		}
+		got := tr.MyGoLanguages()
+		want := []string{"zh-Hans", "en"}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("MyGoLanguages() = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("setLocale-sync-callback-and-builtin-controls", func(t *testing.T) {
+		app := mustTestApp(t)
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		var synced []string
+		app.syncLocaleFunc = func(tag string) {
+			synced = append(synced, tag)
+			tt.SetLocale(tag)
+		}
+		// Apply initial locale to Tester just as main() does with mygo.App.SetLocale.
+		tt.SetLocale(bcp47Locale(app.locale))
+		app.query = "git"
+		tt.Frame()
+
+		hasAccessName := func(want string) bool {
+			_, ok := tt.Access(want)
+			return ok
+		}
+
+		// Default locale is zh -> MyGo SearchField clear button should expose "清除".
+		if app.locale != "zh" {
+			t.Fatalf("expected default locale zh, got %q", app.locale)
+		}
+		if !hasAccessName("清除") {
+			t.Fatalf("expected MyGo SearchField clear button accessible name %q in zh mode", "清除")
+		}
+
+		// Switch to en -> callback receives "en", clear button exposes "Clear".
+		app.setLocale("en")
+		tt.Frame()
+		if !reflect.DeepEqual(synced, []string{"en"}) {
+			t.Fatalf("expected syncLocaleFunc calls [en], got %v", synced)
+		}
+		if !hasAccessName("Clear") {
+			t.Fatalf("expected MyGo SearchField clear button accessible name %q in en mode", "Clear")
+		}
+
+		// Switch back to zh -> callback receives "zh-Hans", clear button exposes "清除".
+		app.setLocale("zh")
+		tt.Frame()
+		if !reflect.DeepEqual(synced, []string{"en", "zh-Hans"}) {
+			t.Fatalf("expected syncLocaleFunc calls [en zh-Hans], got %v", synced)
+		}
+		if !hasAccessName("清除") {
+			t.Fatalf("expected MyGo SearchField clear button accessible name %q after switching back to zh", "清除")
+		}
+	})
 }

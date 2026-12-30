@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/egoist/mygo"
+	_ "github.com/egoist/mygo/locales/zh-Hans"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -39,6 +40,8 @@ func main() {
 
 	repoRoot := resolveRepoRoot(*repoFlag, defaultRepoRoot)
 	app := newOverviewApp(initial.snap, tr, repoRoot, initial.modTime, initial.live, true)
+	mygo.App.SetLanguages(tr.MyGoLanguages()...)
+	mygo.App.SetLocale(bcp47Locale(app.locale))
 	defer func() {
 		app.setWindow(nil)
 		app.icons.Close()

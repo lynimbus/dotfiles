@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"golang.org/x/text/language"
 )
 
 type LocaleInfo struct {
@@ -154,6 +156,52 @@ func (tr *I18n) DefaultLocale() string {
 		return "zh"
 	}
 	return tr.languages[0].Code
+}
+
+// bcp47Locale maps Overview's short locale codes to valid BCP 47 tags for
+// MyGo's locale registry and root text shaping, falling back to "en" on
+// invalid or unknown tags.
+func bcp47Locale(code string) string {
+	c := strings.TrimSpace(code)
+	switch strings.ToLower(c) {
+	case "zh":
+		return "zh-Hans"
+	case "en":
+		return "en"
+	case "":
+		return "en"
+	}
+	tag, err := language.Parse(c)
+	if err != nil || tag == language.Und {
+		return "en"
+	}
+	base, _ := tag.Base()
+	if base.String() == "und" {
+		return "en"
+	}
+	return tag.String()
+}
+
+// MyGoLanguages returns the supported BCP 47 language tags in priority order
+// with DefaultLocale() first.
+func (tr *I18n) MyGoLanguages() []string {
+	if len(tr.languages) == 0 {
+		return []string{"en"}
+	}
+	seen := make(map[string]bool, len(tr.languages))
+	out := make([]string, 0, len(tr.languages))
+	add := func(code string) {
+		tag := bcp47Locale(code)
+		if !seen[tag] {
+			seen[tag] = true
+			out = append(out, tag)
+		}
+	}
+	add(tr.DefaultLocale())
+	for _, lang := range tr.languages {
+		add(lang.Code)
+	}
+	return out
 }
 
 func lookupWithFallback(byLocale map[string]map[string]string, locale, key string) string {

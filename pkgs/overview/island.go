@@ -172,7 +172,9 @@ func islandNoticeWidth(text string, scale float64, winWidth float32) float64 {
 	return islandClampWidth(w, winWidth, 20)
 }
 
-func islandExpandedShape(scale float64, winWidth, winHeight float32) islandShape {
+const islandExpandedBaseHeight = 200.0
+
+func islandExpandedShape(scale float64, winWidth, winHeight float32, desiredH float64) islandShape {
 	if scale <= 0 {
 		scale = 1
 	}
@@ -185,9 +187,13 @@ func islandExpandedShape(scale float64, winWidth, winHeight float32) islandShape
 	if w < minW {
 		w = minW
 	}
-	h := math.Round(168 * scale)
+	baseH := math.Round(islandExpandedBaseHeight * scale)
+	h := desiredH
+	if h < baseH {
+		h = baseH
+	}
 	if winHeight > 0 {
-		maxH := math.Max(120, float64(winHeight)-24)
+		maxH := math.Max(120, float64(winHeight)-32)
 		if h > maxH {
 			h = maxH
 		}
@@ -212,7 +218,7 @@ func newCaramelIsland() *CaramelIsland {
 
 // SyncScale updates CaramelIsland's base capsule and active target geometry
 // when desktop TextScale changes dynamically between frames.
-func (is *CaramelIsland) SyncScale(c *ui.Context, scale float32, winW, winH float32) bool {
+func (is *CaramelIsland) SyncScale(c *ui.Context, scale float32, winW, winH float32, expandedH float64) bool {
 	s := float64(normalizeTextScale(scale))
 	if math.Abs(is.textScale-s) <= 1e-4 {
 		return false
@@ -228,7 +234,7 @@ func (is *CaramelIsland) SyncScale(c *ui.Context, scale float32, winW, winH floa
 
 	now := c.Now()
 	if is.expanded {
-		is.To(islandExpandedShape(s, winW, winH), true, true, now)
+		is.To(islandExpandedShape(s, winW, winH, expandedH), true, true, now)
 	} else if is.noticeText != "" {
 		w := islandNoticeWidth(is.noticeText, s, winW)
 		is.To(islandShape{W: w, H: is.bean.H, R: is.bean.R}, false, true, now)
@@ -563,28 +569,8 @@ func (is *CaramelIsland) DismissNotice(c *ui.Context) {
 	}
 }
 
-func clampExpandedIslandShape(winWidth, winHeight float32, desiredH float64) islandShape {
-	w := math.Min(396, float64(winWidth-32))
-	if w < 280 {
-		w = 280
-	}
-	if winWidth > 40 && w > float64(winWidth-20) {
-		w = float64(winWidth - 20)
-	}
-	h := desiredH
-	if h < 168 {
-		h = 168
-	}
-	if winHeight > 200 {
-		if maxH := float64(winHeight - 32); h > maxH {
-			h = maxH
-		}
-	}
-	return islandShape{W: w, H: h, R: 32}
-}
-
 func (is *CaramelIsland) Toggle(c *ui.Context, winWidth float32) {
-	is.ToggleWithSize(c, winWidth, 0, 168)
+	is.ToggleWithSize(c, winWidth, 0, 0)
 }
 
 func (is *CaramelIsland) ToggleWithSize(c *ui.Context, winWidth, winHeight float32, desiredH float64) {
@@ -592,14 +578,13 @@ func (is *CaramelIsland) ToggleWithSize(c *ui.Context, winWidth, winHeight float
 	prefs := c.Preferences()
 	rm := prefs.ReduceMotion
 	scale := float64(normalizeTextScale(prefs.TextScale))
-	_, winH := c.Size()
+	if winHeight <= 0 {
+		_, winHeight = c.Size()
+	}
 	if is.expanded {
 		is.To(is.bean, false, rm, now)
 	} else {
-		goal := islandExpandedShape(scale, winWidth, winH)
-		if desiredH > goal.H {
-			goal = clampExpandedIslandShape(winWidth, winH, desiredH)
-		}
+		goal := islandExpandedShape(scale, winWidth, winHeight, desiredH)
 		is.To(goal, true, rm, now)
 	}
 }
@@ -609,11 +594,8 @@ func (is *CaramelIsland) ResizeExpanded(c *ui.Context, winWidth, winHeight float
 		return
 	}
 	scale := float64(normalizeTextScale(c.Preferences().TextScale))
-	goal := islandExpandedShape(scale, winWidth, winHeight)
-	if desiredH > goal.H {
-		goal = clampExpandedIslandShape(winWidth, winHeight, desiredH)
-	}
-	if math.Abs(goal.W-is.final.W) < 2 && math.Abs(goal.H-is.final.H) < 2 {
+	goal := islandExpandedShape(scale, winWidth, winHeight, desiredH)
+	if math.Abs(goal.W-is.final.W) < 2 && math.Abs(goal.H-is.final.H) < 2 && math.Abs(goal.R-is.final.R) < 1 {
 		return
 	}
 	is.To(goal, true, c.Preferences().ReduceMotion, c.Now())
