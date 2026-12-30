@@ -35,6 +35,15 @@ assert_contains() {
 	fi
 }
 
+write_stub() {
+	local path="$1"
+	{
+		printf '#!%s\n' "$BASH"
+		cat
+	} >"$path"
+	chmod +x "$path"
+}
+
 # ---------------------------------------------------------------------------
 # 1. Unit tests via sourcing scripts/bump-packages.sh (verifies BASH_SOURCE guard)
 # ---------------------------------------------------------------------------
@@ -42,8 +51,7 @@ assert_contains() {
 unit_bin="$work_dir/unit-bin"
 mkdir -p "$unit_bin"
 
-cat >"$unit_bin/curl" <<'EOF'
-#!/usr/bin/env bash
+write_stub "$unit_bin/curl" <<'EOF'
 url="${*: -1}"
 case "$url" in
 *valid-app.yml)
@@ -63,42 +71,12 @@ YML
 *missing-ver-app.yml)
 	printf 'files:\n  - url: https://example.com/2.43.1-123/app.tar.gz\n'
 	;;
-*valid-manifest.json)
-	printf '{"version":"1.2.3"}\n'
-	;;
-*bad-manifest.json)
-	printf '{"version":"not a version!"}\n'
-	;;
-*empty-manifest.json)
-	printf '{}\n'
-	;;
-*maven-metadata.xml)
-	cat <<'XML'
-<metadata>
-  <versioning>
-    <latest>9.6.0-alpha12</latest>
-    <release>9.6.0-alpha12</release>
-    <versions>
-      <version>9.5.9</version>
-      <version>9.5.29</version>
-      <version>9.6.0-alpha12</version>
-      <version>9.6.0-beta1</version>
-    </versions>
-  </versioning>
-</metadata>
-XML
-	;;
-*maven-prerelease-only.xml)
-	printf '<metadata><versioning><versions><version>1.0.0-alpha1</version></versions></versioning></metadata>\n'
-	;;
 *)
 	echo "unexpected url: $url" >&2
 	exit 22
 	;;
 esac
 EOF
-chmod +x "$unit_bin/curl"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$unit_bin/curl"
 
 # Source bump-packages.sh in a subshell with no nix/nix-update on PATH to confirm
 # sourcing does not execute main() or setup_shims().
@@ -194,13 +172,40 @@ make_fake_repo() {
 	install -m 755 "$repo_src/scripts/bump-packages.sh" "$dir/scripts/bump-packages.sh"
 
 	# Stub git (not a git checkout unless caller creates .git)
-	cat >"$dir/bin/git" <<'EOF'
-#!/usr/bin/env bash
+	write_stub "$dir/bin/git" <<'EOF'
 echo "fatal: not a git repository" >&2
 exit 129
 EOF
-	chmod +x "$dir/bin/git"
-	sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$dir/bin/git"
+}
+
+write_nix_eval_stub() {
+	local dir="$1"
+	{
+		cat <<'EOF'
+if [ "${1:-}" = "eval" ]; then
+	cat <<'JSON'
+EOF
+		cat
+		cat <<'EOF'
+JSON
+	exit 0
+fi
+exit 0
+EOF
+	} | write_stub "$dir/bin/nix"
+}
+
+write_antigravity_fixture() {
+	local dir="$1"
+	local hash="${2:-sha256-oldhash=}"
+	cat >"$dir/pkgs/antigravity-hub.nix" <<EOF
+{
+  version ? "2.43.1",
+  buildId ? "1111111111",
+  hash ? "$hash",
+}:
+{ inherit version buildId hash; }
+EOF
 }
 
 # ---------------------------------------------------------------------------
@@ -209,20 +214,9 @@ EOF
 
 hotfix_repo="$work_dir/hotfix"
 make_fake_repo "$hotfix_repo"
+write_antigravity_fixture "$hotfix_repo"
 
-cat >"$hotfix_repo/pkgs/antigravity-hub.nix" <<'EOF'
-{
-  version ? "2.43.1",
-  buildId ? "1111111111",
-  hash ? "sha256-oldhash=",
-}:
-{ inherit version buildId hash; }
-EOF
-
-cat >"$hotfix_repo/bin/nix" <<'EOF'
-#!/usr/bin/env bash
-if [ "${1:-}" = "eval" ]; then
-	cat <<'JSON'
+write_nix_eval_stub "$hotfix_repo" <<'JSON'
 {
   "antigravity-hub": {
     "flags": ["--build", "--bump-app-manifest=https://example.test/app.yml"],
@@ -232,27 +226,17 @@ if [ "${1:-}" = "eval" ]; then
   }
 }
 JSON
-	exit 0
-fi
-exit 0
-EOF
-chmod +x "$hotfix_repo/bin/nix"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$hotfix_repo/bin/nix"
 
-cat >"$hotfix_repo/bin/curl" <<'EOF'
-#!/usr/bin/env bash
+write_stub "$hotfix_repo/bin/curl" <<'EOF'
 cat <<'YML'
 version: 2.43.1
 files:
   - url: https://storage.googleapis.com/antigravity-public/antigravity-hub/2.43.1-2222222222/linux-x64/Antigravity.tar.gz
 YML
 EOF
-chmod +x "$hotfix_repo/bin/curl"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$hotfix_repo/bin/curl"
 
 hotfix_args_log="$hotfix_repo/nix-update-args.log"
-cat >"$hotfix_repo/bin/nix-update" <<EOF
-#!/usr/bin/env bash
+write_stub "$hotfix_repo/bin/nix-update" <<EOF
 set -euo pipefail
 printf '%s\n' "\$*" >"$hotfix_args_log"
 # Probe git diff --word-diff=porcelain exactly as real nix-update does when version == current.
@@ -262,8 +246,6 @@ grep -q '2222222222' pkgs/antigravity-hub.nix
 # Simulate hash refresh.
 perl -pi -e 's/sha256-oldhash=/sha256-newhash=/g' pkgs/antigravity-hub.nix
 EOF
-chmod +x "$hotfix_repo/bin/nix-update"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$hotfix_repo/bin/nix-update"
 
 hotfix_out="$(PATH="$hotfix_repo/bin:$PATH" BUMP_RETRY_DELAY=0 bash "$hotfix_repo/scripts/bump-packages.sh" antigravity-hub 2>&1)" && hotfix_rc=0 || hotfix_rc=$?
 assert_eq "$hotfix_rc" "0" "same-version buildId hotfix exits 0"
@@ -279,20 +261,9 @@ assert_contains "$(cat "$hotfix_repo/pkgs/antigravity-hub.nix")" 'hash ? "sha256
 
 skip_repo="$work_dir/skip"
 make_fake_repo "$skip_repo"
+write_antigravity_fixture "$skip_repo"
 
-cat >"$skip_repo/pkgs/antigravity-hub.nix" <<'EOF'
-{
-  version ? "2.43.1",
-  buildId ? "1111111111",
-  hash ? "sha256-oldhash=",
-}:
-{ inherit version buildId hash; }
-EOF
-
-cat >"$skip_repo/bin/nix" <<'EOF'
-#!/usr/bin/env bash
-if [ "${1:-}" = "eval" ]; then
-	cat <<'JSON'
+write_nix_eval_stub "$skip_repo" <<'JSON'
 {
   "antigravity-hub": {
     "flags": ["--build", "--bump-app-manifest=https://example.test/app.yml"],
@@ -302,32 +273,20 @@ if [ "${1:-}" = "eval" ]; then
   }
 }
 JSON
-	exit 0
-fi
-exit 0
-EOF
-chmod +x "$skip_repo/bin/nix"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$skip_repo/bin/nix"
 
-cat >"$skip_repo/bin/curl" <<'EOF'
-#!/usr/bin/env bash
+write_stub "$skip_repo/bin/curl" <<'EOF'
 cat <<'YML'
 version: 2.43.1
 files:
   - url: https://storage.googleapis.com/antigravity-public/antigravity-hub/2.43.1-1111111111/linux-x64/Antigravity.tar.gz
 YML
 EOF
-chmod +x "$skip_repo/bin/curl"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$skip_repo/bin/curl"
 
 skip_called="$skip_repo/nix-update-called"
-cat >"$skip_repo/bin/nix-update" <<EOF
-#!/usr/bin/env bash
+write_stub "$skip_repo/bin/nix-update" <<EOF
 touch "$skip_called"
 exit 99
 EOF
-chmod +x "$skip_repo/bin/nix-update"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$skip_repo/bin/nix-update"
 
 skip_out="$(PATH="$skip_repo/bin:$PATH" BUMP_RETRY_DELAY=0 bash "$skip_repo/scripts/bump-packages.sh" antigravity-hub 2>&1)" && skip_rc=0 || skip_rc=$?
 assert_eq "$skip_rc" "0" "same-version same-buildId exits 0"
@@ -349,10 +308,7 @@ cat >"$noop_repo/pkgs/sing-box.nix" <<'EOF'
 { version ? "1.12.0" }: { inherit version; }
 EOF
 
-cat >"$noop_repo/bin/nix" <<'EOF'
-#!/usr/bin/env bash
-if [ "${1:-}" = "eval" ]; then
-	cat <<'JSON'
+write_nix_eval_stub "$noop_repo" <<'JSON'
 {
   "sing-box": {
     "flags": ["--build"],
@@ -362,19 +318,10 @@ if [ "${1:-}" = "eval" ]; then
   }
 }
 JSON
-	exit 0
-fi
-exit 0
-EOF
-chmod +x "$noop_repo/bin/nix"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$noop_repo/bin/nix"
 
-cat >"$noop_repo/bin/nix-update" <<'EOF'
-#!/usr/bin/env bash
+write_stub "$noop_repo/bin/nix-update" <<'EOF'
 git diff --word-diff=porcelain pkgs/sing-box.nix
 EOF
-chmod +x "$noop_repo/bin/nix-update"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$noop_repo/bin/nix-update"
 
 noop_out="$(PATH="$noop_repo/bin:$PATH" BUMP_RETRY_DELAY=0 bash "$noop_repo/scripts/bump-packages.sh" sing-box 2>&1)" && noop_rc=0 || noop_rc=$?
 assert_eq "$noop_rc" "0" "normal unchanged package exits 0 via git shim noop"
@@ -391,24 +338,14 @@ cat >"$rb_repo/pkgs/alpha.nix" <<'EOF'
 { version ? "1.0.0" }: { inherit version; }
 EOF
 
-cat >"$rb_repo/pkgs/antigravity-hub.nix" <<'EOF'
-{
-  version ? "2.43.1",
-  buildId ? "1111111111",
-  hash ? "sha256-original=",
-}:
-{ inherit version buildId hash; }
-EOF
+write_antigravity_fixture "$rb_repo" "sha256-original="
 cp "$rb_repo/pkgs/antigravity-hub.nix" "$work_dir/antigravity-hub.orig.nix"
 
 cat >"$rb_repo/pkgs/omega.nix" <<'EOF'
 { version ? "1.0.0" }: { inherit version; }
 EOF
 
-cat >"$rb_repo/bin/nix" <<'EOF'
-#!/usr/bin/env bash
-if [ "${1:-}" = "eval" ]; then
-	cat <<'JSON'
+write_nix_eval_stub "$rb_repo" <<'JSON'
 {
   "alpha": {
     "flags": ["--build"],
@@ -430,26 +367,16 @@ if [ "${1:-}" = "eval" ]; then
   }
 }
 JSON
-	exit 0
-fi
-exit 0
-EOF
-chmod +x "$rb_repo/bin/nix"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$rb_repo/bin/nix"
 
-cat >"$rb_repo/bin/curl" <<'EOF'
-#!/usr/bin/env bash
+write_stub "$rb_repo/bin/curl" <<'EOF'
 cat <<'YML'
 version: 2.44.0
 files:
   - url: https://storage.googleapis.com/antigravity-public/antigravity-hub/2.44.0-3333333333/linux-x64/Antigravity.tar.gz
 YML
 EOF
-chmod +x "$rb_repo/bin/curl"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$rb_repo/bin/curl"
 
-cat >"$rb_repo/bin/nix-update" <<'EOF'
-#!/usr/bin/env bash
+write_stub "$rb_repo/bin/nix-update" <<'EOF'
 set -euo pipefail
 case "$*" in
 *legacyPackages.x86_64-linux.alpha*)
@@ -466,8 +393,6 @@ case "$*" in
 	;;
 esac
 EOF
-chmod +x "$rb_repo/bin/nix-update"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$rb_repo/bin/nix-update"
 
 rb_out="$(PATH="$rb_repo/bin:$PATH" BUMP_RETRY_DELAY=0 bash "$rb_repo/scripts/bump-packages.sh" alpha antigravity-hub omega 2>&1)" && rb_rc=0 || rb_rc=$?
 assert_eq "$rb_rc" "1" "batch with one failing package exits 1"
@@ -496,10 +421,7 @@ cat >"$sig_repo/pkgs/beta.nix" <<'EOF'
 EOF
 cp "$sig_repo/pkgs/beta.nix" "$work_dir/beta.orig.nix"
 
-cat >"$sig_repo/bin/nix" <<'EOF'
-#!/usr/bin/env bash
-if [ "${1:-}" = "eval" ]; then
-	cat <<'JSON'
+write_nix_eval_stub "$sig_repo" <<'JSON'
 {
   "alpha": {
     "flags": ["--build"],
@@ -515,16 +437,9 @@ if [ "${1:-}" = "eval" ]; then
   }
 }
 JSON
-	exit 0
-fi
-exit 0
-EOF
-chmod +x "$sig_repo/bin/nix"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$sig_repo/bin/nix"
 
 sig_pid_file="$sig_repo/bump.pid"
-cat >"$sig_repo/bin/nix-update" <<EOF
-#!/usr/bin/env bash
+write_stub "$sig_repo/bin/nix-update" <<EOF
 set -euo pipefail
 case "\$*" in
 *legacyPackages.x86_64-linux.alpha*)
@@ -537,8 +452,6 @@ case "\$*" in
 	;;
 esac
 EOF
-chmod +x "$sig_repo/bin/nix-update"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$sig_repo/bin/nix-update"
 
 sig_log="$sig_repo/out.log"
 (
@@ -570,10 +483,7 @@ cat >"$fb_repo/pkgs/orphan.nix" <<'EOF'
 { version ? "1.0.0" }: { inherit version; }
 EOF
 
-cat >"$fb_repo/bin/nix" <<'EOF'
-#!/usr/bin/env bash
-if [ "${1:-}" = "eval" ]; then
-	cat <<'JSON'
+write_nix_eval_stub "$fb_repo" <<'JSON'
 {
   "orphan": {
     "flags": ["--build"],
@@ -583,20 +493,11 @@ if [ "${1:-}" = "eval" ]; then
   }
 }
 JSON
-	exit 0
-fi
-exit 0
-EOF
-chmod +x "$fb_repo/bin/nix"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$fb_repo/bin/nix"
 
-cat >"$fb_repo/bin/nix-update" <<'EOF'
-#!/usr/bin/env bash
+write_stub "$fb_repo/bin/nix-update" <<'EOF'
 perl -pi -e 's/1\.0\.0/1.0.1/g' pkgs/orphan.nix
 exit 1
 EOF
-chmod +x "$fb_repo/bin/nix-update"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$fb_repo/bin/nix-update"
 
 fb_out="$(PATH="$fb_repo/bin:$PATH" BUMP_RETRY_DELAY=0 bash "$fb_repo/scripts/bump-packages.sh" orphan 2>&1)" && fb_rc=0 || fb_rc=$?
 assert_eq "$fb_rc" "1" "fallback unresolved package exits 1"
