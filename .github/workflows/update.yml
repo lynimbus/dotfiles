@@ -16,9 +16,7 @@ on:
           - flake
           - packages
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
 
 concurrency:
   group: automated-update
@@ -29,15 +27,19 @@ jobs:
     name: Update flake inputs and rolling packages
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      has_changes: ${{ steps.summary.outputs.has_changes }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           persist-credentials: false
 
       - name: Install Nix
-        uses: cachix/install-nix-action@08dcb3a5e62fa31e2da3d490afc4176ef55ecd72 # v30
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
           extra_nix_config: |
@@ -216,19 +218,77 @@ jobs:
 
           cat /tmp/pr-body.md >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Open or update pull request
+      - name: Stage verified outputs
         if: steps.summary.outputs.has_changes == 'true'
-        uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7
+        run: |
+          set -euo pipefail
+
+          python3 - <<'PY'
+          import os
+          import re
+          import shutil
+          import subprocess
+          from pathlib import Path
+
+          ALLOWLIST_EXACT = {"flake.lock", "pkgs/overview/snapshot.json"}
+          ALLOWLIST_PKG_RE = re.compile(r"^pkgs/[^/]+\.nix$")
+
+          def is_allowed(rel: str) -> bool:
+              return rel in ALLOWLIST_EXACT or bool(ALLOWLIST_PKG_RE.match(rel))
+
+          raw = subprocess.check_output(
+              ["git", "status", "--porcelain=v1", "-z", "-uall"]
+          )
+          entries = [e for e in raw.split(b"\0") if e]
+          if not entries:
+              raise SystemExit("No changed files to stage")
+
+          stage_root = Path("/tmp/update-artifact")
+          if stage_root.exists():
+              shutil.rmtree(stage_root)
+          files_root = stage_root / "files"
+          files_root.mkdir(parents=True)
+
+          idx = 0
+          staged_count = 0
+          while idx < len(entries):
+              entry = entries[idx].decode("utf-8")
+              idx += 1
+              status = entry[:2]
+              rel = entry[3:]
+              # Renames/copies carry an extra NUL-terminated original path.
+              if status[0] in ("R", "C") or status[1] in ("R", "C"):
+                  raise SystemExit(f"Unexpected rename/copy in working tree: {entry}")
+              if "D" in status:
+                  raise SystemExit(f"Unexpected deleted file in working tree: {rel}")
+              if not is_allowed(rel):
+                  raise SystemExit(f"Refusing to stage non-allowlisted path: {rel}")
+              src = Path(rel)
+              if src.is_symlink() or not src.is_file():
+                  raise SystemExit(f"Refusing to stage non-regular file: {rel}")
+              dst = files_root / rel
+              dst.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(src, dst)
+              staged_count += 1
+
+          pr_body = Path("/tmp/pr-body.md")
+          if pr_body.is_symlink() or not pr_body.is_file():
+              raise SystemExit("Expected /tmp/pr-body.md regular file not found")
+          shutil.copy2(pr_body, stage_root / "pr-body.md")
+
+          if staged_count == 0:
+              raise SystemExit("No allowlisted files were staged")
+          print(f"Staged {staged_count} verified file(s) and pr-body.md")
+          PY
+
+      - name: Upload verified outputs
+        if: steps.summary.outputs.has_changes == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          base: main
-          branch: chore/automated-update
-          delete-branch: true
-          committer: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
-          author: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
-          commit-message: "chore: automated flake and package update"
-          title: "chore: automated flake and package update"
-          body-path: /tmp/pr-body.md
+          name: automated-update
+          path: /tmp/update-artifact
+          retention-days: 1
+          if-no-files-found: error
 
       - name: Fail if package bumps failed with no changes
         if: steps.summary.outputs.has_changes != 'true' && (steps.bump.outputs.failed_count || '0') != '0'
@@ -237,3 +297,150 @@ jobs:
         run: |
           echo "Package bump failed with no valid updates to open a PR: $FAILED_PACKAGES" >&2
           exit 1
+
+  publish:
+    name: Open or update pull request
+    needs: update
+    if: needs.update.outputs.has_changes == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Download verified outputs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: automated-update
+          path: /tmp/update-artifact
+
+      - name: Apply and validate updates
+        run: |
+          set -euo pipefail
+
+          python3 - <<'PY'
+          import os
+          import re
+          import shutil
+          import subprocess
+          from pathlib import Path
+
+          ALLOWLIST_EXACT = {"flake.lock", "pkgs/overview/snapshot.json"}
+          ALLOWLIST_PKG_RE = re.compile(r"^pkgs/[^/]+\.nix$")
+
+          def is_allowed(rel: str) -> bool:
+              return rel in ALLOWLIST_EXACT or bool(ALLOWLIST_PKG_RE.match(rel))
+
+          artifact_root = Path("/tmp/update-artifact")
+          if not artifact_root.is_dir() or artifact_root.is_symlink():
+              raise SystemExit("Artifact directory /tmp/update-artifact not found")
+
+          top_entries = {p.name for p in artifact_root.iterdir()}
+          expected_top = {"files", "pr-body.md"}
+          if top_entries != expected_top:
+              raise SystemExit(
+                  f"Unexpected artifact layout: got {sorted(top_entries)}, expected {sorted(expected_top)}"
+              )
+
+          pr_body = artifact_root / "pr-body.md"
+          if pr_body.is_symlink() or not pr_body.is_file():
+              raise SystemExit("Artifact pr-body.md must be a regular file")
+
+          files_root = artifact_root / "files"
+          if files_root.is_symlink() or not files_root.is_dir():
+              raise SystemExit("Artifact files directory is invalid")
+
+          applied = []
+          for dirpath, dirnames, filenames in os.walk(files_root, followlinks=False):
+              current_dir = Path(dirpath)
+              for dname in dirnames:
+                  dpath = current_dir / dname
+                  if dpath.is_symlink():
+                      raise SystemExit(f"Refusing symlink directory in artifact: {dpath}")
+              for fname in filenames:
+                  fpath = current_dir / fname
+                  if fpath.is_symlink() or not fpath.is_file():
+                      raise SystemExit(f"Refusing non-regular file in artifact: {fpath}")
+                  rel = fpath.relative_to(files_root).as_posix()
+                  if not is_allowed(rel):
+                      raise SystemExit(f"Rejected non-allowlisted artifact file: {rel}")
+                  dst = Path(rel)
+                  if dst.is_symlink():
+                      raise SystemExit(f"Refusing to overwrite symlink destination: {rel}")
+                  dst.parent.mkdir(parents=True, exist_ok=True)
+                  shutil.copy2(fpath, dst)
+                  applied.append(rel)
+
+          if not applied:
+              raise SystemExit("Artifact contained no allowlisted files to apply")
+
+          raw = subprocess.check_output(
+              ["git", "status", "--porcelain=v1", "-z", "-uall"]
+          )
+          entries = [e for e in raw.split(b"\0") if e]
+          if not entries:
+              raise SystemExit("No repository changes detected after applying artifact")
+
+          changed = []
+          for raw_entry in entries:
+              entry = raw_entry.decode("utf-8")
+              status = entry[:2]
+              rel = entry[3:]
+              if status[0] in ("R", "C") or status[1] in ("R", "C") or "D" in status:
+                  raise SystemExit(f"Unexpected git status entry after applying artifact: {entry}")
+              if not is_allowed(rel):
+                  raise SystemExit(f"Unexpected modified path outside allowlist: {rel}")
+              changed.append(rel)
+
+          print("Validated changed files:")
+          for rel in sorted(changed):
+              print(f"  - {rel}")
+          PY
+
+          git diff --stat
+
+      - name: Check GitHub App credentials
+        id: app_creds
+        env:
+          APP_ID: ${{ secrets.APP_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "$APP_ID" ] && [ -n "$APP_PRIVATE_KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::APP_ID and/or APP_PRIVATE_KEY secrets are not configured; falling back to GITHUB_TOKEN (pull requests opened with GITHUB_TOKEN will not trigger CI workflows). Configure both secrets for a GitHub App with Contents (Read and write) and Pull requests (Read and write) on lynimbus/dotfiles."
+          fi
+
+      - name: Create GitHub App token
+        id: app_token
+        if: steps.app_creds.outputs.configured == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: lynimbus
+          repositories: dotfiles
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Open or update pull request
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          token: ${{ steps.app_token.outputs.token || secrets.GITHUB_TOKEN }}
+          base: main
+          branch: chore/automated-update
+          delete-branch: true
+          committer: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
+          author: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
+          commit-message: "chore: automated flake and package update"
+          title: "chore: automated flake and package update"
+          body-path: /tmp/update-artifact/pr-body.md
