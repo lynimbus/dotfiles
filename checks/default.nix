@@ -39,6 +39,36 @@ let
       ../.githooks/pre-commit
     ];
   };
+
+  scriptsTestsSrc = lib.fileset.toSource {
+    root = ../.;
+    fileset = lib.fileset.unions [
+      ./scripts-tests.sh
+      ../scripts/lib.sh
+      ../scripts/bump-packages.sh
+    ];
+  };
+
+  goSrc = lib.fileset.toSource {
+    root = ../.;
+    fileset = lib.fileset.unions [
+      (lib.fileset.fileFilter (file: file.hasExt "go") ../pkgs/overview)
+      (lib.fileset.fileFilter (file: file.hasExt "go") ../pkgs/xdg-desktop-portal-umbriel-inhibit)
+    ];
+  };
+
+  cppSrc = lib.fileset.toSource {
+    root = ../.;
+    fileset = lib.fileset.unions [
+      ../pkgs/fcitx5-hymt-translate/.clang-format
+      (lib.fileset.fileFilter (file: file.hasExt "cpp" || file.hasExt "h") ../pkgs/fcitx5-hymt-translate)
+    ];
+  };
+
+  yamlSrc = lib.fileset.toSource {
+    root = ../.;
+    fileset = lib.fileset.fileFilter (file: file.hasExt "yaml" || file.hasExt "yml") ../.;
+  };
 in
 {
   formatting = pkgs.runCommandLocal "check-formatting" { nativeBuildInputs = [ pkgs.nixfmt ]; } ''
@@ -66,12 +96,12 @@ in
         ];
       }
       ''
-        bash ${self}/checks/scripts-tests.sh ${self}
+        bash ${scriptsTestsSrc}/checks/scripts-tests.sh ${scriptsTestsSrc}
         touch $out
       '';
 
   gofmt = pkgs.runCommandLocal "check-gofmt" { nativeBuildInputs = [ pkgs.go ]; } ''
-    cd ${self}
+    cd ${goSrc}
     unformatted=$(find pkgs/overview pkgs/xdg-desktop-portal-umbriel-inhibit -name '*.go' -print0 | xargs -0 gofmt -l)
     if [ -n "$unformatted" ]; then
       echo "Go files need gofmt:" >&2
@@ -84,14 +114,14 @@ in
   clang-format =
     pkgs.runCommandLocal "check-clang-format" { nativeBuildInputs = [ pkgs.clang-tools ]; }
       ''
-        cd ${self}
+        cd ${cppSrc}
         find pkgs/fcitx5-hymt-translate \( -name '*.cpp' -o -name '*.h' \) -print0 \
           | xargs -0 clang-format --style=file --dry-run --Werror
         touch $out
       '';
 
   yamllint = pkgs.runCommandLocal "check-yamllint" { nativeBuildInputs = [ pkgs.yamllint ]; } ''
-    cd ${self}
+    cd ${yamlSrc}
     find . \( -name '*.yaml' -o -name '*.yml' \) -print0 \
       | xargs -0 -r yamllint --strict -d '{extends: relaxed, rules: {line-length: disable}}'
     touch $out
