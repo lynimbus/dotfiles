@@ -338,10 +338,14 @@ func TestDetailSheetFocusEntryTrapAndRestoration(t *testing.T) {
 		app.t("detail.openSource", nil):       true,
 		app.t("detail.copyVersion", nil):      true,
 		app.t("detail.filterSection", nil):    true,
+		app.t("detail.viewInSettings", nil):   true,
 		app.t("detail.copyNixShell", nil):     true,
 		app.t("detail.copyNixAttr", nil):      true,
 		app.t("detail.copyModulePath", nil):   true,
 		app.t("detail.showLessPrograms", nil): true,
+	}
+	if mod := strVal(pkg.Module); mod != "" {
+		allowed[mod] = true
 	}
 	progs, _ := orderedPackagePrograms(pkg)
 	for _, p := range progs {
@@ -677,7 +681,6 @@ func TestKeyboardSearchFocusAndResultNavigation(t *testing.T) {
 			t.Fatalf("expected j/k to be no-ops in Settings view: before=%q after=%q", before.Name, after.Name)
 		}
 	})
-
 	t.Run("disable-single-key-shortcuts-blocks-bare-keys-keeps-modifiers", func(t *testing.T) {
 		app := mustTestApp(t)
 		tt := newReducedMotionTester(app, 1280, 900)
@@ -756,6 +759,20 @@ func TestKeyboardSearchFocusAndResultNavigation(t *testing.T) {
 			if !ok || after.Name != beforeSet.Name {
 				t.Fatalf("settings: expected bare key %v to be blocked, before=%q after=%q", k, beforeSet.Name, after.Name)
 			}
+		}
+	})
+
+	t.Run("search-go-enter-focuses-exact-go-card", func(t *testing.T) {
+		app := mustTestApp(t)
+		tt := newReducedMotionTester(app, 1280, 900)
+
+		tt.Key(ui.Ctrl, ui.KeyK)
+		tt.Type("go")
+		tt.Key(0, ui.KeyEnter)
+
+		cur, ok := focusedAccessNode(tt)
+		if !ok || cur.Name != "go" {
+			t.Fatalf("expected pressing Enter after typing 'go' to focus exact package 'go', got ok=%v name=%q", ok, cur.Name)
 		}
 	})
 }

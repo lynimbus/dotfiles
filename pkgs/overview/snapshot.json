@@ -93,14 +93,339 @@
     "localCount": 16,
     "nixpkgsFullRev": "11059ad89cac3bcc4be50a035eeceb52e0545eec",
     "nixpkgsRev": "11059ad",
-    "packageCount": 123,
+    "packageCount": 151,
     "stateVersion": "26.05",
-    "system": "x86_64-linux"
+    "system": "x86_64-linux",
+    "systemCount": 31
   },
   "network": {
     "networkManager": true,
     "openssh": false,
     "singBox": true
+  },
+  "optionMeta": {
+    "ai.docker": {
+      "default": "false",
+      "description": "This option enables docker, a daemon that manages\nlinux containers. Users in the \"docker\" group can interact with\nthe daemon (e.g. to start or stop containers) using the\n{command}`docker` command line tool.",
+      "path": "virtualisation.docker.enable",
+      "scope": "nixos",
+      "type": "boolean"
+    },
+    "ai.hyMt2": {
+      "default": "{ }",
+      "description": "Definition of systemd per-user service units. Attributes are\nmerged recursively.\n\nNote that the attributes follow the capitalization and naming used\nby systemd. More details can be found in\n{manpage}`systemd.service(5)`.",
+      "path": "systemd.user.services",
+      "scope": "home-manager",
+      "type": "attribute set of (open submodule of systemd service unit configuration)"
+    },
+    "core.bootloader": {
+      "default": "false",
+      "description": "Whether to enable the systemd-boot (formerly gummiboot) EFI boot manager.\nFor more information about systemd-boot:\n<https://www.freedesktop.org/wiki/Software/systemd/systemd-boot/>",
+      "path": "boot.loader.systemd-boot.enable",
+      "scope": "nixos",
+      "type": "boolean"
+    },
+    "core.comma": {
+      "default": "false",
+      "description": "Whether to enable comma.",
+      "path": "programs.comma.enable",
+      "scope": "nixos",
+      "type": "boolean"
+    },
+    "core.etcOverlay": {
+      "default": "false",
+      "description": "Mount `/etc` as an overlayfs instead of generating it via a perl script.\n\nNote: This is currently experimental. Only enable this option if you're\nconfident that you can recover your system if it breaks.",
+      "path": "system.etc.overlay.enable",
+      "scope": "nixos",
+      "type": "boolean"
+    },
+    "core.kernel": {
+      "default": "pkgs.linuxPackages",
+      "description": "This option allows you to override the Linux kernel used by\nNixOS.  Since things like external kernel module packages are\ntied to the kernel you're using, it also overrides those.\nThis option is a function that takes Nixpkgs as an argument\n(as a convenience), and returns an attribute set containing at\nthe very least an attribute {var}`kernel`.\nAdditional attributes may be needed depending on your\nconfiguration.  For instance, if you use the NVIDIA X driver,\nthen it also needs to contain an attribute\n{var}`nvidia_x11`.\n\nPlease note that we strictly support kernel versions that are\nmaintained by the Linux developers only. More information on the\navailability of kernel versions is documented\n[in the Linux section of the manual](https://nixos.org/manual/nixos/unstable/index.html#sec-kernel-config).",
+      "path": "boot.kernelPackages",
+      "scope": "nixos",
+      "type": "raw value"
+    },
+    "core.locale": {
+      "default": "\"en_US.UTF-8\"",
+      "description": "The default locale. It determines the language for program messages,\nthe format for dates and times, sort order, and so on. Setting the\ndefault character set is done via {option}`i18n.defaultCharset`.",
+      "path": "i18n.defaultLocale",
+      "scope": "nixos",
+      "type": "string"
+    },
+    "core.nh": {
+      "default": "false",
+      "description": "Whether to enable nh, yet another Nix CLI helper.",
+      "path": "programs.nh.enable",
+      "scope": "nixos",
+      "type": "boolean"
+    },
+    "core.nixLd": {
+      "default": "false",
+      "description": "Whether to enable nix-ld, Documentation: <https://github.com/nix-community/nix-ld>.",
+      "path": "programs.nix-ld.enable",
+      "scope": "nixos",
+      "type": "boolean"
+    },
+    "core.timezone": {
+      "default": "null",
+      "description": "The time zone used when displaying times and dates. See <https://en.wikipedia.org/wiki/List_of_tz_database_time_zones>\nfor a comprehensive list of possible values for this setting.\n\nIf null, the timezone will default to UTC and can be set imperatively\nusing timedatectl.",
+      "path": "time.timeZone",
+      "scope": "nixos",
+      "type": "null or string without spaces"
+    },
+    "core.zramSwap": {
+      "default": "false",
+      "description": "Enable in-memory compressed devices and swap space provided by the zram\nkernel module.\nSee [\n  https://www.kernel.org/doc/Documentation/blockdev/zram.txt\n](https://www.kernel.org/doc/Documentation/blockdev/zram.txt).",
+      "path": "zramSwap.enable",
+      "scope": "nixos",
+      "type": "boolean"
+    },
+    "desktop.compositors": {
+      "default": "false",
+      "description": "Whether to enable Umbriel, a Wayland compositor built on wlroots.",
+      "path": "programs.umbriel.enable",
+      "scope": "home-manager",
+      "type": "boolean"
+    },
+    "desktop.fonts": {
+      "default": "[ ]",
+      "description": "List of primary font packages.",
+      "path": "fonts.packages",
+      "scope": "nixos",
+      "type": "list of absolute path"
+    },
+    "desktop.greeter": {
+      "default": "false",
+      "description": "Whether to enable Whether to enable Noctalia Greeter, A minimal login greeter for greetd..",
+      "path": "services.displayManager.noctalia-greeter.enable",
+      "scope": "nixos",
+      "type": "boolean"
+    },
+    "desktop.inputMethod": {
+      "default": "The value of the deprecated option `enabled`, defaulting to null",
+      "description": "Select the enabled input method. Input methods is a software to input symbols that are not available on standard input devices.\n\nInput methods are specially used to input Chinese, Japanese and Korean characters.\n\nCurrently the following input methods are available in NixOS:\n\n- ibus: The intelligent input bus, extra input engines can be added using `i18n.inputMethod.ibus.engines`.\n- fcitx5: The next generation of fcitx, addons (including engines, dictionaries, skins) can be added using `i18n.inputMethod.fcitx5.addons`.\n- nabi: A Korean input method based on XIM. Nabi doesn't support Qt 5.\n- uim: The universal input method, is a library with a XIM bridge. uim mainly support Chinese, Japanese and Korean.\n- kime: Koream IME.",
+      "path": "i18n.inputMethod.type",
+      "scope": "nixos",
+      "type": "null or one of \"ibus\", \"fcitx5\", \"nabi\", \"uim\", \"kime\""
+    },
+    "desktop.sessionVariables": {
+      "default": "{ }",
+      "description": "Environment variables to always set at login.\n\nThe values may refer to other environment variables using\nPOSIX.2 style variable references. For example, a variable\n{var}`parameter` may be referenced as\n`$parameter` or `${parameter}`. A\ndefault value `foo` may be given as per\n`${parameter:-foo}` and, similarly, an alternate\nvalue `bar` can be given as per\n`${parameter:+bar}`.\n\nNote, these variables may be set in any order so no session\nvariable may have a runtime dependency on another session\nvariable. In particular code like\n```nix\nhome.sessionVariables = {\n  FOO = \"Hello\";\n  BAR = \"$FOO World!\";\n};\n```\nmay not work as expected. If you need to reference another\nsession variable (even if it is declared by using other options\nlike [](#opt-xdg.configHome)), then do so inside Nix instead.\nThe above example then becomes\n```nix\nhome.sessionVariables = {\n  FOO = \"Hello\";\n  BAR = \"${config.home.sessionVariables.FOO} World!\";\n};\n```\n\nSetting a value to `null` will skip setting the variable at all, which\nmay be useful when overriding.",
+      "path": "home.sessionVariables",
+      "scope": "home-manager",
+      "type": "lazy attribute set of (null or string or absolute path or signed integer or floating point number or boolean)"
+    },
+    "desktop.shell": {
+      "default": "false",
+      "description": "Whether to enable noctalia, a lightweight Wayland shell and bar.",
+      "path": "programs.noctalia.enable",
+      "scope": "home-manager",
+      "type": "boolean"
+    },
+    "desktop.userServices": {
+      "default": "{ }",
+      "description": "Definition of systemd per-user service units. Attributes are\nmerged recursively.\n\nNote that the attributes follow the capitalization and naming used\nby systemd. More details can be found in\n{manpage}`systemd.service(5)`.",
+      "path": "systemd.user.services",
+      "scope": "home-manager",
+      "type": "attribute set of (open submodule of systemd service unit configuration)"
+    },
+    "desktop.userTimers": {
+      "default": "{ }",
+      "description": "Definition of systemd per-user timer units. Attributes are\nmerged recursively.\n\nNote that the attributes follow the capitalization and naming used\nby systemd. More details can be found in\n{manpage}`systemd.timer(5)`.",
+      "path": "systemd.user.timers",
+      "scope": "home-manager",
+      "type": "attribute set of (open submodule of systemd timer unit configuration)"
+    },
+    "direnv.enable": {
+      "default": "false",
+      "description": "Whether to enable direnv, the environment switcher.",
+      "path": "programs.direnv.enable",
+      "scope": "home-manager",
+      "type": "boolean"
+    },
+    "direnv.nix-direnv": {
+      "default": "true",
+      "description": "Whether to enable [nix-direnv](https://github.com/nix-community/nix-direnv),\na fast, persistent use_nix implementation for direnv.",
+      "path": "programs.direnv.nix-direnv.enable",
+      "scope": "home-manager",
+      "type": "boolean"
+    },
+    "fish.aliases": {
+      "default": "{ }",
+      "description": "An attribute set that maps aliases (the top level attribute names\nin this option) to command strings or directly to build outputs.",
+      "path": "programs.fish.shellAliases",
+      "scope": "home-manager",
+      "type": "attribute set of string"
+    },
+    "fish.enable": {
+      "default": "false",
+      "description": "Whether to enable fish, the friendly interactive shell.",
+      "path": "programs.fish.enable",
+      "scope": "home-manager",
+      "type": "boolean"
+    },
+    "fish.init": {
+      "default": "\"\"",
+      "description": "Shell script code called during interactive fish shell\ninitialisation.",
+      "path": "programs.fish.interactiveShellInit",
+      "scope": "home-manager",
+      "type": "strings concatenated with \"\\n\""
+    },
+    "gaming.dynamicBoost": {
+      "default": "false",
+      "description": "Whether to enable dynamic Boost balances power between the CPU and the GPU for improved\nperformance on supported laptops using the nvidia-powerd daemon. For more\ninformation, see the NVIDIA docs, on Chapter 23. Dynamic Boost on Linux\n.",
+      "path": "hardware.nvidia.dynamicBoost.enable",
+      "scope": "nixos",
+      "type": "boolean"
+    },
+    "gaming.gamemode": {
+      "default": "false",
+      "description": "Whether to enable GameMode to optimise system performance on demand.",
+      "path": "programs.gamemode.enable",
+      "scope": "nixos",
+      "type": "boolean"
+    },
+    "gaming.gamescope": {
+      "default": "false",
+      "description": "Whether to enable gamescope, the SteamOS session compositing window manager.",
+      "path": "programs.gamescope.enable",
+      "scope": "nixos",
+      "type": "boolean"
+    },
+    "gaming.ntsync": {
+      "default": "{ }",
+      "description": "The set of kernel modules to be loaded in the second stage of\nthe boot process.  Note that modules that are needed to\nmount the root file system should be added to\n{option}`boot.initrd.availableKernelModules` or\n{option}`boot.initrd.kernelModules`.\n\nThis can either be a list of modules, or an attrset. In an\nattrset, names that are set to `true` represent modules that will\nbe included. Note that setting these names to `false` does not\nprevent the module from being loaded. For that, use\n{option}`boot.blacklistedKernelModules`.",
+      "path": "boot.kernelModules",
+      "scope": "nixos",
+      "type": "(attribute set of boolean) or (list of string) convertible to it"
+    },
+    "gaming.steam": {
+      "default": "false",
+      "description": "Whether to enable steam.",
+      "path": "programs.steam.enable",
+      "scope": "nixos",
+      "type": "boolean"
+    },
+    "ghostty.enable": {
+      "default": "false",
+      "description": "Whether to enable Ghostty.",
+      "path": "programs.ghostty.enable",
+      "scope": "home-manager",
+      "type": "boolean"
+    },
+    "ghostty.settings": {
+      "default": "{ }",
+      "description": "Configuration written to {file}`$XDG_CONFIG_HOME/ghostty/config`.\n\nSee <https://ghostty.org/docs/config/reference> for more information.",
+      "path": "programs.ghostty.settings",
+      "scope": "home-manager",
+      "type": "attribute set of (atom (null, bool, int, float or string) or a list of them for duplicate keys)"
+    },
+    "git.enable": {
+      "default": "false",
+      "description": "Whether to enable Git.",
+      "path": "programs.git.enable",
+      "scope": "home-manager",
+      "type": "boolean"
+    },
+    "git.settings": {
+      "default": "{ }",
+      "description": "Configuration written to {file}`$XDG_CONFIG_HOME/git/config`.\nThis may be either a single attrset of Git settings or an ordered\nlist of attrset fragments when repeated sections or explicit\nordering matter.\n\nSee {manpage}`git-config(1)` for details.",
+      "path": "programs.git.settings",
+      "scope": "home-manager",
+      "type": "(attribute set of attribute set of (string or boolean or signed integer or list of (string or boolean or signed integer) or attribute set of (string or boolean or signed integer or list of (string or boolean or signed integer)))) or list of attribute set of attribute set of (string or boolean or signed integer or list of (string or boolean or signed integer) or attribute set of (string or boolean or signed integer or list of (string or boolean or signed integer)))"
+    },
+    "jujutsu.enable": {
+      "default": "false",
+      "description": "Whether to enable a Git-compatible DVCS that is both simple and powerful.",
+      "path": "programs.jujutsu.enable",
+      "scope": "home-manager",
+      "type": "boolean"
+    },
+    "jujutsu.settings": {
+      "default": "{ }",
+      "description": "Options to add to the {file}`config.toml` file. See\n<https://github.com/martinvonz/jj/blob/main/docs/config.md>\nfor options.",
+      "path": "programs.jujutsu.settings",
+      "scope": "home-manager",
+      "type": "TOML value"
+    },
+    "media.mpv": {
+      "default": "false",
+      "description": "Whether to enable mpv.",
+      "path": "programs.mpv.enable",
+      "scope": "home-manager",
+      "type": "boolean"
+    },
+    "media.pipewire": {
+      "default": "false",
+      "description": "Whether to enable PipeWire service.",
+      "path": "services.pipewire.enable",
+      "scope": "nixos",
+      "type": "boolean"
+    },
+    "media.rnnoise": {
+      "default": "{ }",
+      "description": "Attribute set of files to link into the user's XDG\nconfiguration home.",
+      "path": "xdg.configFile",
+      "scope": "home-manager",
+      "type": "attribute set of (submodule)"
+    },
+    "network.networkManager": {
+      "default": "false",
+      "description": "Whether to use NetworkManager to obtain an IP address and other\nconfiguration for all network interfaces that are not manually\nconfigured. If enabled, a group `networkmanager`\nwill be created. Add all users that should have permission\nto change network settings to this group.",
+      "path": "networking.networkmanager.enable",
+      "scope": "nixos",
+      "type": "boolean"
+    },
+    "network.openssh": {
+      "default": "false",
+      "description": "Whether to enable the OpenSSH secure shell daemon, which\nallows secure remote logins.",
+      "path": "services.openssh.enable",
+      "scope": "nixos",
+      "type": "boolean"
+    },
+    "network.singBox": {
+      "default": "false",
+      "description": "Whether to enable sing-box universal proxy platform.",
+      "path": "services.sing-box.enable",
+      "scope": "nixos",
+      "type": "boolean"
+    },
+    "ssh.enable": {
+      "default": "false",
+      "description": "Whether to enable SSH client configuration.",
+      "path": "programs.ssh.enable",
+      "scope": "home-manager",
+      "type": "boolean"
+    },
+    "ssh.hosts": {
+      "default": "{ }",
+      "description": "OpenSSH client configuration blocks written to\n{file}`~/.ssh/config`.\n\nAttribute names are interpreted as `Host` patterns unless they\nstart with `Host ` or `Match `, in which case they are written\nliterally as block headers. If the order of rules matter then\nuse the DAG functions to express the dependencies as shown in\nthe example. Use {option}`programs.ssh.settings.<name>.header`\nwhen the block should have a short stable name for DAG ordering,\nand use `lib.hm.dag.entriesBefore` or\n`lib.hm.dag.entriesAfter` to order generated groups of blocks.\n\nSee\n{manpage}`ssh_config(5)`\nfor more information.",
+      "path": "programs.ssh.settings",
+      "scope": "home-manager",
+      "type": "DAG of open submodule of attribute set of anything"
+    },
+    "toolchain": {
+      "default": "[ ]",
+      "description": "The set of packages to appear in the user environment.",
+      "path": "home.packages",
+      "scope": "home-manager",
+      "type": "list of package"
+    },
+    "zoxide.enable": {
+      "default": "false",
+      "description": "Whether to enable zoxide.",
+      "path": "programs.zoxide.enable",
+      "scope": "home-manager",
+      "type": "boolean"
+    },
+    "zoxide.options": {
+      "default": "[ ]",
+      "description": "List of options to pass to zoxide init.",
+      "path": "programs.zoxide.options",
+      "scope": "home-manager",
+      "type": "list of string"
+    }
   },
   "programs": {
     "direnv": {
@@ -264,6 +589,7 @@
           "programs": [
             "umbriel"
           ],
+          "scope": "both",
           "section": "desktop",
           "version": "1.1.0"
         },
@@ -283,6 +609,7 @@
           "programs": [
             "noctalia"
           ],
+          "scope": "home",
           "section": "desktop",
           "version": "5.8.0"
         },
@@ -302,6 +629,7 @@
           "programs": [
             "luciole"
           ],
+          "scope": "home",
           "section": "desktop",
           "version": "1.3.0"
         },
@@ -321,6 +649,7 @@
           "programs": [
             "update-mime-database"
           ],
+          "scope": "home",
           "section": "desktop",
           "version": "2.5.1"
         },
@@ -340,6 +669,7 @@
           "programs": [
             "zathura"
           ],
+          "scope": "home",
           "section": "desktop",
           "version": "2026.10.23"
         },
@@ -359,6 +689,7 @@
           "programs": [
             "mpvpaper"
           ],
+          "scope": "home",
           "section": "desktop",
           "version": "1.9"
         },
@@ -378,6 +709,7 @@
           "programs": [
             "socat"
           ],
+          "scope": "home",
           "section": "desktop",
           "version": "1.8.1.3"
         },
@@ -395,6 +727,7 @@
           "programs": [
             "noctalia-ipc"
           ],
+          "scope": "home",
           "section": "desktop",
           "version": null
         },
@@ -412,6 +745,7 @@
           "programs": [
             "kbd-backlight"
           ],
+          "scope": "home",
           "section": "desktop",
           "version": null
         },
@@ -431,6 +765,7 @@
           "programs": [
             "ddcutil"
           ],
+          "scope": "home",
           "section": "desktop",
           "version": "3.0.2"
         },
@@ -448,6 +783,7 @@
           "pname": "wl-clipboard",
           "position": "pkgs/by-name/wl/wl-clipboard/package.nix:51",
           "programs": [],
+          "scope": "home",
           "section": "desktop",
           "version": "2.3.0"
         },
@@ -465,6 +801,7 @@
           "pname": "adw-gtk3",
           "position": "pkgs/by-name/ad/adw-gtk3/package.nix:31",
           "programs": [],
+          "scope": "home",
           "section": "desktop",
           "version": "6.5"
         },
@@ -484,6 +821,7 @@
           "programs": [
             "imv"
           ],
+          "scope": "home",
           "section": "desktop",
           "version": "5.0.1"
         },
@@ -503,6 +841,7 @@
           "programs": [
             "librewolf"
           ],
+          "scope": "home",
           "section": "desktop",
           "version": "162.0.1-1"
         },
@@ -522,6 +861,7 @@
           "programs": [
             "chromium"
           ],
+          "scope": "home",
           "section": "desktop",
           "version": "159.0.8154.112"
         },
@@ -541,6 +881,7 @@
           "programs": [
             "browseros-neo"
           ],
+          "scope": "home",
           "section": "desktop",
           "version": "0.54.0.7"
         },
@@ -560,6 +901,7 @@
           "programs": [
             "AyuGram"
           ],
+          "scope": "home",
           "section": "desktop",
           "version": "7.2.9"
         },
@@ -579,6 +921,7 @@
           "programs": [
             "wechat-uos"
           ],
+          "scope": "home",
           "section": "desktop",
           "version": "4.1.1.7"
         },
@@ -598,6 +941,7 @@
           "programs": [
             "file-roller"
           ],
+          "scope": "home",
           "section": "desktop",
           "version": "44.7"
         },
@@ -617,6 +961,7 @@
           "programs": [
             "qbittorrent"
           ],
+          "scope": "home",
           "section": "desktop",
           "version": "5.2.3.10"
         },
@@ -636,6 +981,7 @@
           "programs": [
             "rustdesk"
           ],
+          "scope": "home",
           "section": "desktop",
           "version": "1.5.5"
         },
@@ -655,6 +1001,7 @@
           "programs": [
             "overview"
           ],
+          "scope": "home",
           "section": "desktop",
           "version": "0.1.0"
         },
@@ -674,8 +1021,179 @@
           "programs": [
             "oopz"
           ],
+          "scope": "home",
           "section": "desktop",
           "version": "2.0.1"
+        },
+        {
+          "description": "Header-only TOML config file parser and serializer for C++17",
+          "desktopId": null,
+          "homepage": "https://github.com/marzer/tomlplusplus",
+          "icon": null,
+          "license": [
+            "mit"
+          ],
+          "local": false,
+          "mainProgram": null,
+          "module": "modules/desktop/umbriel",
+          "pname": "tomlplusplus",
+          "position": "pkgs/by-name/to/tomlplusplus/package.nix:59",
+          "programs": [],
+          "scope": "system",
+          "section": "desktop",
+          "version": "3.5.2"
+        },
+        {
+          "description": "修复 Linux QQ 在 Wayland 下的屏幕共享、共享电脑声音、剪贴板和截图闪退",
+          "desktopId": null,
+          "homepage": "https://github.com/SHORiN-KiWATA/linuxqq-wayland-fix",
+          "icon": null,
+          "license": [
+            "mit"
+          ],
+          "local": false,
+          "mainProgram": "linuxqq-wayland-fix",
+          "module": "modules/desktop/apps.nix",
+          "pname": "linuxqq-wayland-fix",
+          "position": null,
+          "programs": [
+            "linuxqq-wayland-fix"
+          ],
+          "scope": "system",
+          "section": "desktop",
+          "version": "unstable-cb2d28f"
+        },
+        {
+          "description": "Messaging app",
+          "desktopId": null,
+          "homepage": "https://im.qq.com/index/",
+          "icon": null,
+          "license": [
+            "unfree"
+          ],
+          "local": false,
+          "mainProgram": "qq",
+          "module": "modules/desktop/apps.nix",
+          "pname": "qq",
+          "position": "pkgs/by-name/qq/qq/package.nix:76",
+          "programs": [
+            "qq"
+          ],
+          "scope": "system",
+          "section": "desktop",
+          "version": "3.2.36-2026-12-16"
+        },
+        {
+          "description": "mDNS/DNS-SD implementation",
+          "desktopId": null,
+          "homepage": "http://avahi.org",
+          "icon": null,
+          "license": [
+            "lgpl2Plus"
+          ],
+          "local": false,
+          "mainProgram": null,
+          "module": "modules/desktop/xdg.nix",
+          "pname": "avahi",
+          "position": "pkgs/by-name/av/avahi/package.nix:295",
+          "programs": [],
+          "scope": "system",
+          "section": "desktop",
+          "version": "0.8"
+        },
+        {
+          "description": "Remote Desktop Application",
+          "desktopId": null,
+          "homepage": "https://www.todesk.com/linux.html",
+          "icon": null,
+          "license": [
+            "unfree"
+          ],
+          "local": false,
+          "mainProgram": "todesk",
+          "module": "modules/desktop/apps.nix",
+          "pname": "todesk",
+          "position": "pkgs/by-name/to/todesk/package.nix:133",
+          "programs": [
+            "todesk"
+          ],
+          "scope": "system",
+          "section": "desktop",
+          "version": "4.7.2.0"
+        },
+        {
+          "description": "Icons of the Nix logo, in Freedesktop Icon Directory Layout",
+          "desktopId": null,
+          "homepage": "https://github.com/NixOS/nixos-artwork",
+          "icon": null,
+          "license": [
+            "cc-by-40"
+          ],
+          "local": false,
+          "mainProgram": null,
+          "module": "modules/desktop/umbriel",
+          "pname": "nixos-icons",
+          "position": "pkgs/by-name/ni/nixos-icons/package.nix:34",
+          "programs": [],
+          "scope": "system",
+          "section": "desktop",
+          "version": "0-unstable-2025-06-28"
+        },
+        {
+          "description": "Set of command line tools that assist applications with a variety of desktop integration tasks",
+          "desktopId": null,
+          "homepage": "https://www.freedesktop.org/wiki/Software/xdg-utils/",
+          "icon": null,
+          "license": [
+            "mit"
+          ],
+          "local": false,
+          "mainProgram": null,
+          "module": "modules/desktop/umbriel",
+          "pname": "xdg-utils",
+          "position": "pkgs/by-name/xd/xdg-utils/package.nix:382",
+          "programs": [],
+          "scope": "system",
+          "section": "desktop",
+          "version": "1.2.1"
+        },
+        {
+          "description": "Virtual Filesystem support library (full GNOME support)",
+          "desktopId": null,
+          "homepage": null,
+          "icon": null,
+          "license": [
+            "lgpl2Plus"
+          ],
+          "local": false,
+          "mainProgram": null,
+          "module": "modules/desktop/xdg.nix",
+          "pname": "gvfs",
+          "position": "pkgs/by-name/gv/gvfs/package.nix:150",
+          "programs": [],
+          "scope": "system",
+          "section": "desktop",
+          "version": "1.62.0"
+        },
+        {
+          "description": null,
+          "desktopId": null,
+          "homepage": "https://gitlab.gnome.org/GNOME/dconf",
+          "icon": null,
+          "license": [
+            "lgpl21Plus"
+          ],
+          "local": false,
+          "mainProgram": "dconf",
+          "module": "modules/desktop/umbriel",
+          "pname": "dconf",
+          "position": "pkgs/by-name/dc/dconf/package.nix:30",
+          "programs": [
+            "dconf"
+          ],
+          "scope": "system",
+          "section": "desktop",
+          "version": "51.0"
         }
       ],
       "label": "Desktop"
@@ -699,6 +1217,7 @@
           "programs": [
             "zoxide"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "0.11.0"
         },
@@ -718,6 +1237,7 @@
           "programs": [
             "yazi"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "26.9.1"
         },
@@ -737,6 +1257,7 @@
           "programs": [
             "starship"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "1.28.1"
         },
@@ -756,6 +1277,7 @@
           "programs": [
             "ghostty"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "1.4.0"
         },
@@ -775,6 +1297,7 @@
           "programs": [
             "fzf"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "0.77.0"
         },
@@ -794,6 +1317,7 @@
           "programs": [
             "fish"
           ],
+          "scope": "both",
           "section": "shell",
           "version": "4.10.0"
         },
@@ -813,6 +1337,7 @@
           "programs": [
             "atuin"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "18.29.0"
         },
@@ -832,6 +1357,7 @@
           "programs": [
             "rg"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "16.0.0"
         },
@@ -851,6 +1377,7 @@
           "programs": [
             "fd"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "10.5.2"
         },
@@ -870,6 +1397,7 @@
           "programs": [
             "eza"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "0.23.5"
         },
@@ -889,6 +1417,7 @@
           "programs": [
             "bat"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "0.27.0"
         },
@@ -908,6 +1437,7 @@
           "programs": [
             "jq"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "1.8.2"
         },
@@ -927,6 +1457,7 @@
           "programs": [
             "just"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "1.60.0"
         },
@@ -946,6 +1477,7 @@
           "programs": [
             "fastfetch"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "2.73.1"
         },
@@ -965,6 +1497,7 @@
           "programs": [
             "file"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "5.48"
         },
@@ -982,6 +1515,7 @@
           "pname": "libxml2",
           "position": "pkgs/development/libraries/libxml2/common.nix:163",
           "programs": [],
+          "scope": "home",
           "section": "shell",
           "version": "2.15.4"
         },
@@ -1001,6 +1535,7 @@
           "programs": [
             "shellcheck"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "0.11.0"
         },
@@ -1020,6 +1555,7 @@
           "programs": [
             "btop"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "1.4.8"
         },
@@ -1039,6 +1575,7 @@
           "programs": [
             "dust"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "1.2.8"
         },
@@ -1058,6 +1595,7 @@
           "programs": [
             "duf"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "0.9.1"
         },
@@ -1077,6 +1615,7 @@
           "programs": [
             "procs"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "0.14.12"
         },
@@ -1097,6 +1636,7 @@
           "programs": [
             "tldr"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "1.9.1"
         },
@@ -1116,6 +1656,7 @@
           "programs": [
             "hyperfine"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "2.0.0"
         },
@@ -1135,6 +1676,7 @@
           "programs": [
             "xh"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "0.26.3"
         },
@@ -1154,6 +1696,7 @@
           "programs": [
             "zip"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "3.0"
         },
@@ -1173,6 +1716,7 @@
           "programs": [
             "unzip"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "6.0"
         },
@@ -1193,6 +1737,7 @@
           "programs": [
             "7zz"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "26.06"
         },
@@ -1212,6 +1757,7 @@
           "programs": [
             "ouch"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "0.8.3"
         },
@@ -1231,6 +1777,7 @@
           "programs": [
             "zstd"
           ],
+          "scope": "home",
           "section": "shell",
           "version": "1.6.0"
         },
@@ -1249,6 +1796,7 @@
           "pname": "xz",
           "position": "pkgs/by-name/xz/xz/package.nix:84",
           "programs": [],
+          "scope": "home",
           "section": "shell",
           "version": "5.8.4"
         }
@@ -1274,6 +1822,7 @@
           "programs": [
             "jj"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "0.48.0"
         },
@@ -1289,6 +1838,7 @@
           "pname": "helix-wrapped-25.07.1",
           "position": null,
           "programs": [],
+          "scope": "home",
           "section": "dev",
           "version": null
         },
@@ -1308,6 +1858,7 @@
           "programs": [
             "git"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "2.56.1"
         },
@@ -1327,6 +1878,7 @@
           "programs": [
             "direnv"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "2.38.2"
         },
@@ -1346,6 +1898,7 @@
           "programs": [
             "delta"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "0.26.3"
         },
@@ -1365,6 +1918,7 @@
           "programs": [
             "gh"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "2.108.0"
         },
@@ -1384,6 +1938,7 @@
           "programs": [
             "jjui"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "0.10.14"
         },
@@ -1403,6 +1958,7 @@
           "programs": [
             "meld"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "3.24.1"
         },
@@ -1422,6 +1978,7 @@
           "programs": [
             "difft"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "0.72.0"
         },
@@ -1441,6 +1998,7 @@
           "programs": [
             "mayoi"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "0.23.12"
         },
@@ -1461,6 +2019,7 @@
           "programs": [
             "rustc"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "1.100.1"
         },
@@ -1481,6 +2040,7 @@
           "programs": [
             "cargo"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "1.100.1"
         },
@@ -1501,6 +2061,7 @@
           "programs": [
             "cargo-clippy"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "1.100.1"
         },
@@ -1521,6 +2082,7 @@
           "programs": [
             "rustfmt"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "1.100.1"
         },
@@ -1540,6 +2102,7 @@
           "programs": [
             "rust-analyzer"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "2026-12-21"
         },
@@ -1559,6 +2122,7 @@
           "programs": [
             "rustup"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "1.29.4"
         },
@@ -1578,6 +2142,7 @@
           "programs": [
             "sccache"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "0.23.0"
         },
@@ -1597,6 +2162,7 @@
           "programs": [
             "mold"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "3.0.0"
         },
@@ -1616,6 +2182,7 @@
           "programs": [
             "nix-init"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "0.3.7"
         },
@@ -1635,6 +2202,7 @@
           "programs": [
             "nix-update"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "1.17.1"
         },
@@ -1654,6 +2222,7 @@
           "programs": [
             "nvfetcher"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "0.8.0.0"
         },
@@ -1673,6 +2242,7 @@
           "programs": [
             "nixfmt"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "1.5.0"
         },
@@ -1692,6 +2262,7 @@
           "programs": [
             "nixd"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "2.9.4"
         },
@@ -1711,6 +2282,7 @@
           "programs": [
             "nvd"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "0.2.4"
         },
@@ -1730,6 +2302,7 @@
           "programs": [
             "make"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "4.4.1"
         },
@@ -1749,6 +2322,7 @@
           "programs": [
             "gcc"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "16.2.0"
         },
@@ -1768,6 +2342,7 @@
           "programs": [
             "pkg-config"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "0.29.2"
         },
@@ -1787,6 +2362,7 @@
           "programs": [
             "go"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "1.27.5"
         },
@@ -1806,6 +2382,7 @@
           "programs": [
             "mygo"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "1.0.0-beta.20"
         },
@@ -1825,6 +2402,7 @@
           "programs": [
             "python3.14"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "3.14.11"
         },
@@ -1844,6 +2422,7 @@
           "programs": [
             "node"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "26.15.1"
         },
@@ -1863,6 +2442,7 @@
           "programs": [
             "pnpm"
           ],
+          "scope": "home",
           "section": "dev",
           "version": "12.9.0"
         },
@@ -1882,6 +2462,7 @@
           "pname": "android-tools",
           "position": "pkgs/tools/misc/android-tools/default.nix:76",
           "programs": [],
+          "scope": "home",
           "section": "dev",
           "version": "37.0.1"
         },
@@ -1899,6 +2480,7 @@
           "pname": "binutils-wrapper",
           "position": "pkgs/build-support/bintools-wrapper/default.nix:488",
           "programs": [],
+          "scope": "home",
           "section": "dev",
           "version": "2.46.1"
         },
@@ -1916,6 +2498,7 @@
           "pname": "llvm",
           "position": "pkgs/development/compilers/llvm/common/llvm/default.nix:644",
           "programs": [],
+          "scope": "home",
           "section": "dev",
           "version": "23.1.7"
         }
@@ -1941,6 +2524,7 @@
           "programs": [
             "alma"
           ],
+          "scope": "home",
           "section": "ai",
           "version": "0.4.3050"
         },
@@ -1958,6 +2542,7 @@
           "programs": [
             "alma-backup"
           ],
+          "scope": "home",
           "section": "ai",
           "version": null
         },
@@ -1975,6 +2560,7 @@
           "programs": [
             "agent-memory"
           ],
+          "scope": "home",
           "section": "ai",
           "version": "0.1.0"
         },
@@ -1992,6 +2578,7 @@
           "programs": [
             "agent-memory-backup"
           ],
+          "scope": "home",
           "section": "ai",
           "version": null
         },
@@ -2011,6 +2598,7 @@
           "programs": [
             "obelisk"
           ],
+          "scope": "home",
           "section": "ai",
           "version": "1.0.0-rc.1"
         },
@@ -2030,6 +2618,7 @@
           "programs": [
             "obelisk-app"
           ],
+          "scope": "home",
           "section": "ai",
           "version": "0.2.5"
         },
@@ -2049,6 +2638,7 @@
           "programs": [
             "pi"
           ],
+          "scope": "home",
           "section": "ai",
           "version": "1.12.0"
         },
@@ -2068,6 +2658,7 @@
           "programs": [
             "magpie"
           ],
+          "scope": "home",
           "section": "ai",
           "version": "0.1.8232"
         },
@@ -2087,6 +2678,7 @@
           "programs": [
             "blackhole"
           ],
+          "scope": "home",
           "section": "ai",
           "version": "0-unstable-2026-11-10"
         },
@@ -2106,6 +2698,7 @@
           "programs": [
             "llama"
           ],
+          "scope": "home",
           "section": "ai",
           "version": "1.0.0"
         },
@@ -2123,6 +2716,7 @@
           "programs": [
             "hy-mt2-server"
           ],
+          "scope": "home",
           "section": "ai",
           "version": null
         },
@@ -2142,6 +2736,7 @@
           "programs": [
             "paseo"
           ],
+          "scope": "home",
           "section": "ai",
           "version": "0.23.4-nightly.20270101.2"
         },
@@ -2161,6 +2756,7 @@
           "programs": [
             "agy"
           ],
+          "scope": "home",
           "section": "ai",
           "version": "1.6.7"
         },
@@ -2180,6 +2776,7 @@
           "programs": [
             "antigravity"
           ],
+          "scope": "home",
           "section": "ai",
           "version": "2.43.1"
         },
@@ -2199,8 +2796,29 @@
           "programs": [
             "kero"
           ],
+          "scope": "home",
           "section": "ai",
           "version": "2.1.36"
+        },
+        {
+          "description": "Open source project to pack, ship and run any application as a lightweight container",
+          "desktopId": null,
+          "homepage": "https://www.docker.com/",
+          "icon": null,
+          "license": [
+            "asl20"
+          ],
+          "local": false,
+          "mainProgram": "docker",
+          "module": "modules/ai/blackhole.nix",
+          "pname": "docker",
+          "position": "pkgs/applications/virtualization/docker/default.nix:398",
+          "programs": [
+            "docker"
+          ],
+          "scope": "system",
+          "section": "ai",
+          "version": "29.10.2"
         }
       ],
       "label": "AI & Agents"
@@ -2224,6 +2842,7 @@
           "programs": [
             "lutris"
           ],
+          "scope": "home",
           "section": "gaming",
           "version": "0.5.23"
         },
@@ -2243,6 +2862,7 @@
           "programs": [
             "freesmlauncher"
           ],
+          "scope": "home",
           "section": "gaming",
           "version": "8dc1f10"
         },
@@ -2262,6 +2882,7 @@
           "programs": [
             "mangohud"
           ],
+          "scope": "home",
           "section": "gaming",
           "version": "0.8.4"
         },
@@ -2281,6 +2902,7 @@
           "programs": [
             "umu-run"
           ],
+          "scope": "home",
           "section": "gaming",
           "version": "1.4.4"
         },
@@ -2300,6 +2922,7 @@
           "programs": [
             "wine"
           ],
+          "scope": "home",
           "section": "gaming",
           "version": "11.23"
         },
@@ -2319,6 +2942,7 @@
           "programs": [
             "winetricks"
           ],
+          "scope": "home",
           "section": "gaming",
           "version": "20260125"
         },
@@ -2336,6 +2960,7 @@
           "pname": "vulkan-tools",
           "position": "pkgs/by-name/vu/vulkan-tools/package.nix:121",
           "programs": [],
+          "scope": "home",
           "section": "gaming",
           "version": "1.4.363.0"
         },
@@ -2353,8 +2978,125 @@
           "pname": "mesa-demos",
           "position": "pkgs/by-name/me/mesa-demos/package.nix:70",
           "programs": [],
+          "scope": "home",
           "section": "gaming",
           "version": "9.0.0"
+        },
+        {
+          "description": "Digital distribution platform",
+          "desktopId": null,
+          "homepage": "https://store.steampowered.com/",
+          "icon": null,
+          "license": [
+            "unfreeRedistributable"
+          ],
+          "local": false,
+          "mainProgram": "steam",
+          "module": "modules/gaming/steam.nix",
+          "pname": "steam",
+          "position": "pkgs/by-name/st/steam-unwrapped/package.nix:47",
+          "programs": [
+            "steam"
+          ],
+          "scope": "system",
+          "section": "gaming",
+          "version": "1.0.0.87"
+        },
+        {
+          "description": "Run commands in the same FHS environment that is used for Steam",
+          "desktopId": null,
+          "homepage": null,
+          "icon": null,
+          "license": [
+            "mit"
+          ],
+          "local": false,
+          "mainProgram": "steam-run",
+          "module": "modules/gaming/steam.nix",
+          "pname": "steam-run",
+          "position": "pkgs/by-name/st/steam/package.nix:203",
+          "programs": [
+            "steam-run"
+          ],
+          "scope": "system",
+          "section": "gaming",
+          "version": "1.0.0.87"
+        },
+        {
+          "description": null,
+          "desktopId": null,
+          "homepage": null,
+          "icon": null,
+          "license": [],
+          "local": false,
+          "mainProgram": "steam-gamescope",
+          "module": "modules/gaming/steam.nix",
+          "pname": "steam-gamescope",
+          "position": "pkgs/build-support/trivial-builders/default.nix:260",
+          "programs": [
+            "steam-gamescope"
+          ],
+          "scope": "system",
+          "section": "gaming",
+          "version": null
+        },
+        {
+          "description": "Simple wrapper for running Winetricks commands for Proton-enabled games",
+          "desktopId": null,
+          "homepage": "https://github.com/Matoking/protontricks",
+          "icon": null,
+          "license": [
+            "gpl3Only"
+          ],
+          "local": false,
+          "mainProgram": null,
+          "module": "modules/gaming/steam.nix",
+          "pname": "protontricks",
+          "position": "pkgs/by-name/pr/protontricks/package.nix:112",
+          "programs": [],
+          "scope": "system",
+          "section": "gaming",
+          "version": "1.15.2"
+        },
+        {
+          "description": "Optimise Linux system performance on demand",
+          "desktopId": null,
+          "homepage": "https://feralinteractive.github.io/gamemode",
+          "icon": null,
+          "license": [
+            "bsd3"
+          ],
+          "local": false,
+          "mainProgram": "gamemoderun",
+          "module": "modules/gaming/steam.nix",
+          "pname": "gamemode",
+          "position": "pkgs/by-name/ga/gamemode/package.nix:122",
+          "programs": [
+            "gamemoderun"
+          ],
+          "scope": "system",
+          "section": "gaming",
+          "version": "1.8.2"
+        },
+        {
+          "description": "SteamOS session compositing window manager",
+          "desktopId": null,
+          "homepage": "https://github.com/ValveSoftware/gamescope",
+          "icon": null,
+          "license": [
+            "bsd2"
+          ],
+          "local": false,
+          "mainProgram": "gamescope",
+          "module": "modules/gaming/steam.nix",
+          "pname": "gamescope",
+          "position": "pkgs/by-name/ga/gamescope/package.nix:210",
+          "programs": [
+            "gamescope"
+          ],
+          "scope": "system",
+          "section": "gaming",
+          "version": "3.17.3"
         }
       ],
       "label": "Gaming"
@@ -2379,6 +3121,7 @@
           "programs": [
             "mpv"
           ],
+          "scope": "home",
           "section": "media",
           "version": "0.42.0"
         },
@@ -2404,6 +3147,7 @@
           "programs": [
             "haruna"
           ],
+          "scope": "home",
           "section": "media",
           "version": "1.9.0"
         },
@@ -2423,6 +3167,7 @@
           "programs": [
             "yt-dlp"
           ],
+          "scope": "home",
           "section": "media",
           "version": "2026.12.12"
         },
@@ -2443,6 +3188,7 @@
           "programs": [
             "obs"
           ],
+          "scope": "home",
           "section": "media",
           "version": "33.0.3"
         },
@@ -2462,6 +3208,7 @@
           "programs": [
             "mygo-music"
           ],
+          "scope": "home",
           "section": "media",
           "version": "0.1.27"
         },
@@ -2484,6 +3231,7 @@
           "programs": [
             "ffmpeg"
           ],
+          "scope": "home",
           "section": "media",
           "version": "9.1"
         },
@@ -2503,6 +3251,7 @@
           "programs": [
             "magick"
           ],
+          "scope": "home",
           "section": "media",
           "version": "7.1.2-38"
         },
@@ -2520,8 +3269,27 @@
           "pname": "poppler-glib",
           "position": "pkgs/development/libraries/poppler/default.nix:213",
           "programs": [],
+          "scope": "home",
           "section": "media",
           "version": "26.11.0"
+        },
+        {
+          "description": "Server and user space API to deal with multimedia pipelines",
+          "desktopId": null,
+          "homepage": "https://pipewire.org/",
+          "icon": null,
+          "license": [
+            "mit"
+          ],
+          "local": false,
+          "mainProgram": null,
+          "module": "modules/media/audio.nix",
+          "pname": "pipewire",
+          "position": "pkgs/by-name/pi/pipewire/package.nix:291",
+          "programs": [],
+          "scope": "system",
+          "section": "media",
+          "version": "1.6.12"
         }
       ],
       "label": "Media & Audio"
@@ -2545,6 +3313,7 @@
           "programs": [
             "dig"
           ],
+          "scope": "home",
           "section": "network",
           "version": "9.20.32"
         },
@@ -2564,6 +3333,7 @@
           "programs": [
             "radmin-vpn-linux"
           ],
+          "scope": "home",
           "section": "network",
           "version": "1.1.3"
         },
@@ -2583,6 +3353,7 @@
           "programs": [
             "sing-box"
           ],
+          "scope": "both",
           "section": "network",
           "version": "1.15.0-beta.8"
         }
@@ -2608,8 +3379,217 @@
           "programs": [
             "man"
           ],
+          "scope": "home",
           "section": "core",
           "version": "2.13.3"
+        },
+        {
+          "description": null,
+          "desktopId": null,
+          "homepage": null,
+          "icon": null,
+          "license": [],
+          "local": false,
+          "mainProgram": "appimage-run",
+          "module": "modules/core/compat.nix",
+          "pname": "appimage-run",
+          "position": null,
+          "programs": [
+            "appimage-run"
+          ],
+          "scope": "system",
+          "section": "core",
+          "version": "0"
+        },
+        {
+          "description": "Command line tool for transferring files with URL syntax",
+          "desktopId": null,
+          "homepage": "https://curl.se/",
+          "icon": null,
+          "license": [
+            "curl"
+          ],
+          "local": false,
+          "mainProgram": "curl",
+          "module": "modules/core/base.nix",
+          "pname": "curl",
+          "position": "pkgs/by-name/cu/curlMinimal/package.nix:313",
+          "programs": [
+            "curl"
+          ],
+          "scope": "system",
+          "section": "core",
+          "version": "8.24.0"
+        },
+        {
+          "description": "Tool for retrieving files using HTTP, HTTPS, and FTP",
+          "desktopId": null,
+          "homepage": "https://www.gnu.org/software/wget/",
+          "icon": null,
+          "license": [
+            "gpl3Plus"
+          ],
+          "local": false,
+          "mainProgram": "wget",
+          "module": "modules/core/base.nix",
+          "pname": "wget",
+          "position": "pkgs/by-name/wg/wget/package.nix:143",
+          "programs": [
+            "wget"
+          ],
+          "scope": "system",
+          "section": "core",
+          "version": "1.25.0"
+        },
+        {
+          "description": "Fuse filesystem that returns symlinks to executables based on the PATH of the requesting process",
+          "desktopId": null,
+          "homepage": "https://github.com/Mic92/envfs",
+          "icon": null,
+          "license": [
+            "mit"
+          ],
+          "local": false,
+          "mainProgram": null,
+          "module": "modules/core/compat.nix",
+          "pname": "envfs",
+          "position": "pkgs/by-name/en/envfs/package.nix:35",
+          "programs": [],
+          "scope": "system",
+          "section": "core",
+          "version": "1.3.1"
+        },
+        {
+          "description": null,
+          "desktopId": null,
+          "homepage": "https://github.com/sched-ext/scx-loader",
+          "icon": null,
+          "license": [
+            "gpl2Only"
+          ],
+          "local": false,
+          "mainProgram": "scxctl",
+          "module": "modules/core/hardware.nix",
+          "pname": "scx-loader",
+          "position": "pkgs/by-name/sc/scx-loader/package.nix:10",
+          "programs": [
+            "scxctl"
+          ],
+          "scope": "system",
+          "section": "core",
+          "version": "1.2.0"
+        },
+        {
+          "description": "Sched-ext Rust userspace schedulers",
+          "desktopId": null,
+          "homepage": "https://github.com/sched-ext/scx/tree/main/scheds/rust",
+          "icon": null,
+          "license": [
+            "gpl2Only"
+          ],
+          "local": false,
+          "mainProgram": null,
+          "module": "modules/core/hardware.nix",
+          "pname": "scx_rustscheds",
+          "position": "pkgs/os-specific/linux/scx/scx_rustscheds.nix:144",
+          "programs": [],
+          "scope": "system",
+          "section": "core",
+          "version": "1.1.5"
+        },
+        {
+          "description": "Tuning Profile Delivery Mechanism for Linux",
+          "desktopId": null,
+          "homepage": "https://tuned-project.org",
+          "icon": null,
+          "license": [
+            "gpl2Only"
+          ],
+          "local": false,
+          "mainProgram": "tuned",
+          "module": "modules/core/hardware.nix",
+          "pname": "tuned",
+          "position": "pkgs/by-name/tu/tuned/package.nix:151",
+          "programs": [
+            "tuned"
+          ],
+          "scope": "system",
+          "section": "core",
+          "version": "2.28.0"
+        },
+        {
+          "description": null,
+          "desktopId": null,
+          "homepage": null,
+          "icon": null,
+          "license": [],
+          "local": false,
+          "mainProgram": null,
+          "module": "modules/core/compat.nix",
+          "pname": "ld-library-path",
+          "position": "nixos/modules/programs/nix-ld.nix:11",
+          "programs": [],
+          "scope": "system",
+          "section": "core",
+          "version": null
+        },
+        {
+          "description": "Yet another nix cli helper",
+          "desktopId": null,
+          "homepage": "https://github.com/nix-community/nh",
+          "icon": null,
+          "license": [
+            "eupl12"
+          ],
+          "local": false,
+          "mainProgram": "nh",
+          "module": "modules/core/nix.nix",
+          "pname": "nh",
+          "position": "pkgs/by-name/nh/nh/package.nix:126",
+          "programs": [
+            "nh"
+          ],
+          "scope": "system",
+          "section": "core",
+          "version": "4.5.2"
+        },
+        {
+          "description": "Runs programs without installing them",
+          "desktopId": null,
+          "homepage": "https://github.com/nix-community/comma",
+          "icon": null,
+          "license": [
+            "mit"
+          ],
+          "local": false,
+          "mainProgram": "comma",
+          "module": "modules/core/comma.nix",
+          "pname": "comma",
+          "position": "pkgs/by-name/co/comma/package.nix:79",
+          "programs": [
+            "comma"
+          ],
+          "scope": "system",
+          "section": "core",
+          "version": "2.4.2"
+        },
+        {
+          "description": "Run unpatched dynamic binaries on NixOS",
+          "desktopId": null,
+          "homepage": "https://github.com/nix-community/nix-ld",
+          "icon": null,
+          "license": [
+            "mit"
+          ],
+          "local": false,
+          "mainProgram": null,
+          "module": "modules/core/compat.nix",
+          "pname": "nix-ld",
+          "position": "pkgs/by-name/ni/nix-ld/package.nix:50",
+          "programs": [],
+          "scope": "system",
+          "section": "core",
+          "version": "2.0.7"
         }
       ],
       "label": "Core"
@@ -2622,5 +3602,5 @@
     "python": "3.14.11",
     "rust": "1.100.1"
   },
-  "total": 123
+  "total": 151
 }

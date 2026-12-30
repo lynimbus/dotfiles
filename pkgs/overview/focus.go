@@ -35,13 +35,15 @@ func focusableButtonBox(c *ui.Context, pal Palette, label string) ui.Element {
 type overlayFocusManager struct {
 	islandHandle   ui.Handle
 	pkgHandles     map[string]*ui.Handle
+	optionHandles  map[string]*ui.Handle
 	restoreTarget  *ui.Handle
 	pendingRestore *ui.Handle
 }
 
 func newOverlayFocusManager() *overlayFocusManager {
 	return &overlayFocusManager{
-		pkgHandles: make(map[string]*ui.Handle),
+		pkgHandles:    make(map[string]*ui.Handle),
+		optionHandles: make(map[string]*ui.Handle),
 	}
 }
 
@@ -50,6 +52,15 @@ func (m *overlayFocusManager) packageHandle(pname string) *ui.Handle {
 	if !ok {
 		h = &ui.Handle{}
 		m.pkgHandles[pname] = h
+	}
+	return h
+}
+
+func (m *overlayFocusManager) optionHandle(key string) *ui.Handle {
+	h, ok := m.optionHandles[key]
+	if !ok {
+		h = &ui.Handle{}
+		m.optionHandles[key] = h
 	}
 	return h
 }

@@ -3058,3 +3058,384 @@ func TestSegmentedSwitchersRenderAndClick(t *testing.T) {
 		t.Fatalf("expected locale %q after clicking %q, got %q", targetCode, targetName, app.locale)
 	}
 }
+
+func TestSearchRelevanceRankingAndQuerySyntax(t *testing.T) {
+	app := mustTestApp(t)
+	app.setLocale("en")
+
+	// Exact match "go" ranks first across all sections.
+	app.query = "go"
+	secs, shown := app.filteredSections()
+	if shown == 0 || len(secs) == 0 || secs[0].Items[0].Pname != "go" {
+		got := "<none>"
+		if len(secs) > 0 && len(secs[0].Items) > 0 {
+			got = secs[0].Items[0].Pname
+		}
+		t.Fatalf("query 'go': expected 'go' ranked first, got %q (shown=%d)", got, shown)
+	}
+	if secs[0].ID != "dev" {
+		t.Fatalf("query 'go': expected section 'dev' promoted to top, got %q", secs[0].ID)
+	}
+
+	// Exact match "git" ranks first across all sections.
+	app.query = "git"
+	secs, _ = app.filteredSections()
+	if len(secs) == 0 || secs[0].Items[0].Pname != "git" {
+		got := "<none>"
+		if len(secs) > 0 && len(secs[0].Items) > 0 {
+			got = secs[0].Items[0].Pname
+		}
+		t.Fatalf("query 'git': expected 'git' ranked first, got %q", got)
+	}
+
+	// Query "nix" strips .nix module suffixes and ranks nixfmt above unrelated hits.
+	app.query = "nix"
+	secs, shown = app.filteredSections()
+	if shown == 0 {
+		t.Fatalf("query 'nix': expected matches")
+	}
+	if shown > 40 {
+		t.Fatalf("query 'nix': expected .nix module suffix stripping to avoid matching all packages, got %d matches", shown)
+	}
+	nixfmtIdx := -1
+	idx := 0
+	for _, s := range secs {
+		for _, p := range s.Items {
+			if p.Pname == "nixfmt" {
+				nixfmtIdx = idx
+				break
+			}
+			idx++
+		}
+		if nixfmtIdx >= 0 {
+			break
+		}
+	}
+	if nixfmtIdx < 0 || nixfmtIdx > 5 {
+		t.Fatalf("query 'nix': expected nixfmt near the top (<=5), got rank %d", nixfmtIdx)
+	}
+
+	// Underscore / dash normalization: ungoogled_chromium matches ungoogled-chromium.
+	app.query = "ungoogled_chromium"
+	secs, shown = app.filteredSections()
+	if shown == 0 || secs[0].Items[0].Pname != "ungoogled-chromium" {
+		t.Fatalf("query 'ungoogled_chromium': expected ungoogled-chromium match, got shown=%d", shown)
+	}
+
+	// -term negation: "git -bat" excludes bat while keeping git.
+	app.query = "git -bat"
+	secs, shown = app.filteredSections()
+	if shown == 0 {
+		t.Fatalf("query 'git -bat': expected matches")
+	}
+	foundGit := false
+	for _, s := range secs {
+		for _, p := range s.Items {
+			if p.Pname == "bat" {
+				t.Fatalf("query 'git -bat': expected 'bat' to be excluded")
+			}
+			if p.Pname == "git" {
+				foundGit = true
+			}
+		}
+	}
+	if !foundGit {
+		t.Fatalf("query 'git -bat': expected 'git' to remain present")
+	}
+
+	// Bare "-" token is ignored.
+	app.query = "git -"
+	secs, _ = app.filteredSections()
+	if len(secs) == 0 || secs[0].Items[0].Pname != "git" {
+		t.Fatalf("query 'git -': expected bare '-' to be ignored and 'git' ranked first")
+	}
+
+	// Dynamic Sort: Relevance label in en and zh.
+	for _, tc := range []struct {
+		locale      string
+		wantDefault string
+		wantRel     string
+	}{
+		{"en", "Sort: Default", "Sort: Relevance"},
+		{"zh", "排序：默认", "排序：相关度"},
+	} {
+		app.setLocale(tc.locale)
+		app.sortMode = SortDefault
+		app.query = ""
+		if got := app.sortLabel(); got != tc.wantDefault {
+			t.Errorf("locale %s empty query sortLabel = %q, want %q", tc.locale, got, tc.wantDefault)
+		}
+		app.query = "go"
+		if got := app.sortLabel(); got != tc.wantRel {
+			t.Errorf("locale %s active query sortLabel = %q, want %q", tc.locale, got, tc.wantRel)
+		}
+	}
+}
+
+func TestSystemPackagesScopeFilterAndDeduplication(t *testing.T) {
+	app := mustTestApp(t)
+	app.setLocale("en")
+
+	// Verify all required system packages exist with valid scope/section/module and no duplicate pnames.
+	seen := make(map[string]Package)
+	for _, sec := range app.snap.Sections {
+		for _, pkg := range sec.Items {
+			if _, dup := seen[pkg.Pname]; dup {
+				t.Fatalf("duplicate package pname %q in snapshot.json", pkg.Pname)
+			}
+			seen[pkg.Pname] = pkg
+		}
+	}
+	for _, name := range []string{"curl", "wget", "appimage-run", "nh", "docker", "steam", "gamescope", "gamemode"} {
+		pkg, ok := seen[name]
+		if !ok {
+			t.Fatalf("expected system package %q in snapshot.json", name)
+		}
+		sc := effectiveScope(pkg)
+		if sc != scopeSystem && sc != scopeBoth {
+			t.Errorf("package %q: scope = %q, want system or both", name, sc)
+		}
+		if pkg.Section == "" || strVal(pkg.Module) == "" {
+			t.Errorf("package %q: expected non-empty section and module, got section=%q module=%q", name, pkg.Section, strVal(pkg.Module))
+		}
+	}
+
+	// Backward compatibility: empty Scope defaults to "home".
+	if got := effectiveScope(Package{Pname: "legacy"}); got != scopeHome {
+		t.Fatalf("effectiveScope(empty) = %q, want %q", got, scopeHome)
+	}
+
+	// Filtering by User and System updates visible cards and scenario counts accurately.
+	allTotal, _ := app.scenarioPkgCounts()
+	app.setScopeFilter(scopeSystem)
+	sysTotal, sysCounts := app.scenarioPkgCounts()
+	sysSecs, sysShown := app.filteredSections()
+	if sysTotal == 0 || sysTotal != sysShown || sysTotal >= allTotal {
+		t.Fatalf("system filter counts mismatch: sysTotal=%d sysShown=%d allTotal=%d", sysTotal, sysShown, allTotal)
+	}
+	for _, sec := range sysSecs {
+		if sysCounts[sec.ID] != len(sec.Items) {
+			t.Errorf("section %q: count=%d != items=%d", sec.ID, sysCounts[sec.ID], len(sec.Items))
+		}
+		for _, pkg := range sec.Items {
+			sc := effectiveScope(pkg)
+			if sc != scopeSystem && sc != scopeBoth {
+				t.Errorf("system filter included non-system package %q (scope=%q)", pkg.Pname, sc)
+			}
+		}
+	}
+
+	// Overlapping package (e.g. fish with scope "both") appears in both User and System filters.
+	if fishPkg, ok := seen["fish"]; ok && effectiveScope(fishPkg) == scopeBoth {
+		app.setScopeFilter(scopeHome)
+		if !app.matchesPkg(fishPkg) {
+			t.Errorf("expected 'both'-scoped fish to match User filter")
+		}
+		app.setScopeFilter(scopeSystem)
+		if !app.matchesPkg(fishPkg) {
+			t.Errorf("expected 'both'-scoped fish to match System filter")
+		}
+	}
+
+	// UI check: System badge on system card and Install scope row in detail sheet.
+	app.resetFilters()
+	app.query = "steam"
+	tt := newReducedMotionTester(app, 1280, 900)
+	if !tt.HasText(app.t("card.scopeSystem", nil)) {
+		t.Fatalf("expected System scope badge on steam card")
+	}
+	if err := tt.Click("steam"); err != nil {
+		t.Fatalf("click steam card: %v", err)
+	}
+	if !tt.HasText(app.t("detail.installScope", nil)) || !tt.HasText(app.t("detail.scopeSystem", nil)) {
+		t.Fatalf("expected Install scope row with System (NixOS) in steam detail sheet")
+	}
+}
+
+func TestSettingsOptionMetaSearchCopyAndSheet(t *testing.T) {
+	canonicalQueries := []struct {
+		query     string
+		wantPanel string
+	}{
+		{"services.pipewire", "media"},
+		{"services.pipewire.enable", "media"},
+		{"boot.loader", "core"},
+		{"boot.loader.systemd-boot.enable", "core"},
+		{"virtualisation.docker", "ai"},
+		{"programs.steam", "gaming"},
+		{"system.etc.overlay", "core"},
+		{"home.sessionVariables", "desktop"},
+		{"programs.fish.enable", "fish"},
+		{"services.openssh.enable", "network"},
+	}
+
+	for _, loc := range []string{"en", "zh"} {
+		t.Run("search-"+loc, func(t *testing.T) {
+			app := mustTestApp(t)
+			app.setLocale(loc)
+			app.viewMode = viewSettings
+			for _, tc := range canonicalQueries {
+				app.query = tc.query
+				panels := app.filteredSettingsPanels()
+				found := false
+				for _, pan := range panels {
+					if pan.Key == tc.wantPanel {
+						found = true
+						break
+					}
+				}
+				if !found {
+					t.Errorf("locale %s: query %q did not match expected panel %q (got %d panels)", loc, tc.query, tc.wantPanel, len(panels))
+				}
+			}
+		})
+	}
+
+	// Freeform settings composition (ghostty.font-size -> programs.ghostty.settings.font-size).
+	app := mustTestApp(t)
+	app.setLocale("en")
+	app.viewMode = viewSettings
+	app.query = "programs.ghostty.settings.font-size"
+	panels := app.filteredSettingsPanels()
+	if len(panels) != 1 || panels[0].Key != "ghostty" {
+		t.Fatalf("expected freeform ghostty.font-size query to match ghostty panel, got %d panels", len(panels))
+	}
+	if panels[0].Rows[0].optionPath != "programs.ghostty.settings.font-size" || panels[0].Rows[0].scope != "home-manager" {
+		t.Fatalf("unexpected composed optionMeta: path=%q scope=%q", panels[0].Rows[0].optionPath, panels[0].Rows[0].scope)
+	}
+
+	// Clicking option path chip copies canonical path, and Inspect opens Option Detail Sheet.
+	app.query = "services.pipewire.enable"
+	tt := newReducedMotionTester(app, 1280, 900)
+	if err := tt.Click("services.pipewire.enable"); err != nil {
+		t.Fatalf("click option path chip: %v", err)
+	}
+	if got := tt.Clipboard(); got != "services.pipewire.enable" {
+		t.Fatalf("clipboard after path chip click = %q, want %q", got, "services.pipewire.enable")
+	}
+
+	inspectLabel := app.t("settings.inspectOptionLabel", map[string]any{"path": "services.pipewire.enable"})
+	if err := tt.Click(inspectLabel); err != nil {
+		t.Fatalf("click inspect button: %v", err)
+	}
+	if app.selectedOption == nil || app.selectedOption.optionPath != "services.pipewire.enable" {
+		t.Fatalf("expected Option Detail Sheet open for services.pipewire.enable, got %+v", app.selectedOption)
+	}
+	for _, wantText := range []string{
+		app.t("settings.optionType", nil),
+		app.t("settings.optionDefault", nil),
+		app.t("settings.optionCurrent", nil),
+		app.t("settings.copySnippet", nil),
+	} {
+		if !tt.HasText(wantText) {
+			t.Errorf("Option Detail Sheet missing expected text %q", wantText)
+		}
+	}
+
+	// Copy snippet button copies configuration.nix assignment.
+	if err := tt.Click(app.t("settings.copySnippet", nil)); err != nil {
+		t.Fatalf("click copy snippet: %v", err)
+	}
+	if !strings.Contains(tt.Clipboard(), "services.pipewire.enable = true;") {
+		t.Fatalf("unexpected copied snippet: %q", tt.Clipboard())
+	}
+
+	// Escape closes Option Detail Sheet and restores focus.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if app.selectedOption != nil {
+		t.Fatalf("expected Escape to close Option Detail Sheet")
+	}
+}
+
+func TestClickableModuleLinksAndViewInSettings(t *testing.T) {
+	// Build a hermetic repoRoot fixture so the test passes both locally and in
+	// isolated Nix build sandboxes where only pkgs/overview is unpacked.
+	repoRoot := t.TempDir()
+	for _, rel := range []string{
+		filepath.Join("modules", "shell", "ghostty.nix"),
+		filepath.Join("modules", "desktop", "noctalia", "default.nix"),
+		filepath.Join("modules", "desktop", "umbriel", "default.nix"),
+		filepath.Join("modules", "core", "default.nix"),
+	} {
+		full := filepath.Join(repoRoot, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", rel, err)
+		}
+		if err := os.WriteFile(full, []byte("{}\n"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(repoRoot, "modules", "plain"), 0o755); err != nil {
+		t.Fatalf("mkdir plain dir: %v", err)
+	}
+
+	// 1. Unit test localModulePath for files, default.nix directories, plain dirs, and traversal rejection.
+	absFile, dispFile, ok := localModulePath(repoRoot, "modules/shell/ghostty.nix")
+	if !ok || dispFile != "modules/shell/ghostty.nix" || !strings.HasSuffix(absFile, filepath.Join("modules", "shell", "ghostty.nix")) {
+		t.Fatalf("localModulePath file: ok=%v disp=%q abs=%q", ok, dispFile, absFile)
+	}
+	absDir, dispDir, ok := localModulePath(repoRoot, "modules/desktop/noctalia")
+	if !ok || dispDir != "modules/desktop/noctalia/default.nix" || !strings.HasSuffix(absDir, filepath.Join("modules", "desktop", "noctalia", "default.nix")) {
+		t.Fatalf("localModulePath default.nix dir: ok=%v disp=%q abs=%q", ok, dispDir, absDir)
+	}
+	absUmbriel, dispUmbriel, ok := localModulePath(repoRoot, "modules/desktop/umbriel")
+	if !ok || dispUmbriel != "modules/desktop/umbriel/default.nix" || !strings.HasSuffix(absUmbriel, filepath.Join("modules", "desktop", "umbriel", "default.nix")) {
+		t.Fatalf("localModulePath umbriel dir: ok=%v disp=%q abs=%q", ok, dispUmbriel, absUmbriel)
+	}
+	absCoreDir, dispCoreDir, ok := localModulePath(repoRoot, "modules/core")
+	if !ok || dispCoreDir != "modules/core/default.nix" || !strings.HasSuffix(absCoreDir, filepath.Join("modules", "core", "default.nix")) {
+		t.Fatalf("localModulePath modules/core: ok=%v disp=%q abs=%q", ok, dispCoreDir, absCoreDir)
+	}
+	absPlainDir, dispPlainDir, ok := localModulePath(repoRoot, "modules/plain")
+	if !ok || dispPlainDir != "modules/plain" || !strings.HasSuffix(absPlainDir, filepath.Join("modules", "plain")) {
+		t.Fatalf("localModulePath plain dir: ok=%v disp=%q abs=%q", ok, dispPlainDir, absPlainDir)
+	}
+	for _, bad := range []string{"../etc/passwd", "/etc/passwd", "modules/\x00bad.nix", "modules/does-not-exist.nix"} {
+		if _, _, ok := localModulePath(repoRoot, bad); ok {
+			t.Errorf("localModulePath(%q) unexpectedly succeeded", bad)
+		}
+	}
+
+	// 2. Fallback to clipboard copy when repoRoot is empty.
+	app := mustTestApp(t)
+	app.setLocale("en")
+	app.repoRoot = ""
+	app.query = "ghostty"
+	tt := newReducedMotionTester(app, 1280, 900)
+	if err := tt.Click("ghostty"); err != nil {
+		t.Fatalf("click ghostty card: %v", err)
+	}
+	if err := tt.Click("modules/shell/ghostty.nix"); err != nil {
+		t.Fatalf("click module link without repoRoot: %v", err)
+	}
+	if got := tt.Clipboard(); got != "modules/shell/ghostty.nix" {
+		t.Fatalf("expected clipboard fallback %q, got %q", "modules/shell/ghostty.nix", got)
+	}
+
+	// 3. View in Settings jumps directly from ghostty detail sheet to ghostty Settings panel.
+	if err := tt.Click(app.t("detail.viewInSettings", nil)); err != nil {
+		t.Fatalf("click View in Settings: %v", err)
+	}
+	if app.selectedPkg != nil {
+		t.Fatalf("expected View in Settings to close detail sheet")
+	}
+	if app.viewMode != viewSettings || app.sectionID != "shell" || app.query != "modules/shell/ghostty.nix" {
+		t.Fatalf("unexpected state after View in Settings: view=%v section=%q query=%q", app.viewMode, app.sectionID, app.query)
+	}
+	panels := app.filteredSettingsPanels()
+	if len(panels) != 1 || panels[0].Key != "ghostty" {
+		t.Fatalf("expected ghostty panel after View in Settings, got %d panels", len(panels))
+	}
+
+	// 4. Clicking Settings panel tag with repoRoot opens local file and flashes opened notice.
+	app.repoRoot = repoRoot
+	tt.Frame()
+	if err := tt.Click("modules/shell/ghostty.nix"); err != nil {
+		t.Fatalf("click Settings panel module tag: %v", err)
+	}
+	wantOpened := app.t("island.opened", map[string]any{"text": "modules/shell/ghostty.nix"})
+	if app.island.noticeText != wantOpened {
+		t.Fatalf("island notice = %q, want %q", app.island.noticeText, wantOpened)
+	}
+}
