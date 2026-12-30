@@ -36,8 +36,38 @@ let
       (lib.fileset.fileFilter (file: file.hasExt "sh") ../scripts)
       (lib.fileset.fileFilter (file: file.hasExt "sh") ../pkgs)
       (lib.fileset.fileFilter (file: file.hasExt "sh") ../modules)
+      (lib.fileset.fileFilter (file: file.hasExt "sh") ../checks)
       ../.githooks/pre-commit
     ];
+  };
+
+  umbrielGtkHooksSrc = lib.fileset.toSource {
+    root = ../.;
+    fileset = lib.fileset.unions [
+      ../scripts/test-umbriel-gtk-input-hooks.sh
+      ../modules/desktop/noctalia/templates/umbriel-gtk
+    ];
+  };
+
+  goSrc = lib.fileset.toSource {
+    root = ../.;
+    fileset = lib.fileset.unions [
+      (lib.fileset.fileFilter (file: file.hasExt "go") ../pkgs/overview)
+      (lib.fileset.fileFilter (file: file.hasExt "go") ../pkgs/xdg-desktop-portal-umbriel-inhibit)
+    ];
+  };
+
+  cppSrc = lib.fileset.toSource {
+    root = ../.;
+    fileset = lib.fileset.unions [
+      (lib.fileset.fileFilter (file: file.hasExt "cpp" || file.hasExt "h") ../pkgs/fcitx5-hymt-translate)
+      ../pkgs/fcitx5-hymt-translate/.clang-format
+    ];
+  };
+
+  yamlSrc = lib.fileset.toSource {
+    root = ../.;
+    fileset = lib.fileset.fileFilter (file: file.hasExt "yaml" || file.hasExt "yml") ../.;
   };
 in
 {
@@ -70,8 +100,13 @@ in
         touch $out
       '';
 
+  umbriel-gtk-input-hooks-tests = pkgs.runCommandLocal "check-umbriel-gtk-input-hooks-tests" { } ''
+    bash ${umbrielGtkHooksSrc}/scripts/test-umbriel-gtk-input-hooks.sh
+    touch $out
+  '';
+
   gofmt = pkgs.runCommandLocal "check-gofmt" { nativeBuildInputs = [ pkgs.go ]; } ''
-    cd ${self}
+    cd ${goSrc}
     unformatted=$(find pkgs/overview pkgs/xdg-desktop-portal-umbriel-inhibit -name '*.go' -print0 | xargs -0 gofmt -l)
     if [ -n "$unformatted" ]; then
       echo "Go files need gofmt:" >&2
@@ -84,14 +119,14 @@ in
   clang-format =
     pkgs.runCommandLocal "check-clang-format" { nativeBuildInputs = [ pkgs.clang-tools ]; }
       ''
-        cd ${self}
+        cd ${cppSrc}
         find pkgs/fcitx5-hymt-translate \( -name '*.cpp' -o -name '*.h' \) -print0 \
           | xargs -0 clang-format --style=file --dry-run --Werror
         touch $out
       '';
 
   yamllint = pkgs.runCommandLocal "check-yamllint" { nativeBuildInputs = [ pkgs.yamllint ]; } ''
-    cd ${self}
+    cd ${yamlSrc}
     find . \( -name '*.yaml' -o -name '*.yml' \) -print0 \
       | xargs -0 -r yamllint --strict -d '{extends: relaxed, rules: {line-length: disable}}'
     touch $out

@@ -37,9 +37,14 @@ bump *pkgs:
 fmt:
     nix fmt
 
-# Run fast local pre-commit checks (nixfmt, deadnix, shellcheck).
+# Run fast local pre-commit checks (nixfmt, deadnix, shellcheck, gofmt, clang-format, yamllint).
 pre-commit:
     .githooks/pre-commit
+
+# Run local shell test suites without building the full flake.
+test:
+    bash checks/scripts-tests.sh
+    scripts/test-umbriel-gtk-input-hooks.sh
 
 # Run all flake checks.
 check:

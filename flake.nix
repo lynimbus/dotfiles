@@ -226,6 +226,9 @@
           nixfmt-tree
           deadnix
           shellcheck
+          go
+          clang-tools
+          yamllint
           just
         ];
 

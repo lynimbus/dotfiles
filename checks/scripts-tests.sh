@@ -102,8 +102,7 @@ sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$unit_bin/curl"
 
 # Source bump-packages.sh in a subshell with no nix/nix-update on PATH to confirm
 # sourcing does not execute main() or setup_shims().
-(
-	export PATH="$unit_bin:$PATH"
+run_unit_tests() {
 	# shellcheck source=/dev/null
 	source "$repo_src/scripts/bump-packages.sh"
 
@@ -127,12 +126,15 @@ sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$unit_bin/curl"
 	! app_manifest_release "https://example.test/missing-ver-app.yml" || exit 23
 
 	# NET_RETRY_RE retry behavior via run_nix_update
+	# shellcheck disable=SC2034 # read by sourced run_nix_update
 	retries=2
+	# shellcheck disable=SC2034 # read by sourced run_nix_update
 	retry_delay=0
 	count_file="$work_dir/retry-count"
 
 	# Transient network errors retry and succeed on attempt 3
 	printf '0\n' >"$count_file"
+	# shellcheck disable=SC2317,SC2329 # invoked indirectly by run_nix_update
 	flaky_net() {
 		local n
 		n="$(cat "$count_file")"
@@ -157,6 +159,7 @@ sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$unit_bin/curl"
 
 	# Deterministic error does NOT retry
 	printf '0\n' >"$count_file"
+	# shellcheck disable=SC2317,SC2329 # invoked indirectly by run_nix_update
 	deterministic_err() {
 		local n
 		n="$(cat "$count_file")"
@@ -170,6 +173,7 @@ sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$unit_bin/curl"
 
 	# Persistent transient error stops after retries + 1 attempts
 	printf '0\n' >"$count_file"
+	# shellcheck disable=SC2317,SC2329 # invoked indirectly by run_nix_update
 	always_503() {
 		local n
 		n="$(cat "$count_file")"
@@ -180,8 +184,13 @@ sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$unit_bin/curl"
 	}
 	! run_nix_update "down-pkg" always_503 >/dev/null 2>&1 || exit 54
 	[ "$(cat "$count_file")" = "3" ] || exit 55
-) && pass "unit tests (BASH_SOURCE guard, version_newer, app_manifest_release, NET_RETRY_RE)" ||
+}
+
+if (PATH="$unit_bin:$PATH" run_unit_tests); then
+	pass "unit tests (BASH_SOURCE guard, version_newer, app_manifest_release, NET_RETRY_RE)"
+else
 	fail "unit tests failed (exit $?)"
+fi
 
 # ---------------------------------------------------------------------------
 # Helper to scaffold an isolated fake repo for end-to-end tests
