@@ -26,8 +26,8 @@ func TestCaramelIslandPhysics(t *testing.T) {
 	if app.island.phase != islandStill {
 		t.Fatalf("expected island expand spring to settle, phase=%v", app.island.phase)
 	}
-	if math.Abs(float64(app.island.Height()-168)) > 1.5 {
-		t.Fatalf("expected expanded island height ~168, got %.2f", app.island.Height())
+	if math.Abs(float64(app.island.Height())-islandExpandedBaseHeight) > 1.5 {
+		t.Fatalf("expected expanded island height ~%.0f, got %.2f", islandExpandedBaseHeight, app.island.Height())
 	}
 
 	// Collapse via Escape and verify critical-damping shrink settles back to bean.
@@ -328,7 +328,7 @@ func TestCaramelIslandCJKWidthAndLocalizedLabels(t *testing.T) {
 				triggerSync = false
 			}
 			w, h := c.Size()
-			islSync.SyncScale(c, c.Preferences().TextScale, w, h)
+			islSync.SyncScale(c, c.Preferences().TextScale, w, h, 0)
 			syncW = islSync.final.W
 		}, winW, 900)
 		ttSync.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1.0})

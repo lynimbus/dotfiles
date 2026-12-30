@@ -15,15 +15,30 @@ func TestPrefsLoadAndSave(t *testing.T) {
 		t.Fatalf("missing prefs: got %+v, want %+v", got, defaultPrefs())
 	}
 
-	// Round-trip valid preferences including Sort and KeepNoticesOpen.
-	want := UserPrefs{Locale: "en", Theme: ThemeDark, Sort: SortLocalFirst, KeepNoticesOpen: true}
+	// Round-trip valid preferences including Sort, KeepNoticesOpen, and DisableSingleKeyShortcuts.
+	want := UserPrefs{
+		Locale:                    "en",
+		Theme:                     ThemeDark,
+		Sort:                      SortLocalFirst,
+		KeepNoticesOpen:           true,
+		DisableSingleKeyShortcuts: true,
+	}
 	savePrefs(want)
 	if got := loadPrefs(); got != want {
 		t.Fatalf("round-trip prefs: got %+v, want %+v", got, want)
 	}
 
-	// Invalid theme and sort normalize to defaults while preserving locale.
+	// Legacy prefs.json without disableSingleKeyShortcuts defaults safely to false.
 	p := prefsPath()
+	if err := os.WriteFile(p, []byte(`{"locale":"zh","theme":"dark","sort":"name-asc","keepNoticesOpen":true}`), 0o644); err != nil {
+		t.Fatalf("write legacy prefs: %v", err)
+	}
+	wantLegacy := UserPrefs{Locale: "zh", Theme: ThemeDark, Sort: SortNameAsc, KeepNoticesOpen: true, DisableSingleKeyShortcuts: false}
+	if got := loadPrefs(); got != wantLegacy {
+		t.Fatalf("legacy prefs: got %+v, want %+v", got, wantLegacy)
+	}
+
+	// Invalid theme and sort normalize to defaults while preserving locale.
 	if err := os.WriteFile(p, []byte(`{"locale":"zh","theme":"sepia","sort":"bogus"}`), 0o644); err != nil {
 		t.Fatalf("write invalid theme/sort prefs: %v", err)
 	}

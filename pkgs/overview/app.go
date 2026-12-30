@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
 	"os/exec"
 	"sort"
@@ -182,21 +183,24 @@ type OverviewApp struct {
 	localOnly bool
 
 	// Live refresh & translation state
-	refreshing          bool
-	refreshErr          string
-	refreshErrDismissed bool
-	refreshedAt         time.Time
-	snapshotLive        bool
-	keepNoticesOpen     bool
-	translating         bool
-	translateDone       int
-	translateTotal      int
-	translateErr        string
+	refreshing                bool
+	refreshErr                string
+	refreshErrDismissed       bool
+	refreshedAt               time.Time
+	snapshotLive              bool
+	keepNoticesOpen           bool
+	disableSingleKeyShortcuts bool
+	translating               bool
+	translateDone             int
+	translateTotal            int
+	translateErr              string
 
 	// Interactive widgets & scroll state
 	mainScroll            ui.ScrollState
 	overviewList          ui.ListState
 	sideScroll            ui.ScrollState
+	islandScroll          ui.ScrollState
+	sheetScroll           ui.ScrollState
 	searchHandle          ui.Handle
 	overlayFocus          *overlayFocusManager
 	fishCodeOpen          bool
@@ -235,6 +239,7 @@ type OverviewApp struct {
 	translateFunc   func(ctx context.Context, text string) (string, error)
 	onTranslateDone func()
 	launchFunc      func(desktopID string) error
+	syncLocaleFunc  func(tag string)
 }
 
 //go:embed icon.svg
@@ -256,23 +261,27 @@ func newOverviewApp(snap *Snapshot, tr *I18n, repoRoot string, refreshedAt time.
 	}
 	appSVG, _ := ui.ParseSVG(embeddedAppIcon)
 	a := &OverviewApp{
-		snap:            snap,
-		tr:              tr,
-		repoRoot:        repoRoot,
-		appIconSVG:      appSVG,
-		locale:          locale,
-		themeMode:       prefs.Theme,
-		sortMode:        normalizeSortMode(prefs.Sort),
-		keepNoticesOpen: prefs.KeepNoticesOpen,
-		viewMode:        viewOverview,
-		refreshedAt:     refreshedAt,
-		snapshotLive:    live,
-		persistPrefs:    persist,
-		overlayFocus:    newOverlayFocusManager(),
-		island:          newCaramelIsland(),
-		viewCaramel:     newCaramelGroup(999),
-		langCaramel:     newCaramelGroup(999),
-		shelfCaramel:    newCaramelGroup(12),
+		snap:                      snap,
+		tr:                        tr,
+		repoRoot:                  repoRoot,
+		appIconSVG:                appSVG,
+		locale:                    locale,
+		themeMode:                 prefs.Theme,
+		sortMode:                  normalizeSortMode(prefs.Sort),
+		keepNoticesOpen:           prefs.KeepNoticesOpen,
+		disableSingleKeyShortcuts: prefs.DisableSingleKeyShortcuts,
+		viewMode:                  viewOverview,
+		refreshedAt:               refreshedAt,
+		snapshotLive:              live,
+		persistPrefs:              persist,
+		overlayFocus:              newOverlayFocusManager(),
+		island:                    newCaramelIsland(),
+		viewCaramel:               newCaramelGroup(999),
+		langCaramel:               newCaramelGroup(999),
+		shelfCaramel:              newCaramelGroup(12),
+	}
+	if persist {
+		a.syncLocaleFunc = mygo.App.SetLocale
 	}
 	a.icons = newIconCache(func() {
 		if win := a.window(); win != nil {
@@ -319,10 +328,11 @@ func (a *OverviewApp) saveUserPrefs() {
 		return
 	}
 	savePrefs(UserPrefs{
-		Locale:          a.locale,
-		Theme:           a.themeMode,
-		Sort:            a.sortMode,
-		KeepNoticesOpen: a.keepNoticesOpen,
+		Locale:                    a.locale,
+		Theme:                     a.themeMode,
+		Sort:                      a.sortMode,
+		KeepNoticesOpen:           a.keepNoticesOpen,
+		DisableSingleKeyShortcuts: a.disableSingleKeyShortcuts,
 	})
 }
 
@@ -335,6 +345,9 @@ func (a *OverviewApp) setLocale(code string) {
 		a.translateDone = 0
 		a.translateTotal = 0
 		a.translateErr = ""
+	}
+	if a.syncLocaleFunc != nil {
+		a.syncLocaleFunc(bcp47Locale(code))
 	}
 	a.saveUserPrefs()
 	a.triggerTranslateMissing()
@@ -987,6 +1000,7 @@ func (a *OverviewApp) openDetailSheet(c *ui.Context, pkg Package, trigger *ui.Ha
 	a.selectedPkg = &pCopy
 	a.sheetOpenAt = c.Now()
 	a.sheetProgramsExpanded = false
+	a.sheetScroll.Y = 0
 	a.menuPkg = nil
 	a.overlayFocus.capture(trigger)
 }
@@ -1029,7 +1043,7 @@ func (a *OverviewApp) closeContextMenu(c *ui.Context) {
 }
 
 func (a *OverviewApp) expandedIslandHeight() float64 {
-	h := 168.0
+	h := islandExpandedBaseHeight
 	if a.refreshErr != "" {
 		h += 116
 	} else if a.island.noticeText != "" {
@@ -1038,7 +1052,7 @@ func (a *OverviewApp) expandedIslandHeight() float64 {
 	if a.translating || a.translateErr != "" {
 		h += 36
 	}
-	return h
+	return math.Round(h * float64(a.typeScale().Scale))
 }
 
 func (a *OverviewApp) openIsland(c *ui.Context, winW float32) {
@@ -1098,10 +1112,10 @@ func (a *OverviewApp) view(c *ui.Context) {
 	if c.Shortcut(ui.Cmd, ui.KeyF) {
 		a.searchHandle.Focus(c)
 	}
-	if !overlayOpen && (c.Shortcut(ui.Ctrl, ui.KeyK) || c.Shortcut(ui.Cmd, ui.KeyK) || (!c.FocusTakesText() && c.Shortcut(0, ui.KeySlash))) {
+	if !overlayOpen && (c.Shortcut(ui.Ctrl, ui.KeyK) || c.Shortcut(ui.Cmd, ui.KeyK) || (!a.disableSingleKeyShortcuts && !c.FocusTakesText() && c.Shortcut(0, ui.KeySlash))) {
 		a.searchHandle.Focus(c)
 	}
-	if a.viewMode == viewOverview && !overlayOpen && !c.FocusTakesText() {
+	if a.viewMode == viewOverview && !overlayOpen && !a.disableSingleKeyShortcuts && !c.FocusTakesText() {
 		if c.Shortcut(0, ui.KeyJ) {
 			sections, _ := a.filteredSections()
 			a.overlayFocus.stepPackageFocus(c, sections, 1)
@@ -1132,8 +1146,8 @@ func (a *OverviewApp) view(c *ui.Context) {
 	winW, winH := c.Size()
 	narrow := winW < 860+(textScale-1)*240
 
-	// Root frame background.
-	c.Root().Background(pal.Bg)
+	// Root frame background and active language tag.
+	c.Root().Background(pal.Bg).Lang(bcp47Locale(a.locale))
 
 	if narrow {
 		a.buildNarrowLayout(c, pal, winW)
@@ -1830,25 +1844,26 @@ func truncateErrorPreview(msg string, maxLines, maxRunes int) string {
 }
 
 func (a *OverviewApp) buildRefreshErrorBanner(c *ui.Context, pal Palette) {
+	ts := a.typeScale()
 	preview := truncateErrorPreview(a.refreshErr, 3, 240)
 	ui.Column(c.Key("refresh-error-banner")).Padding(14, 16).Gap(10).Radius(18).
 		Background(pal.ErrorWash).Border(1, pal.ErrorLine).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(8, 8).Radius(4).Background(pal.Error).Shrink(0)
-			ui.Text(c, a.t("error.refreshTitle", nil)).FontSize(14).FontWeight(750).TextColor(pal.Error)
+			ui.Text(c, a.t("error.refreshTitle", nil)).FontSize(ts.Body()).FontWeight(750).TextColor(pal.Error)
 		})
-		ui.Text(c, a.t("error.staleSnapshot", nil)).FontSize(12.5).TextColor(pal.Mute)
-		ui.Box(c).Padding(10, 12).Radius(12).Background(pal.Card).Border(1, pal.ErrorLine).Children(func() {
-			ui.Text(c, preview).Font("monospace").FontSize(11.5).LineHeight(1.45).TextColor(pal.Ink).Selectable()
+		ui.Text(c, a.t("error.staleSnapshot", nil)).FontSize(ts.BodySmall()).TextColor(pal.Mute)
+		ui.Box(c).Padding(ts.Px(10), ts.Px(12)).Radius(12).Background(pal.Card).Border(1, pal.ErrorLine).Children(func() {
+			ui.Text(c, preview).Font("monospace").FontSize(ts.Caption()).LineHeight(1.45).TextColor(pal.Ink).Selectable()
 		})
 		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 			retryLabel := a.t("error.retry", nil)
 			retryBtn := focusableButtonRow(c.Key("err-banner-retry"), pal, retryLabel).
-				Height(32).Padding(0, 14).Radius(999).
+				MinHeight(ts.Px(32)).Padding(ts.Px(5), ts.Px(14)).Radius(999).
 				Background(pal.Caramel).Center()
 			applyTinyFade(retryBtn)
 			retryBtn.Children(func() {
-				ui.Text(c, retryLabel).FontSize(12).FontWeight(750).TextColor(pal.CaramelInk).SingleLine()
+				ui.Text(c, retryLabel).FontSize(ts.Control()).FontWeight(750).TextColor(pal.CaramelInk).SingleLine()
 			})
 			if retryBtn.Clicked() {
 				a.triggerRefresh(c, false)
@@ -1856,14 +1871,14 @@ func (a *OverviewApp) buildRefreshErrorBanner(c *ui.Context, pal Palette) {
 
 			copyLabel := a.t("error.copy", nil)
 			copyBtn := focusableButtonRow(c.Key("err-banner-copy"), pal, copyLabel).
-				Height(32).Padding(0, 12).Radius(999).
+				MinHeight(ts.Px(32)).Padding(ts.Px(5), ts.Px(12)).Radius(999).
 				Background(pal.Card).Border(1, pal.ErrorLine).Center()
 			if copyBtn.Hovered() {
 				copyBtn.Border(1, pal.Error)
 			}
 			applyTinyFade(copyBtn)
 			copyBtn.Children(func() {
-				ui.Text(c, copyLabel).FontSize(12).FontWeight(650).TextColor(pal.Ink).SingleLine()
+				ui.Text(c, copyLabel).FontSize(ts.Control()).FontWeight(650).TextColor(pal.Ink).SingleLine()
 			})
 			if copyBtn.Clicked() {
 				a.copyAndFlash(c, a.refreshErr)
@@ -1871,11 +1886,11 @@ func (a *OverviewApp) buildRefreshErrorBanner(c *ui.Context, pal Palette) {
 
 			dismissLabel := a.t("error.dismiss", nil)
 			dismissBtn := focusableButtonRow(c.Key("err-banner-dismiss"), pal, dismissLabel).
-				Height(32).Padding(0, 12).Radius(999).
+				MinHeight(ts.Px(32)).Padding(ts.Px(5), ts.Px(12)).Radius(999).
 				Background(pal.Track).Center()
 			applyTinyFade(dismissBtn)
 			dismissBtn.Children(func() {
-				ui.Text(c, dismissLabel).FontSize(12).FontWeight(650).TextColor(pal.Mute).SingleLine()
+				ui.Text(c, dismissLabel).FontSize(ts.Control()).FontWeight(650).TextColor(pal.Mute).SingleLine()
 			})
 			if dismissBtn.Clicked() {
 				a.refreshErrDismissed = true
@@ -2698,7 +2713,8 @@ func (a *OverviewApp) renderInlineTags(c *ui.Context, pal Palette, items []setti
 // three analytical damped springs (real W/H/R — never scaled!).
 func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW, winH float32) {
 	ts := a.typeScale()
-	scaleChanged := a.island.SyncScale(c, ts.Scale, winW, winH)
+	desiredH := a.expandedIslandHeight()
+	scaleChanged := a.island.SyncScale(c, ts.Scale, winW, winH, desiredH)
 
 	// Keep idle bean width neatly sized to current filter/host/status text.
 	var pillText string
@@ -2839,174 +2855,213 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW, winH 
 			snapSub = a.t("island.snapshotLive", map[string]any{"time": a.refreshedAt.Format("15:04:05")})
 		}
 
-		isl.Children(func() {
-			ui.Column(c).Fill().Padding(14, 20).Gap(7).Opacity(alpha).Children(func() {
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(10, 10).Radius(5).Background(dotColor).Shrink(0)
-					ui.Textf(c, "%s · %s", a.snap.Meta.Hostname, a.snap.Meta.StateVersion).
-						FontSize(ts.PanelTitle()).FontWeight(800).TextColor(pal.IslandInk).SingleLine()
-					ui.Spacer(c)
-					ui.Textf(c, "nix %s", a.snap.Meta.NixpkgsRev).
-						Font("monospace").FontSize(ts.Badge()).TextColor(pal.IslandGold).SingleLine()
-				})
-				ui.Text(c, a.t("island.localRatio", map[string]any{
-					"local": a.snap.Meta.LocalCount,
-					"count": a.snap.Meta.PackageCount,
-				})+" · "+snapSub).FontSize(ts.Control()).TextColor(pal.IslandMute)
+		needsScroll := winH > 0 && desiredH > float64(winH-32)
+		renderExpandedBody := func() {
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(10, 10).Radius(5).Background(dotColor).Shrink(0)
+				ui.Textf(c, "%s · %s", a.snap.Meta.Hostname, a.snap.Meta.StateVersion).
+					FontSize(ts.PanelTitle()).FontWeight(800).TextColor(pal.IslandInk).SingleLine()
+				ui.Spacer(c)
+				ui.Textf(c, "nix %s", a.snap.Meta.NixpkgsRev).
+					Font("monospace").FontSize(ts.Badge()).TextColor(pal.IslandGold).SingleLine()
+			})
+			ui.Text(c, a.t("island.localRatio", map[string]any{
+				"local": a.snap.Meta.LocalCount,
+				"count": a.snap.Meta.PackageCount,
+			})+" · "+snapSub).FontSize(ts.Control()).TextColor(pal.IslandMute)
 
-				// Caramel progress bar showing local derivations share
-				ui.Box(c).Height(6).FillWidth().Radius(9).Background(pal.IslandBar).Clip().Children(func() {
-					ui.Box(c).Height(6).WidthPercent(localRatio * 100).Radius(9).Background(pal.IslandGold)
-				})
+			// Caramel progress bar showing local derivations share
+			ui.Box(c).Height(6).FillWidth().Radius(9).Background(pal.IslandBar).Clip().Children(func() {
+				ui.Box(c).Height(6).WidthPercent(localRatio * 100).Radius(9).Background(pal.IslandGold)
+			})
 
-				if a.refreshErr != "" {
-					errPreview := truncateErrorPreview(a.refreshErr, 2, 160)
-					ui.Column(c.Key("isl-error-card")).Padding(8, 10).Gap(6).Radius(12).
-						Background(pal.IslandBar).Border(1, pal.IslandError.Alpha(0.45)).Children(func() {
-						ui.Text(c, a.t("island.refreshErrorTitle", nil)).
-							FontSize(11.5).FontWeight(750).TextColor(pal.IslandError).SingleLine()
-						ui.Text(c, errPreview).Font("monospace").FontSize(11).LineHeight(1.35).
-							TextColor(pal.IslandInk).Selectable()
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							copyErrLabel := a.t("island.copyError", nil)
-							copyBtn := focusableButtonRow(c.Key("isl-copy-err"), pal, copyErrLabel).
-								Height(24).Padding(0, 10).Radius(999).
-								Background(pal.IslandBg).Border(1, pal.IslandError.Alpha(0.35)).Center()
-							applyTinyFade(copyBtn)
-							copyBtn.Children(func() {
-								ui.Text(c, copyErrLabel).FontSize(11).FontWeight(650).TextColor(pal.IslandInk).SingleLine()
-							})
-							if copyBtn.Clicked() {
-								a.copyAndFlash(c, a.refreshErr)
-							}
-
-							dismissLabel := a.t("island.dismiss", nil)
-							dismissBtn := focusableButtonRow(c.Key("isl-dismiss-err"), pal, dismissLabel).
-								Height(24).Padding(0, 10).Radius(999).
-								Background(pal.IslandBg).Center()
-							applyTinyFade(dismissBtn)
-							dismissBtn.Children(func() {
-								ui.Text(c, dismissLabel).FontSize(11).FontWeight(650).TextColor(pal.IslandMute).SingleLine()
-							})
-							if dismissBtn.Clicked() {
-								a.refreshErr = ""
-								a.refreshErrDismissed = false
-								a.island.DismissNotice(c)
-							}
+			if a.refreshErr != "" {
+				errPreview := truncateErrorPreview(a.refreshErr, 2, 160)
+				ui.Column(c.Key("isl-error-card")).Padding(ts.Px(8), ts.Px(10)).Gap(6).Radius(12).
+					Background(pal.IslandBar).Border(1, pal.IslandError.Alpha(0.45)).Children(func() {
+					ui.Text(c, a.t("island.refreshErrorTitle", nil)).
+						FontSize(ts.Caption()).FontWeight(750).TextColor(pal.IslandError).SingleLine()
+					ui.Text(c, errPreview).Font("monospace").FontSize(ts.Badge()).LineHeight(1.35).
+						TextColor(pal.IslandInk).Selectable()
+					ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+						copyErrLabel := a.t("island.copyError", nil)
+						copyBtn := focusableButtonRow(c.Key("isl-copy-err"), pal, copyErrLabel).
+							MinHeight(ts.Px(24)).Padding(ts.Px(3), ts.Px(10)).Radius(999).
+							Background(pal.IslandBg).Border(1, pal.IslandError.Alpha(0.35)).Center()
+						applyTinyFade(copyBtn)
+						copyBtn.Children(func() {
+							ui.Text(c, copyErrLabel).FontSize(ts.Badge()).FontWeight(650).TextColor(pal.IslandInk).SingleLine()
 						})
-					})
-				} else if a.island.noticeText != "" {
-					ui.Row(c.Key("isl-notice-row")).Padding(5, 10).Gap(8).Radius(10).
-						Background(pal.IslandBar).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, a.island.noticeText).FontSize(11.5).TextColor(pal.IslandInk).Grow(1).SingleLine()
+						if copyBtn.Clicked() {
+							a.copyAndFlash(c, a.refreshErr)
+						}
+
 						dismissLabel := a.t("island.dismiss", nil)
-						dismissBtn := focusableButtonRow(c.Key("isl-dismiss-notice"), pal, dismissLabel).
-							Height(22).Padding(0, 8).Radius(999).Background(pal.IslandBg).Center()
+						dismissBtn := focusableButtonRow(c.Key("isl-dismiss-err"), pal, dismissLabel).
+							MinHeight(ts.Px(24)).Padding(ts.Px(3), ts.Px(10)).Radius(999).
+							Background(pal.IslandBg).Center()
 						applyTinyFade(dismissBtn)
 						dismissBtn.Children(func() {
-							ui.Text(c, dismissLabel).FontSize(10.5).FontWeight(650).TextColor(pal.IslandMute).SingleLine()
+							ui.Text(c, dismissLabel).FontSize(ts.Badge()).FontWeight(650).TextColor(pal.IslandMute).SingleLine()
 						})
 						if dismissBtn.Clicked() {
+							a.refreshErr = ""
+							a.refreshErrDismissed = false
 							a.island.DismissNotice(c)
 						}
 					})
-				}
-
-				if a.translating {
-					ui.Row(c.Key("isl-translate-status")).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(6, 6).Radius(3).Background(pal.Local).Shrink(0)
-						ui.Text(c, a.t("island.translating", map[string]any{
-							"done":  a.translateDone,
-							"total": a.translateTotal,
-						})).FontSize(11.5).FontWeight(650).TextColor(pal.IslandGold).SingleLine()
-					})
-				} else if a.translateErr != "" {
-					ui.Row(c.Key("isl-translate-err")).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(6, 6).Radius(3).Background(pal.IslandError).Shrink(0)
-						ui.Text(c, a.t("island.translateFailed", nil)).
-							FontSize(11.5).FontWeight(650).TextColor(pal.IslandError).SingleLine()
-					})
-				}
-
-				// Keep notices open preference toggle (WCAG 2.2 Technique G198).
-				keepLabel := a.t("island.keepNoticesOpen", nil)
-				keepBtn := focusableButtonRow(c.Key("isl-keep-notices"), pal, keepLabel).
-					Height(24).Padding(0, 8).Radius(8).Gap(8).AlignItems(ui.Center)
-				if keepBtn.Hovered() {
-					keepBtn.Background(pal.IslandBar)
-				}
-				keepBtn.Children(func() {
-					stateText := a.t("value.off", nil)
-					pillBg := pal.IslandBar
-					pillInk := pal.IslandMute
-					if a.keepNoticesOpen {
-						stateText = a.t("value.on", nil)
-						pillBg = pal.Caramel
-						pillInk = pal.CaramelInk
-					}
-					ui.Text(c, keepLabel).FontSize(11.5).TextColor(pal.IslandMute).Grow(1).SingleLine()
-					ui.Box(c).Padding(2, 7).Radius(999).Background(pillBg).Children(func() {
-						ui.Text(c, stateText).FontSize(10.5).FontWeight(700).TextColor(pillInk).SingleLine()
-					})
 				})
-				if keepBtn.Clicked() {
-					a.keepNoticesOpen = !a.keepNoticesOpen
-					a.saveUserPrefs()
+			} else if a.island.noticeText != "" {
+				ui.Row(c.Key("isl-notice-row")).Padding(ts.Px(5), ts.Px(10)).Gap(8).Radius(10).
+					Background(pal.IslandBar).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, a.island.noticeText).FontSize(ts.Caption()).TextColor(pal.IslandInk).Grow(1).SingleLine()
+					dismissLabel := a.t("island.dismiss", nil)
+					dismissBtn := focusableButtonRow(c.Key("isl-dismiss-notice"), pal, dismissLabel).
+						MinHeight(ts.Px(22)).Padding(ts.Px(2), ts.Px(8)).Radius(999).Background(pal.IslandBg).Center()
+					applyTinyFade(dismissBtn)
+					dismissBtn.Children(func() {
+						ui.Text(c, dismissLabel).FontSize(ts.Micro()).FontWeight(650).TextColor(pal.IslandMute).SingleLine()
+					})
+					if dismissBtn.Clicked() {
+						a.island.DismissNotice(c)
+					}
+				})
+			}
+
+			if a.translating {
+				ui.Row(c.Key("isl-translate-status")).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Size(6, 6).Radius(3).Background(pal.Local).Shrink(0)
+					ui.Text(c, a.t("island.translating", map[string]any{
+						"done":  a.translateDone,
+						"total": a.translateTotal,
+					})).FontSize(ts.Caption()).FontWeight(650).TextColor(pal.IslandGold).SingleLine()
+				})
+			} else if a.translateErr != "" {
+				ui.Row(c.Key("isl-translate-err")).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Size(6, 6).Radius(3).Background(pal.IslandError).Shrink(0)
+					ui.Text(c, a.t("island.translateFailed", nil)).
+						FontSize(ts.Caption()).FontWeight(650).TextColor(pal.IslandError).SingleLine()
+				})
+			}
+
+			// Keep notices open preference toggle (WCAG 2.2 Technique G198).
+			keepLabel := a.t("island.keepNoticesOpen", nil)
+			keepBtn := focusableButtonRow(c.Key("isl-keep-notices"), pal, keepLabel).
+				MinHeight(ts.Px(24)).Padding(ts.Px(3), ts.Px(8)).Radius(8).Gap(8).AlignItems(ui.Center).
+				Checked(a.keepNoticesOpen).AccessSelected(a.keepNoticesOpen)
+			if keepBtn.Hovered() {
+				keepBtn.Background(pal.IslandBar)
+			}
+			keepBtn.Children(func() {
+				stateText := a.t("value.off", nil)
+				pillBg := pal.IslandBar
+				pillInk := pal.IslandMute
+				if a.keepNoticesOpen {
+					stateText = a.t("value.on", nil)
+					pillBg = pal.Caramel
+					pillInk = pal.CaramelInk
+				}
+				ui.Text(c, keepLabel).FontSize(ts.Caption()).TextColor(pal.IslandMute).Grow(1).SingleLine()
+				ui.Box(c).Padding(ts.Px(2), ts.Px(7)).Radius(999).Background(pillBg).Children(func() {
+					ui.Text(c, stateText).FontSize(ts.Micro()).FontWeight(700).TextColor(pillInk).SingleLine()
+				})
+			})
+			if keepBtn.Clicked() {
+				a.keepNoticesOpen = !a.keepNoticesOpen
+				a.saveUserPrefs()
+			}
+
+			// Disable single-key shortcuts preference toggle (WCAG 2.2 SC 2.1.4 / Technique G217).
+			shortcutsLabel := a.t("island.disableSingleKeyShortcuts", nil)
+			shortcutsBtn := focusableButtonRow(c.Key("isl-disable-single-key-shortcuts"), pal, shortcutsLabel).
+				MinHeight(ts.Px(24)).Padding(ts.Px(3), ts.Px(8)).Radius(8).Gap(8).AlignItems(ui.Center).
+				Checked(a.disableSingleKeyShortcuts).AccessSelected(a.disableSingleKeyShortcuts)
+			if shortcutsBtn.Hovered() {
+				shortcutsBtn.Background(pal.IslandBar)
+			}
+			shortcutsBtn.Children(func() {
+				stateText := a.t("value.off", nil)
+				pillBg := pal.IslandBar
+				pillInk := pal.IslandMute
+				if a.disableSingleKeyShortcuts {
+					stateText = a.t("value.on", nil)
+					pillBg = pal.Caramel
+					pillInk = pal.CaramelInk
+				}
+				ui.Text(c, shortcutsLabel).FontSize(ts.Caption()).TextColor(pal.IslandMute).Grow(1).SingleLine()
+				ui.Box(c).Padding(ts.Px(2), ts.Px(7)).Radius(999).Background(pillBg).Children(func() {
+					ui.Text(c, stateText).FontSize(ts.Micro()).FontWeight(700).TextColor(pillInk).SingleLine()
+				})
+			})
+			if shortcutsBtn.Clicked() {
+				a.disableSingleKeyShortcuts = !a.disableSingleKeyShortcuts
+				a.saveUserPrefs()
+			}
+
+			if !needsScroll {
+				ui.Spacer(c)
+			}
+
+			ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+				refLabel := a.t("island.refreshNow", nil)
+				refBg := pal.Caramel
+				refInk := pal.CaramelInk
+				if a.refreshing {
+					refLabel = a.t("toolbar.refreshing", nil)
+					refBg = pal.IslandBar
+					refInk = pal.IslandGold
+				} else if a.refreshErr != "" {
+					refLabel = a.t("island.retryRefresh", nil)
+				}
+				ref := focusableButtonRow(c.Key("isl-refresh"), pal, refLabel).
+					MinHeight(ts.Px(32)).Padding(ts.Px(5), ts.Px(14)).Radius(999).
+					Background(refBg).Center().AutoFocus()
+				applyTinyFade(ref)
+				ref.Children(func() {
+					ui.Text(c, refLabel).FontSize(ts.Control()).FontWeight(750).TextColor(refInk).SingleLine()
+				})
+				if ref.Clicked() && !a.refreshing {
+					a.triggerRefresh(c, false)
+				}
+
+				if a.translateErr != "" && !a.translating {
+					retryTrLabel := a.t("island.retryTranslate", nil)
+					retryTr := focusableButtonRow(c.Key("isl-retry-translate"), pal, retryTrLabel).
+						MinHeight(ts.Px(32)).Padding(ts.Px(5), ts.Px(12)).Radius(999).
+						Background(pal.IslandBar).Border(1, pal.IslandGold.Alpha(0.4)).Center()
+					applyTinyFade(retryTr)
+					retryTr.Children(func() {
+						ui.Text(c, retryTrLabel).FontSize(ts.Caption()).FontWeight(700).TextColor(pal.IslandGold).SingleLine()
+					})
+					if retryTr.Clicked() {
+						a.translateErr = ""
+						a.triggerTranslateMissing()
+					}
 				}
 
 				ui.Spacer(c)
 
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					refLabel := a.t("island.refreshNow", nil)
-					refBg := pal.Caramel
-					refInk := pal.CaramelInk
-					if a.refreshing {
-						refLabel = a.t("toolbar.refreshing", nil)
-						refBg = pal.IslandBar
-						refInk = pal.IslandGold
-					} else if a.refreshErr != "" {
-						refLabel = a.t("island.retryRefresh", nil)
-					}
-					ref := focusableButtonRow(c.Key("isl-refresh"), pal, refLabel).
-						MinHeight(ts.Px(32)).Padding(ts.Px(5), ts.Px(14)).Radius(999).
-						Background(refBg).Center().AutoFocus()
-					applyTinyFade(ref)
-					ref.Children(func() {
-						ui.Text(c, refLabel).FontSize(ts.Control()).FontWeight(750).TextColor(refInk).SingleLine()
-					})
-					if ref.Clicked() && !a.refreshing {
-						a.triggerRefresh(c, false)
-					}
-
-					if a.translateErr != "" && !a.translating {
-						retryTrLabel := a.t("island.retryTranslate", nil)
-						retryTr := focusableButtonRow(c.Key("isl-retry-translate"), pal, retryTrLabel).
-							Height(32).Padding(0, 12).Radius(999).
-							Background(pal.IslandBar).Border(1, pal.IslandGold.Alpha(0.4)).Center()
-						applyTinyFade(retryTr)
-						retryTr.Children(func() {
-							ui.Text(c, retryTrLabel).FontSize(11.5).FontWeight(700).TextColor(pal.IslandGold).SingleLine()
-						})
-						if retryTr.Clicked() {
-							a.translateErr = ""
-							a.triggerTranslateMissing()
-						}
-					}
-
-					ui.Spacer(c)
-
-					cls := focusableButtonRow(c.Key("isl-close"), pal, a.t("island.close", nil)).
-						MinHeight(ts.Px(32)).Padding(ts.Px(5), ts.Px(12)).Radius(999).
-						Background(pal.IslandBar).Center()
-					applyTinyFade(cls)
-					cls.Children(func() {
-						ui.Text(c, a.t("island.close", nil)).FontSize(ts.Control()).FontWeight(650).TextColor(pal.IslandMute).SingleLine()
-					})
-					if cls.Clicked() {
-						a.closeIsland(c)
-					}
+				cls := focusableButtonRow(c.Key("isl-close"), pal, a.t("island.close", nil)).
+					MinHeight(ts.Px(32)).Padding(ts.Px(5), ts.Px(12)).Radius(999).
+					Background(pal.IslandBar).Center()
+				applyTinyFade(cls)
+				cls.Children(func() {
+					ui.Text(c, a.t("island.close", nil)).FontSize(ts.Control()).FontWeight(650).TextColor(pal.IslandMute).SingleLine()
 				})
+				if cls.Clicked() {
+					a.closeIsland(c)
+				}
 			})
+		}
+
+		isl.Children(func() {
+			if needsScroll {
+				ui.Scroll(c.Key("isl-scroll")).TrackScroll(&a.islandScroll).Fill().Opacity(alpha).Children(func() {
+					ui.Column(c).FillWidth().Padding(14, 20).Gap(7).Children(renderExpandedBody)
+				})
+			} else {
+				ui.Column(c).Fill().Padding(14, 20).Gap(7).Opacity(alpha).Children(renderExpandedBody)
+			}
 		})
 
 		if isl.PressedOutside() || isl.OverlayShortcut(0, ui.KeyEscape) {
@@ -3068,7 +3123,9 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 		}
 	}
 
+	_, winH := c.Size()
 	sheetW := min(ts.Px(600), winW-32)
+	sheetMaxH := max(float32(240), winH-32)
 	programs, mainProg := orderedPackagePrograms(pkg)
 	srcDisplay, _, _, hasSource := a.packageSourceTarget(pkg)
 	const maxCollapsedPrograms = 8
@@ -3078,7 +3135,7 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 			Background(pal.Scrim).Center().Modal()
 
 		scrim.Children(func() {
-			sheet := ui.Column(c.Key("detail-sheet")).Width(sheetW).Padding(22, 24).Gap(16).
+			sheet := ui.Column(c.Key("detail-sheet")).Width(sheetW).MaxHeight(sheetMaxH).Padding(22, 24).Gap(16).
 				Radius(28).Background(pal.Card).Border(1, pal.Line).
 				Shadow(0, 28, 56, -20, ui.RGBA(30, 14, 4, 0.52)).
 				Opacity(op).Translate(0, dy).Scale(sx, sy).
@@ -3086,185 +3143,190 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 
 			sheet.Children(func() {
 				// Grab handle
-				ui.Box(c).Width(42).Height(5).Radius(9).Background(pal.Line).AlignSelf(ui.Center)
+				ui.Box(c).Width(42).Height(5).Shrink(0).Radius(9).Background(pal.Line).AlignSelf(ui.Center)
 
-				// Header row: large icon + title + version/local pills
-				ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(58, 58).Shrink(0).Radius(18).
-						Background(pal.Bg).Border(1, pal.Line).Center().Clip().Children(func() {
-						a.renderPackageIcon(c, pal, pkg, 44)
-					})
-					ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-						ui.Text(c, pkg.Pname).FontSize(ts.SheetTitle()).FontWeight(800).TextColor(pal.Ink)
-						ui.Row(c).Gap(6).Wrap().Children(func() {
-							if v := strVal(pkg.Version); v != "" {
-								ui.Box(c).Padding(2, 9).Radius(999).Background(pal.Track).Children(func() {
-									ui.Text(c, v).Font("monospace").FontSize(ts.Caption()).TextColor(pal.Mute)
-								})
-							}
-							if pkg.Local {
-								ui.Box(c).Padding(2, 9).Radius(999).Background(pal.LocalWash).Children(func() {
-									ui.Text(c, a.t("detail.sourceLocal", nil)).FontSize(ts.Caption()).FontWeight(700).TextColor(pal.Local)
-								})
-							} else {
-								ui.Box(c).Padding(2, 9).Radius(999).Background(pal.Soft).Children(func() {
-									ui.Text(c, a.t("detail.sourceNixpkgs", nil)).FontSize(ts.Caption()).FontWeight(650).TextColor(pal.SoftInk)
-								})
-							}
-						})
-					})
-				})
+				ui.Scroll(c.Key("detail-sheet-scroll")).TrackScroll(&a.sheetScroll).FillWidth().Shrink(1).MinHeight(0).Children(func() {
+					ui.Column(c).FillWidth().Gap(16).Children(func() {
 
-				// Full untruncated description
-				ui.Text(c, a.describe(pkg)).FontSize(ts.Body()).LineHeight(1.55).TextColor(pal.Ink).Selectable()
-
-				// Metadata table well
-				labelW := min(ts.Px(116), sheetW*0.32)
-				ui.Column(c).Padding(12, 14).Gap(8).Radius(18).Background(pal.Bg).Border(1, pal.Line).Children(func() {
-					metaRow := func(label, val string) {
-						if val == "" {
-							return
-						}
-						ui.Row(c).Gap(12).AlignItems(ui.Start).Children(func() {
-							ui.Text(c, label).Width(labelW).Shrink(0).FontSize(ts.Control()).TextColor(pal.Mute)
-							ui.Text(c, val).Font("monospace").FontSize(ts.Control()).TextColor(pal.Ink).Grow(1).MinWidth(0).Selectable()
-						})
-					}
-					metaRow(a.t("detail.section", nil), a.t("sections."+pkg.Section, nil))
-					metaRow(a.t("detail.module", nil), strVal(pkg.Module))
-
-					if len(programs) > 0 {
-						ui.Row(c).Gap(12).AlignItems(ui.Start).Children(func() {
-							ui.Text(c, a.t("detail.programs", nil)).Width(labelW).Shrink(0).Padding(3, 0, 0, 0).FontSize(12).TextColor(pal.Mute)
-							ui.Row(c).Grow(1).MinWidth(0).Gap(6).Wrap().Children(func() {
-								visible := programs
-								collapsed := len(programs) > maxCollapsedPrograms && !a.sheetProgramsExpanded
-								if collapsed {
-									visible = programs[:maxCollapsedPrograms]
-								}
-								for _, prog := range visible {
-									pName := prog
-									isMain := mainProg != "" && pName == mainProg
-									bg := pal.Track
-									fg := pal.Ink
-									weight := 500
-									if isMain {
-										bg = pal.Soft
-										fg = pal.SoftInk
-										weight = 750
+						// Header row: large icon + title + version/local pills
+						ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
+							ui.Box(c).Size(58, 58).Shrink(0).Radius(18).
+								Background(pal.Bg).Border(1, pal.Line).Center().Clip().Children(func() {
+								a.renderPackageIcon(c, pal, pkg, 44)
+							})
+							ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+								ui.Text(c, pkg.Pname).FontSize(ts.SheetTitle()).FontWeight(800).TextColor(pal.Ink)
+								ui.Row(c).Gap(6).Wrap().Children(func() {
+									if v := strVal(pkg.Version); v != "" {
+										ui.Box(c).Padding(2, 9).Radius(999).Background(pal.Track).Children(func() {
+											ui.Text(c, v).Font("monospace").FontSize(ts.Caption()).TextColor(pal.Mute)
+										})
 									}
-									chip := focusableButtonBox(c.Key("sheet-prog-"+pName), pal, pName).
-										Padding(3, 9).Radius(999).Background(bg)
-									if chip.Hovered() || chip.Focused() {
-										if isMain {
-											chip.Border(1, pal.Caramel)
-										} else {
-											chip.Border(1, pal.LineHover)
+									if pkg.Local {
+										ui.Box(c).Padding(2, 9).Radius(999).Background(pal.LocalWash).Children(func() {
+											ui.Text(c, a.t("detail.sourceLocal", nil)).FontSize(ts.Caption()).FontWeight(700).TextColor(pal.Local)
+										})
+									} else {
+										ui.Box(c).Padding(2, 9).Radius(999).Background(pal.Soft).Children(func() {
+											ui.Text(c, a.t("detail.sourceNixpkgs", nil)).FontSize(ts.Caption()).FontWeight(650).TextColor(pal.SoftInk)
+										})
+									}
+								})
+							})
+						})
+
+						// Full untruncated description
+						ui.Text(c, a.describe(pkg)).FontSize(ts.Body()).LineHeight(1.55).TextColor(pal.Ink).Selectable()
+
+						// Metadata table well
+						labelW := min(ts.Px(116), sheetW*0.32)
+						ui.Column(c).Padding(12, 14).Gap(8).Radius(18).Background(pal.Bg).Border(1, pal.Line).Children(func() {
+							metaRow := func(label, val string) {
+								if val == "" {
+									return
+								}
+								ui.Row(c).Gap(12).AlignItems(ui.Start).Children(func() {
+									ui.Text(c, label).Width(labelW).Shrink(0).FontSize(ts.Control()).TextColor(pal.Mute)
+									ui.Text(c, val).Font("monospace").FontSize(ts.Control()).TextColor(pal.Ink).Grow(1).MinWidth(0).Selectable()
+								})
+							}
+							metaRow(a.t("detail.section", nil), a.t("sections."+pkg.Section, nil))
+							metaRow(a.t("detail.module", nil), strVal(pkg.Module))
+
+							if len(programs) > 0 {
+								ui.Row(c).Gap(12).AlignItems(ui.Start).Children(func() {
+									ui.Text(c, a.t("detail.programs", nil)).Width(labelW).Shrink(0).Padding(ts.Px(3), 0, 0, 0).FontSize(ts.Control()).TextColor(pal.Mute)
+									ui.Row(c).Grow(1).MinWidth(0).Gap(6).Wrap().Children(func() {
+										visible := programs
+										collapsed := len(programs) > maxCollapsedPrograms && !a.sheetProgramsExpanded
+										if collapsed {
+											visible = programs[:maxCollapsedPrograms]
 										}
-									}
-									applyTinyFade(chip)
-									chip.Children(func() {
-										ui.Text(c, pName).Font("monospace").FontSize(11.5).FontWeight(weight).TextColor(fg).SingleLine()
+										for _, prog := range visible {
+											pName := prog
+											isMain := mainProg != "" && pName == mainProg
+											bg := pal.Track
+											fg := pal.Ink
+											weight := 500
+											if isMain {
+												bg = pal.Soft
+												fg = pal.SoftInk
+												weight = 750
+											}
+											chip := focusableButtonBox(c.Key("sheet-prog-"+pName), pal, pName).
+												Padding(ts.Px(3), ts.Px(9)).Radius(999).Background(bg)
+											if chip.Hovered() || chip.Focused() {
+												if isMain {
+													chip.Border(1, pal.Caramel)
+												} else {
+													chip.Border(1, pal.LineHover)
+												}
+											}
+											applyTinyFade(chip)
+											chip.Children(func() {
+												ui.Text(c, pName).Font("monospace").FontSize(ts.Caption()).FontWeight(weight).TextColor(fg).SingleLine()
+											})
+											if chip.Clicked() {
+												a.copyAndFlash(c, pName)
+											}
+										}
+										if len(programs) > maxCollapsedPrograms {
+											toggleKey := "sheet-prog-less"
+											toggleLabel := a.t("detail.showLessPrograms", nil)
+											if collapsed {
+												toggleKey = "sheet-prog-more"
+												toggleLabel = a.t("detail.showMorePrograms", map[string]any{"count": len(programs) - maxCollapsedPrograms})
+											}
+											toggleBtn := focusableButtonBox(c.Key(toggleKey), pal, toggleLabel).
+												Padding(ts.Px(3), ts.Px(9)).Radius(999).Background(pal.Card).Border(1, pal.Line)
+											if toggleBtn.Hovered() || toggleBtn.Focused() {
+												toggleBtn.Background(pal.CardHover)
+											}
+											applyTinyFade(toggleBtn)
+											toggleBtn.Children(func() {
+												ui.Text(c, toggleLabel).FontSize(ts.Caption()).FontWeight(600).TextColor(pal.Mute).SingleLine()
+											})
+											if toggleBtn.Clicked() {
+												a.sheetProgramsExpanded = collapsed
+											}
+										}
 									})
-									if chip.Clicked() {
-										a.copyAndFlash(c, pName)
-									}
-								}
-								if len(programs) > maxCollapsedPrograms {
-									toggleKey := "sheet-prog-less"
-									toggleLabel := a.t("detail.showLessPrograms", nil)
-									if collapsed {
-										toggleKey = "sheet-prog-more"
-										toggleLabel = a.t("detail.showMorePrograms", map[string]any{"count": len(programs) - maxCollapsedPrograms})
-									}
-									toggleBtn := focusableButtonBox(c.Key(toggleKey), pal, toggleLabel).
-										Padding(3, 9).Radius(999).Background(pal.Card).Border(1, pal.Line)
-									if toggleBtn.Hovered() || toggleBtn.Focused() {
-										toggleBtn.Background(pal.CardHover)
-									}
-									applyTinyFade(toggleBtn)
-									toggleBtn.Children(func() {
-										ui.Text(c, toggleLabel).FontSize(11.5).FontWeight(600).TextColor(pal.Mute).SingleLine()
+								})
+							}
+
+							if srcDisplay != "" {
+								if hasSource {
+									ui.Row(c).Gap(12).AlignItems(ui.Start).Children(func() {
+										ui.Text(c, a.t("detail.source", nil)).Width(labelW).Shrink(0).Padding(ts.Px(1), 0, 0, 0).FontSize(ts.Control()).TextColor(pal.Mute)
+										srcLink := applyFocusable(ui.Row(c.Key("sheet-source-link")), pal).
+											Grow(1).MinWidth(0).Radius(6).Padding(ts.Px(1), 0).
+											Cursor(ui.CursorPointer).Role(ui.RoleLink).Label(srcDisplay)
+										if srcLink.Hovered() || srcLink.Focused() {
+											srcLink.Background(pal.Soft)
+										}
+										applyTinyFade(srcLink)
+										srcLink.Children(func() {
+											ui.Text(c, srcDisplay+" ↗").Font("monospace").FontSize(ts.Control()).FontWeight(600).TextColor(pal.SoftInk)
+										})
+										if srcLink.Clicked() {
+											a.openPackageSource(c, pkg)
+										}
 									})
-									if toggleBtn.Clicked() {
-										a.sheetProgramsExpanded = collapsed
-									}
+								} else {
+									metaRow(a.t("detail.source", nil), srcDisplay)
 								}
-							})
+							}
+
+							metaRow(a.t("detail.license", nil), strings.Join(pkg.License, ", "))
+							metaRow(a.t("detail.homepage", nil), strVal(pkg.Homepage))
 						})
-					}
 
-					if srcDisplay != "" {
-						if hasSource {
-							ui.Row(c).Gap(12).AlignItems(ui.Start).Children(func() {
-								ui.Text(c, a.t("detail.source", nil)).Width(labelW).Shrink(0).Padding(1, 0, 0, 0).FontSize(12).TextColor(pal.Mute)
-								srcLink := applyFocusable(ui.Row(c.Key("sheet-source-link")), pal).
-									Grow(1).MinWidth(0).Radius(6).Padding(1, 0).
-									Cursor(ui.CursorPointer).Role(ui.RoleLink).Label(srcDisplay)
-								if srcLink.Hovered() || srcLink.Focused() {
-									srcLink.Background(pal.Soft)
-								}
-								applyTinyFade(srcLink)
-								srcLink.Children(func() {
-									ui.Text(c, srcDisplay+" ↗").Font("monospace").FontSize(12).FontWeight(600).TextColor(pal.SoftInk)
-								})
-								if srcLink.Clicked() {
-									a.openPackageSource(c, pkg)
+						// Copyable Nix snippets
+						if snippets := a.packageNixSnippets(pkg); len(snippets) > 0 {
+							ui.Column(c).Gap(8).Children(func() {
+								ui.Text(c, a.t("detail.nixSnippets", nil)).FontSize(ts.Control()).FontWeight(700).TextColor(pal.Mute)
+								for _, snip := range snippets {
+									s := snip
+									ui.Row(c.Key("sheet-snip-"+s.key)).Padding(ts.Px(8), ts.Px(12)).Gap(10).Radius(14).
+										Background(pal.Bg).Border(1, pal.Line).AlignItems(ui.Center).
+										Children(func() {
+											ui.Text(c, s.command).Font("monospace").FontSize(ts.Control()).
+												TextColor(pal.Ink).Grow(1).Shrink(1).MinWidth(0).Selectable()
+											btn := a.tinyChipButton(c.Key("sheet-snip-copy-"+s.key), pal, s.label, false)
+											if btn.Clicked() {
+												a.copyAndFlash(c, s.command)
+											}
+										})
 								}
 							})
-						} else {
-							metaRow(a.t("detail.source", nil), srcDisplay)
 						}
-					}
 
-					metaRow(a.t("detail.license", nil), strings.Join(pkg.License, ", "))
-					metaRow(a.t("detail.homepage", nil), strVal(pkg.Homepage))
-				})
-
-				// Copyable Nix snippets
-				if snippets := a.packageNixSnippets(pkg); len(snippets) > 0 {
-					ui.Column(c).Gap(8).Children(func() {
-						ui.Text(c, a.t("detail.nixSnippets", nil)).FontSize(12).FontWeight(700).TextColor(pal.Mute)
-						for _, snip := range snippets {
-							s := snip
-							ui.Row(c.Key("sheet-snip-"+s.key)).Padding(8, 12).Gap(10).Radius(14).
-								Background(pal.Bg).Border(1, pal.Line).AlignItems(ui.Center).
-								Children(func() {
-									ui.Text(c, s.command).Font("monospace").FontSize(12).
-										TextColor(pal.Ink).Grow(1).Shrink(1).MinWidth(0).Selectable()
-									btn := a.tinyChipButton(c.Key("sheet-snip-copy-"+s.key), pal, s.label, false)
-									if btn.Clicked() {
-										a.copyAndFlash(c, s.command)
+						// Secondary detail actions (version copy & scenario filter)
+						ver := strVal(pkg.Version)
+						if ver != "" || pkg.Section != "" {
+							ui.Row(c).Gap(8).Wrap().Children(func() {
+								if ver != "" {
+									verBtn := a.tinyChipButton(c.Key("sheet-copy-ver"), pal, a.t("detail.copyVersion", nil), false)
+									if verBtn.Clicked() {
+										a.copyAndFlash(c, pkg.Pname+" "+ver)
 									}
-								})
+								}
+								if pkg.Section != "" {
+									secBtn := a.tinyChipButton(c.Key("sheet-filter-sec"), pal, a.t("detail.filterSection", nil), false)
+									if secBtn.Clicked() {
+										a.viewMode = viewOverview
+										a.sectionID = pkg.Section
+										a.mainScroll.Y = 0
+										a.closeDetailSheet(c)
+									}
+								}
+							})
 						}
 					})
-				}
-
-				// Secondary detail actions (version copy & scenario filter)
-				ver := strVal(pkg.Version)
-				if ver != "" || pkg.Section != "" {
-					ui.Row(c).Gap(8).Wrap().Children(func() {
-						if ver != "" {
-							verBtn := a.tinyChipButton(c.Key("sheet-copy-ver"), pal, a.t("detail.copyVersion", nil), false)
-							if verBtn.Clicked() {
-								a.copyAndFlash(c, pkg.Pname+" "+ver)
-							}
-						}
-						if pkg.Section != "" {
-							secBtn := a.tinyChipButton(c.Key("sheet-filter-sec"), pal, a.t("detail.filterSection", nil), false)
-							if secBtn.Clicked() {
-								a.viewMode = viewOverview
-								a.sectionID = pkg.Section
-								a.mainScroll.Y = 0
-								a.closeDetailSheet(c)
-							}
-						}
-					})
-				}
+				})
 
 				// Big tactile action buttons (Pudding tier!)
-				ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Shrink(0).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 					desktopID := strVal(pkg.DesktopID)
 					hasDesktopID := isSafeDesktopID(desktopID)
 					hp := strVal(pkg.Homepage)

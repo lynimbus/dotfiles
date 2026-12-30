@@ -406,12 +406,13 @@ func TestCaramelIslandKeyboardExpandAndRestore(t *testing.T) {
 	refreshLabel := app.t("island.refreshNow", nil)
 	closeLabel := app.t("island.close", nil)
 	keepLabel := app.t("island.keepNoticesOpen", nil)
+	shortcutsLabel := app.t("island.disableSingleKeyShortcuts", nil)
 	cur, ok := focusedAccessNode(tt)
 	if !ok || cur.Name != refreshLabel {
 		t.Fatalf("expected expanded island focus on %q, got ok=%v name=%q", refreshLabel, ok, cur.Name)
 	}
 
-	// Tab moves to Close, then Keep notices open, then wraps back to Refresh Now.
+	// Tab moves to Close, then Keep notices open, then Disable single-key shortcuts, then wraps back to Refresh Now.
 	tt.Key(0, ui.KeyTab)
 	cur, ok = focusedAccessNode(tt)
 	if !ok || cur.Name != closeLabel {
@@ -421,6 +422,11 @@ func TestCaramelIslandKeyboardExpandAndRestore(t *testing.T) {
 	cur, ok = focusedAccessNode(tt)
 	if !ok || cur.Name != keepLabel {
 		t.Fatalf("expected Tab in expanded island to focus %q, got ok=%v name=%q", keepLabel, ok, cur.Name)
+	}
+	tt.Key(0, ui.KeyTab)
+	cur, ok = focusedAccessNode(tt)
+	if !ok || cur.Name != shortcutsLabel {
+		t.Fatalf("expected Tab in expanded island to focus %q, got ok=%v name=%q", shortcutsLabel, ok, cur.Name)
 	}
 	tt.Key(0, ui.KeyTab)
 	cur, ok = focusedAccessNode(tt)
@@ -669,6 +675,87 @@ func TestKeyboardSearchFocusAndResultNavigation(t *testing.T) {
 		after, _ := focusedAccessNode(tt)
 		if after.Name != before.Name {
 			t.Fatalf("expected j/k to be no-ops in Settings view: before=%q after=%q", before.Name, after.Name)
+		}
+	})
+
+	t.Run("disable-single-key-shortcuts-blocks-bare-keys-keeps-modifiers", func(t *testing.T) {
+		app := mustTestApp(t)
+		tt := newReducedMotionTester(app, 1280, 900)
+		searchLabel := app.t("search.placeholder", nil)
+		islandLabel := app.t("island.label", map[string]any{"host": app.snap.Meta.Hostname})
+		shortcutsLabel := app.t("island.disableSingleKeyShortcuts", nil)
+
+		// Open Caramel Island and enable Disable single-key shortcuts via keyboard/click.
+		if err := tt.Click(islandLabel); err != nil {
+			t.Fatalf("click island: %v", err)
+		}
+		if err := tt.Click(shortcutsLabel); err != nil {
+			t.Fatalf("click disable-single-key-shortcuts toggle: %v", err)
+		}
+		if !app.disableSingleKeyShortcuts {
+			t.Fatalf("expected disableSingleKeyShortcuts=true after toggling")
+		}
+		// Focus remains inside modal dialog until closed.
+		if !app.island.expanded {
+			t.Fatalf("expected island to remain open after toggling preference")
+		}
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+		if app.island.expanded {
+			t.Fatalf("expected Escape to close island")
+		}
+
+		// Overview view: focus a non-text control (installed tab / island) and verify '/', 'j', 'k' are blocked.
+		tt.Key(0, ui.KeyTab)
+		before, ok := focusedAccessNode(tt)
+		if !ok || before.Name == searchLabel {
+			t.Fatalf("expected focus on non-text control, got ok=%v name=%q", ok, before.Name)
+		}
+		for _, k := range []ui.Key{ui.KeySlash, ui.KeyJ, ui.KeyK} {
+			tt.Key(0, k)
+			after, ok := focusedAccessNode(tt)
+			if !ok || after.Name != before.Name {
+				t.Fatalf("overview: expected bare key %v to be blocked, before=%q after=%q", k, before.Name, after.Name)
+			}
+		}
+
+		// Modifier shortcuts (Ctrl+K, Cmd+K, Cmd+F) and Tab still work.
+		for _, modKey := range []struct {
+			name string
+			mod  ui.Modifiers
+			key  ui.Key
+		}{
+			{"Ctrl+K", ui.Ctrl, ui.KeyK},
+			{"Cmd+K", ui.Cmd, ui.KeyK},
+			{"Cmd+F", ui.Cmd, ui.KeyF},
+		} {
+			tt.Key(0, ui.KeyTab)
+			tt.Key(modKey.mod, modKey.key)
+			cur, ok := focusedAccessNode(tt)
+			if !ok || cur.Name != searchLabel {
+				t.Fatalf("expected %s to focus search %q even with single-key shortcuts disabled, got ok=%v name=%q",
+					modKey.name, searchLabel, ok, cur.Name)
+			}
+		}
+
+		// Settings view: bare '/', 'j', 'k' must also not steal focus from a non-text control.
+		app.viewMode = viewSettings
+		tt.Frame()
+		tt.Key(0, ui.KeyTab)
+		beforeSet, ok := focusedAccessNode(tt)
+		if !ok || beforeSet.Name == searchLabel {
+			tt.Key(0, ui.KeyTab)
+			beforeSet, ok = focusedAccessNode(tt)
+		}
+		if !ok || beforeSet.Name == searchLabel {
+			t.Fatalf("settings: expected focus on non-text control, got ok=%v name=%q", ok, beforeSet.Name)
+		}
+		for _, k := range []ui.Key{ui.KeySlash, ui.KeyJ, ui.KeyK} {
+			tt.Key(0, k)
+			after, ok := focusedAccessNode(tt)
+			if !ok || after.Name != beforeSet.Name {
+				t.Fatalf("settings: expected bare key %v to be blocked, before=%q after=%q", k, beforeSet.Name, after.Name)
+			}
 		}
 	})
 }

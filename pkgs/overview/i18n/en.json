@@ -48,6 +48,7 @@
     "copyError": "Copy error",
     "dismiss": "Dismiss",
     "keepNoticesOpen": "Keep notices open",
+    "disableSingleKeyShortcuts": "Disable single-key shortcuts",
     "translating": "Translating {done}/{total}",
     "translateFailed": "Translation unavailable",
     "retryTranslate": "Retry translate",
