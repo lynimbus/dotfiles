@@ -28,3 +28,27 @@ mapfile -d '' sh_files < <(
 sh_files+=(.githooks/pre-commit)
 
 shellcheck "${sh_files[@]}"
+
+if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  staged_snapshot_inputs="$(git diff --cached --name-only -- flake.lock pkgs/ modules/)"
+  if [ -n "$staged_snapshot_inputs" ]; then
+    for cmd in nix jq; do
+      if ! command -v "$cmd" >/dev/null 2>&1; then
+        echo "pre-commit: missing required tool '$cmd' for overview snapshot check" >&2
+        exit 1
+      fi
+    done
+
+    expected_snapshot="$(mktemp)"
+    staged_snapshot="$(mktemp)"
+    trap 'rm -f "$expected_snapshot" "$staged_snapshot"' EXIT
+
+    OVERVIEW_INCLUDE_ICONS=false nix eval --json -f pkgs/overview/data.nix | jq . > "$expected_snapshot"
+    git show :pkgs/overview/snapshot.json > "$staged_snapshot" 2>/dev/null || true
+
+    if ! cmp -s "$expected_snapshot" "$staged_snapshot"; then
+      echo "pre-commit: pkgs/overview/snapshot.json is stale (run 'just snapshot' and stage it)" >&2
+      exit 1
+    fi
+  fi
+fi

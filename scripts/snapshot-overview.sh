@@ -6,5 +6,5 @@ cd "$repo_dir" || exit 1
 
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
-nix eval --json -f pkgs/overview/data.nix | jq . > "$tmp"
+OVERVIEW_INCLUDE_ICONS=false nix eval --json -f pkgs/overview/data.nix | jq . > "$tmp"
 mv -f "$tmp" pkgs/overview/snapshot.json
