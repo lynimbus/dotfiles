@@ -6,7 +6,6 @@
  * .titlebar-min / .titlebar-max / .titlebar-restore / .titlebar-close. */
 
 toolbarbutton.titlebar-button {
-  -moz-appearance: none !important;
   -moz-default-appearance: none !important;
   appearance: none !important;
   background-color: transparent !important;
