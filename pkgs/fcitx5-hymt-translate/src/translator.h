@@ -30,11 +30,24 @@ enum class TranslationErrorKind {
     InvalidResponse,
 };
 
+inline constexpr std::string_view kDefaultPromptTemplate =
+    "Translate the following text into {target_lang}. Note that you should "
+    "only output the translated result without any additional explanation: "
+    "{text}";
+
 struct RequestConfig {
     std::string endpoint = "http://127.0.0.1:11435/v1/chat/completions";
     std::string model = "hy-mt2-1.8b";
     std::string targetLanguage = "English";
     std::string apiKey;
+    std::string systemPrompt;
+    std::string promptTemplate = std::string(kDefaultPromptTemplate);
+    int maxTokens = 512;
+    double temperature = 0.7;
+    double topP = 0.6;
+    bool enableLlamaCppSampling = false;
+    int topK = 20;
+    double repetitionPenalty = 1.05;
     bool stream = false;
     long connectTimeoutMs = 1000;
     long timeoutMs = 5000;
@@ -55,9 +68,21 @@ TargetLanguageInfo resolveTargetLanguage(std::string_view lang);
 /// Return the next target language identifier in the rotation cycle.
 std::string_view nextTargetLanguageId(std::string_view current);
 
-/// Build a target-language-scoped cache key for a source string.
+/// Return true if two RequestConfigs share identical effective translation
+/// parameters (endpoint, model, target language, credentials, stream, prompt,
+/// token limit, and sampling settings).
+bool sameTranslationParams(const RequestConfig &a, const RequestConfig &b);
+
+/// Build a cache key scoped by target language, endpoint, model, and source
+/// text.
 std::string makeCacheKey(std::string_view targetLanguage,
-                         std::string_view sourceText);
+                         std::string_view sourceText,
+                         std::string_view endpoint = {},
+                         std::string_view model = {});
+
+/// Build a cache key scoped by the full effective RequestConfig and source
+/// text.
+std::string makeCacheKey(const RequestConfig &cfg, std::string_view sourceText);
 
 /// Resolve Bearer API key from explicit config first, then environment
 /// variable.
@@ -91,9 +116,11 @@ bool shouldBufferCommit(std::string_view currentBuffer,
 /// Remove the last UTF-8 codepoint from a string in place.
 void popLastUtf8Char(std::string &text);
 
-/// Build the Hy-MT2 translation user prompt for the given target language.
+/// Build the Hy-MT2 translation user prompt for the given target language and
+/// optional custom template ({target_lang} and {text} placeholders).
 std::string buildTranslationPrompt(std::string_view sourceText,
-                                   std::string_view targetLanguage = "English");
+                                   std::string_view targetLanguage = "English",
+                                   std::string_view promptTemplate = {});
 
 /// Build the OpenAI-compatible JSON payload for llama-server.
 std::string buildChatRequestJson(const RequestConfig &cfg,
@@ -113,6 +140,10 @@ std::string formatPreviewError(const TranslationResult &result,
 /// failures.
 std::string formatCommitError(const TranslationResult &result,
                               bool hasBuffer = false);
+
+/// Format a concise, key-safe toast message for connection probe results.
+std::string formatProbeStatus(const TranslationResult &result,
+                              std::string_view providerLabel);
 
 /// Trim leading and trailing ASCII whitespace.
 std::string trimWhitespace(std::string_view text);
@@ -173,6 +204,8 @@ public:
 
     std::optional<std::string> get(const std::string &key);
     void put(const std::string &key, std::string value);
+    bool erase(const std::string &key);
+    void clear();
 
 private:
     std::size_t maxEntries_;
@@ -203,16 +236,14 @@ public:
     bool enqueue(ContextRef icRef, std::string source, RequestConfig reqCfg,
                  bool commitOnDone) {
         if (commitOnDone && activeTask_.has_value() &&
+            !activeCancelled_.load(std::memory_order_acquire) &&
             activeTask_->source == source &&
-            activeTask_->reqCfg.endpoint == reqCfg.endpoint &&
-            activeTask_->reqCfg.model == reqCfg.model &&
-            activeTask_->reqCfg.targetLanguage == reqCfg.targetLanguage &&
-            activeTask_->reqCfg.stream == reqCfg.stream &&
-            activeTask_->reqCfg.apiKey == reqCfg.apiKey) {
+            sameTranslationParams(activeTask_->reqCfg, reqCfg)) {
             activeTask_->commitOnDone = true;
             activeIsCommit_.store(true, std::memory_order_release);
             activeTask_->icRef = std::move(icRef);
             pendingTask_.reset();
+            pendingIsCommit_.store(false, std::memory_order_release);
             return false;
         }
 
@@ -232,12 +263,31 @@ public:
         task.reqCfg = std::move(reqCfg);
         task.commitOnDone = commitOnDone;
         pendingTask_ = std::move(task);
+        pendingIsCommit_.store(commitOnDone, std::memory_order_release);
         return true;
     }
 
     bool hasPending() const { return pendingTask_.has_value(); }
 
-    void clearPending() { pendingTask_.reset(); }
+    bool hasPendingCommit() const {
+        return pendingIsCommit_.load(std::memory_order_acquire);
+    }
+
+    void clearPending() {
+        pendingTask_.reset();
+        pendingIsCommit_.store(false, std::memory_order_release);
+    }
+
+    void cancelActive() {
+        if (activeTask_.has_value()) {
+            activeCancelled_.store(true, std::memory_order_release);
+            activeIsCommit_.store(false, std::memory_order_release);
+        }
+    }
+
+    bool isActiveCancelled() const {
+        return activeCancelled_.load(std::memory_order_acquire);
+    }
 
     uint64_t latestGeneration() const {
         return latestGeneration_.load(std::memory_order_acquire);
@@ -254,6 +304,8 @@ public:
         }
         Task task = std::move(*pendingTask_);
         pendingTask_.reset();
+        pendingIsCommit_.store(false, std::memory_order_release);
+        activeCancelled_.store(false, std::memory_order_release);
         activeTask_ = task;
         activeIsCommit_.store(task.commitOnDone, std::memory_order_release);
         return task;
@@ -262,12 +314,17 @@ public:
     /// Clear the active task and return its final (possibly promoted) state
     /// when the result should be delivered to the UI/cache handler.
     std::optional<Task> finishActive(bool resultOk) {
+        const bool wasCancelled =
+            activeCancelled_.exchange(false, std::memory_order_acq_rel);
         activeIsCommit_.store(false, std::memory_order_release);
         if (!activeTask_.has_value()) {
             return std::nullopt;
         }
         Task completed = std::move(*activeTask_);
         activeTask_.reset();
+        if (wasCancelled) {
+            return std::nullopt;
+        }
         if (!completed.commitOnDone && !resultOk &&
             completed.generation != latestGeneration()) {
             return std::nullopt;
@@ -278,6 +335,8 @@ public:
 private:
     std::atomic<uint64_t> latestGeneration_{0};
     std::atomic<bool> activeIsCommit_{false};
+    std::atomic<bool> activeCancelled_{false};
+    std::atomic<bool> pendingIsCommit_{false};
     std::optional<Task> pendingTask_;
     std::optional<Task> activeTask_;
 };
@@ -297,6 +356,11 @@ public:
                                 std::string_view sourceText,
                                 std::function<bool()> shouldCancel = {},
                                 PartialCallback onPartial = {});
+
+    /// Send a lightweight non-streaming test completion request to verify
+    /// connectivity and credentials.
+    TranslationResult probeConnection(const RequestConfig &cfg,
+                                      std::function<bool()> shouldCancel = {});
 
 private:
     void *curl_ = nullptr;

@@ -3,8 +3,10 @@
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <mutex>
 #include <utility>
@@ -12,15 +14,18 @@
 namespace hymt {
 namespace {
 
-constexpr std::string_view kPromptPrefixHead =
-    "Translate the following text into ";
-constexpr std::string_view kPromptPrefixTail =
-    ". Note that you should only output the translated result without any "
-    "additional explanation: ";
-
 constexpr std::string_view kBufferPrefix = "[SRC] ";
 constexpr std::string_view kHintLegendSuffix =
     " | Shift+Enter: Raw | Esc: Clear";
+
+std::string_view effectivePromptTemplate(std::string_view promptTemplate) {
+    if (trimWhitespace(promptTemplate).empty()) {
+        return kDefaultPromptTemplate;
+    }
+    return promptTemplate;
+}
+
+long long quantizeDouble(double v) { return std::llround(v * 10000.0); }
 
 constexpr std::array<TargetLanguageInfo, 9> kTargetLanguages = {{
     {"English", "EN", "English", true},
@@ -388,12 +393,76 @@ std::string_view nextTargetLanguageId(std::string_view current) {
     return kTargetLanguages[1].id;
 }
 
+bool sameTranslationParams(const RequestConfig &a, const RequestConfig &b) {
+    if (a.endpoint != b.endpoint || a.model != b.model ||
+        resolveTargetLanguage(a.targetLanguage).code !=
+            resolveTargetLanguage(b.targetLanguage).code ||
+        a.apiKey != b.apiKey || a.stream != b.stream ||
+        trimWhitespace(a.systemPrompt) != trimWhitespace(b.systemPrompt) ||
+        effectivePromptTemplate(a.promptTemplate) !=
+            effectivePromptTemplate(b.promptTemplate) ||
+        a.maxTokens != b.maxTokens ||
+        quantizeDouble(a.temperature) != quantizeDouble(b.temperature) ||
+        quantizeDouble(a.topP) != quantizeDouble(b.topP) ||
+        a.enableLlamaCppSampling != b.enableLlamaCppSampling) {
+        return false;
+    }
+    if (a.enableLlamaCppSampling) {
+        return a.topK == b.topK && quantizeDouble(a.repetitionPenalty) ==
+                                       quantizeDouble(b.repetitionPenalty);
+    }
+    return true;
+}
+
 std::string makeCacheKey(std::string_view targetLanguage,
-                         std::string_view sourceText) {
+                         std::string_view sourceText, std::string_view endpoint,
+                         std::string_view model) {
     const auto info = resolveTargetLanguage(targetLanguage);
     std::string key;
-    key.reserve(info.code.size() + 1 + sourceText.size());
+    key.reserve(endpoint.size() + 1 + model.size() + 1 + info.code.size() + 1 +
+                sourceText.size());
+    key.append(endpoint);
+    key.push_back('\x1f');
+    key.append(model);
+    key.push_back('\x1f');
     key.append(info.code);
+    key.push_back('\x1f');
+    key.append(sourceText);
+    return key;
+}
+
+std::string makeCacheKey(const RequestConfig &cfg,
+                         std::string_view sourceText) {
+    const auto info = resolveTargetLanguage(cfg.targetLanguage);
+    const std::string sysPrompt = trimWhitespace(cfg.systemPrompt);
+    const std::string_view tmpl = effectivePromptTemplate(cfg.promptTemplate);
+
+    std::string key;
+    key.reserve(cfg.endpoint.size() + cfg.model.size() + info.code.size() +
+                sysPrompt.size() + tmpl.size() + sourceText.size() + 64);
+    key.append(cfg.endpoint);
+    key.push_back('\x1f');
+    key.append(cfg.model);
+    key.push_back('\x1f');
+    key.append(info.code);
+    key.push_back('\x1f');
+    key.append(sysPrompt);
+    key.push_back('\x1f');
+    key.append(tmpl);
+    key.push_back('\x1f');
+    key.append(std::to_string(cfg.maxTokens));
+    key.push_back('\x1f');
+    key.append(std::to_string(quantizeDouble(cfg.temperature)));
+    key.push_back('\x1f');
+    key.append(std::to_string(quantizeDouble(cfg.topP)));
+    key.push_back('\x1f');
+    key.push_back(cfg.enableLlamaCppSampling ? '1' : '0');
+    if (cfg.enableLlamaCppSampling) {
+        key.push_back('\x1f');
+        key.append(std::to_string(cfg.topK));
+        key.push_back('\x1f');
+        key.append(std::to_string(quantizeDouble(cfg.repetitionPenalty)));
+    }
     key.push_back('\x1f');
     key.append(sourceText);
     return key;
@@ -482,34 +551,71 @@ void popLastUtf8Char(std::string &text) {
 }
 
 std::string buildTranslationPrompt(std::string_view sourceText,
-                                   std::string_view targetLanguage) {
+                                   std::string_view targetLanguage,
+                                   std::string_view promptTemplate) {
     const auto info = resolveTargetLanguage(targetLanguage);
+    const std::string_view tmpl = effectivePromptTemplate(promptTemplate);
+    constexpr std::string_view kTargetPlaceholder = "{target_lang}";
+    constexpr std::string_view kTextPlaceholder = "{text}";
+
     std::string prompt;
-    prompt.reserve(kPromptPrefixHead.size() + info.promptName.size() +
-                   kPromptPrefixTail.size() + sourceText.size());
-    prompt.append(kPromptPrefixHead);
-    prompt.append(info.promptName);
-    prompt.append(kPromptPrefixTail);
-    prompt.append(sourceText);
+    prompt.reserve(tmpl.size() + info.promptName.size() + sourceText.size());
+    bool sawTextPlaceholder = false;
+    for (size_t i = 0; i < tmpl.size();) {
+        const std::string_view rest = tmpl.substr(i);
+        if (rest.starts_with(kTargetPlaceholder)) {
+            prompt.append(info.promptName);
+            i += kTargetPlaceholder.size();
+        } else if (rest.starts_with(kTextPlaceholder)) {
+            prompt.append(sourceText);
+            sawTextPlaceholder = true;
+            i += kTextPlaceholder.size();
+        } else {
+            prompt.push_back(tmpl[i]);
+            ++i;
+        }
+    }
+
+    if (!sawTextPlaceholder) {
+        if (!prompt.empty()) {
+            const char last = prompt.back();
+            if (last != ' ' && last != '\t' && last != '\r' && last != '\n') {
+                prompt.push_back(' ');
+            }
+        }
+        prompt.append(sourceText);
+    }
     return prompt;
 }
 
 std::string buildChatRequestJson(const RequestConfig &cfg,
                                  std::string_view sourceText) {
+    nlohmann::json messages = nlohmann::json::array();
+    const std::string sysPrompt = trimWhitespace(cfg.systemPrompt);
+    if (!sysPrompt.empty()) {
+        messages.push_back({
+            {"role", "system"},
+            {"content", sysPrompt},
+        });
+    }
+    messages.push_back({
+        {"role", "user"},
+        {"content", buildTranslationPrompt(sourceText, cfg.targetLanguage,
+                                           cfg.promptTemplate)},
+    });
+
     nlohmann::json body = {
         {"model", cfg.model},
-        {"messages", nlohmann::json::array({{
-                         {"role", "user"},
-                         {"content", buildTranslationPrompt(
-                                         sourceText, cfg.targetLanguage)},
-                     }})},
-        {"temperature", 0.7},
-        {"top_p", 0.6},
-        {"top_k", 20},
-        {"repetition_penalty", 1.05},
-        {"max_tokens", 256},
+        {"messages", std::move(messages)},
+        {"temperature", cfg.temperature},
+        {"top_p", cfg.topP},
+        {"max_tokens", cfg.maxTokens},
         {"stream", cfg.stream},
     };
+    if (cfg.enableLlamaCppSampling) {
+        body["top_k"] = cfg.topK;
+        body["repetition_penalty"] = cfg.repetitionPenalty;
+    }
     return body.dump();
 }
 
@@ -606,6 +712,21 @@ std::string formatCommitError(const TranslationResult &result, bool hasBuffer) {
         return "(" + label + "; Enter: retry, Shift+Enter: raw, Esc: clear)";
     }
     return "(" + label + ")";
+}
+
+std::string formatProbeStatus(const TranslationResult &result,
+                              std::string_view providerLabel) {
+    std::string prefix = "Hy-MT2 (";
+    prefix.append(providerLabel);
+    prefix.append("): ");
+    if (result.ok) {
+        return prefix + "connected";
+    }
+    if (result.httpStatus == 401 || result.httpStatus == 403) {
+        return prefix + "auth failed (HTTP " +
+               std::to_string(result.httpStatus) + ")";
+    }
+    return prefix + formatErrorLabel(result);
 }
 
 std::string formatBufferHintLegend(std::string_view targetLanguage) {
@@ -803,6 +924,21 @@ void TranslationCache::put(const std::string &key, std::string value) {
     index_[key] = lru_.begin();
 }
 
+bool TranslationCache::erase(const std::string &key) {
+    auto it = index_.find(key);
+    if (it == index_.end()) {
+        return false;
+    }
+    lru_.erase(it->second);
+    index_.erase(it);
+    return true;
+}
+
+void TranslationCache::clear() {
+    lru_.clear();
+    index_.clear();
+}
+
 HttpTranslator::HttpTranslator() {
     ensureCurlGlobalInit();
     curl_ = curl_easy_init();
@@ -920,6 +1056,16 @@ TranslationResult HttpTranslator::translate(const RequestConfig &cfg,
     auto parsed = parseChatResponseJson(writeCtx.rawBody);
     parsed.httpStatus = httpStatus;
     return parsed;
+}
+
+TranslationResult
+HttpTranslator::probeConnection(const RequestConfig &cfg,
+                                std::function<bool()> shouldCancel) {
+    RequestConfig probeCfg = cfg;
+    probeCfg.stream = false;
+    probeCfg.maxTokens =
+        probeCfg.maxTokens > 0 ? std::min(probeCfg.maxTokens, 16) : 16;
+    return translate(probeCfg, "你好", std::move(shouldCancel));
 }
 
 } // namespace hymt
