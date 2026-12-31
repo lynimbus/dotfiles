@@ -83,7 +83,7 @@
     "rnnoise": true
   },
   "meta": {
-    "homeManagerRev": "92be9b8",
+    "homeManagerRev": "74d075d",
     "hostname": "nixos",
     "localCount": 16,
     "nixpkgsFullRev": "0a961f2ba865a8881a7689536f72d7a37a9b0c9b",
@@ -1783,7 +1783,7 @@
             "mygo"
           ],
           "section": "dev",
-          "version": "1.0.0-beta.19"
+          "version": "1.0.0-beta.20"
         },
         {
           "description": "High-level dynamically-typed programming language",
@@ -2045,7 +2045,7 @@
             "magpie"
           ],
           "section": "ai",
-          "version": "0.1.8112"
+          "version": "0.1.8172"
         },
         {
           "description": "Run Claude Code in a Linux container with only the current project mounted",
@@ -2560,7 +2560,7 @@
             "sing-box"
           ],
           "section": "network",
-          "version": "1.15.0-beta.7"
+          "version": "1.15.0-beta.8"
         }
       ],
       "label": "Network"
