@@ -1,4 +1,4 @@
-{ inputs, ... }:
+{ config, inputs, ... }:
 
 {
   imports = [
@@ -14,6 +14,25 @@
     enable = true;
     finegrained = true;
   };
+
+  # Workaround for nvidia-open 620.85.02: when intermapRegisterDmaMapping() fails
+  # under VRAM pressure it unconditionally unlinks devMemoryTableNode, which can
+  # corrupt DevMemoryTable so closing a game hangs nv_queue / RM API in D state.
+  # Upstream: NVIDIA/open-gpu-kernel-modules#1540, #1542; CachyOS/CachyOS-PKGBUILDS#2249.
+  # Remove once an upgraded driver includes the fix.
+  hardware.nvidia.package =
+    let
+      base = config.boot.kernelPackages.nvidiaPackages.${config.hardware.nvidia.branch};
+    in
+    base.overrideAttrs (old: {
+      passthru = old.passthru // {
+        open = old.passthru.open.overrideAttrs (oldOpen: {
+          patches = (oldOpen.patches or [ ]) ++ [
+            ./patches/0003-fix-rmapi-insert-DMA-mapping-before-DevMemoryTable-e.patch
+          ];
+        });
+      };
+    });
 
   zramSwap.enable = true;
 
