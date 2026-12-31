@@ -83,7 +83,7 @@
     "rnnoise": true
   },
   "meta": {
-    "homeManagerRev": "92be9b8",
+    "homeManagerRev": "74d075d",
     "hostname": "nixos",
     "localCount": 16,
     "nixpkgsFullRev": "0a961f2ba865a8881a7689536f72d7a37a9b0c9b",
@@ -268,7 +268,7 @@
           "description": "A sleek, customizable desktop shell crafted for Wayland.",
           "desktopId": "dev.noctalia.Noctalia.desktop",
           "homepage": "https://github.com/noctalia-dev/noctalia",
-          "icon": "/nix/store/kyr9fnfrj0nplzx3hdkrdraxjcpvj37m-noctalia-5.8.0/share/icons/hicolor/scalable/apps/noctalia.svg",
+          "icon": "/nix/store/m7nmjbgp3fx6cbbmphzirkjjb0navw8v-noctalia-5.8.0/share/icons/hicolor/scalable/apps/noctalia.svg",
           "license": [
             "mit"
           ],
@@ -287,7 +287,7 @@
           "description": "Luciole, a native Wayland file manager using Noctalia rendering and controls (in development)",
           "desktopId": "dev.noctalia.luciole.desktop",
           "homepage": "https://github.com/noctalia-dev/luciole",
-          "icon": "/nix/store/2vjndkqqxh4r1ryd81ghjkr77s7q0yrn-luciole-1.3.0/share/icons/hicolor/scalable/apps/dev.noctalia.luciole.svg",
+          "icon": "/nix/store/gd5dmlj292spha02y5nklyzbwk5cipr8-luciole-1.3.0/share/icons/hicolor/scalable/apps/dev.noctalia.luciole.svg",
           "license": [
             "mit"
           ],
@@ -656,7 +656,7 @@
           "description": "Native MyGo desktop app that inspects what this NixOS flake installs and configures",
           "desktopId": "overview.desktop",
           "homepage": null,
-          "icon": "/nix/store/r0jprp6bpqvk86fxd94v3nadsl11h87a-overview-0.1.0/share/icons/hicolor/scalable/apps/overview.svg",
+          "icon": "/nix/store/w2gxylp2hs55hjvg6vhmr4vzgyrn55k2-overview-0.1.0/share/icons/hicolor/scalable/apps/overview.svg",
           "license": [
             "mit"
           ],
@@ -1906,7 +1906,7 @@
             "mygo"
           ],
           "section": "dev",
-          "version": "1.0.0-beta.19"
+          "version": "1.0.0-beta.20"
         },
         {
           "description": "High-level dynamically-typed programming language",
@@ -2274,7 +2274,7 @@
           "description": "Desktop app for browsing and indexing local coding-agent history",
           "desktopId": "obelisk.desktop",
           "homepage": "https://github.com/tommy0103/obelisk",
-          "icon": "/nix/store/1l8kvg75zm73vylk603l4ngg9hyk1szb-obelisk-app-0.2.5/share/icons/hicolor/scalable/apps/obelisk-app.svg",
+          "icon": "/nix/store/w1kf5al7b4gxikbp1slspzj7qhvw6ahk-obelisk-app-0.2.5/share/icons/hicolor/scalable/apps/obelisk-app.svg",
           "license": [
             "agpl3Only"
           ],
@@ -2312,7 +2312,7 @@
           "description": "Pick the model each AI coding agent on your machine uses",
           "desktopId": "magpie.desktop",
           "homepage": "https://usemagpie.ai/",
-          "icon": "/nix/store/222kknkr4cpkx9rv236dz0x5g1ays5q9-magpie-0.1.8112/share/icons/hicolor/scalable/apps/magpie.svg",
+          "icon": "/nix/store/g88pfl2vlgi0sx2srsfayzjk3mz67sh8-magpie-0.1.8172/share/icons/hicolor/scalable/apps/magpie.svg",
           "license": [
             "mit"
           ],
@@ -2325,7 +2325,7 @@
             "magpie"
           ],
           "section": "ai",
-          "version": "0.1.8112"
+          "version": "0.1.8172"
         },
         {
           "description": "Run Claude Code in a Linux container with only the current project mounted",
@@ -3235,7 +3235,7 @@
             "sing-box"
           ],
           "section": "network",
-          "version": "1.15.0-beta.7"
+          "version": "1.15.0-beta.8"
         }
       ],
       "label": "Network"
