@@ -15,6 +15,7 @@
       recommender = {
         apiUrl = "http://127.0.0.1:3425/v1/systemone";
         model = "gemini-decision-2";
+        neighborTurns = 1;
       };
       backup = {
         enable = true;
