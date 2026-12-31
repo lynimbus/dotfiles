@@ -8,8 +8,8 @@
   # "just bump antigravity-cli" (nix-update) rewrites these literals together.
   # nixpkgs carries this package too, but its version trails upstream's latest
   # release, and overlay.nix replaces the nixpkgs attribute in place.
-  version ? "1.6.6",
-  hash ? "sha256-igjDHFOSE96icFD3L8LLBAwiyYx60Woh08OStv12oWM=",
+  version ? "1.6.7",
+  hash ? "sha256-W5d2FAAcy5RjdTuJBzx4rSo4yx8o9BFRL58XZOjX9Zc=",
 }:
 
 stdenvNoCC.mkDerivation {
