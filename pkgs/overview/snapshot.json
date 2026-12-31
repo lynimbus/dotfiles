@@ -83,11 +83,11 @@
     "rnnoise": true
   },
   "meta": {
-    "homeManagerRev": "aaa6573",
+    "homeManagerRev": "92be9b8",
     "hostname": "nixos",
     "localCount": 16,
-    "nixpkgsFullRev": "c4761e97a7a1219b83355ea42658cecc5f6d9b40",
-    "nixpkgsRev": "c4761e9",
+    "nixpkgsFullRev": "0a961f2ba865a8881a7689536f72d7a37a9b0c9b",
+    "nixpkgsRev": "0a961f2",
     "packageCount": 122,
     "stateVersion": "26.05",
     "system": "x86_64-linux"
@@ -823,7 +823,7 @@
           "mainProgram": "rg",
           "module": "modules/shell/tools.nix",
           "pname": "ripgrep",
-          "position": "pkgs/by-name/ri/ripgrep/package.nix:68",
+          "position": "pkgs/by-name/ri/ripgrep/package.nix:73",
           "programs": [
             "rg"
           ],
@@ -942,7 +942,7 @@
             "fastfetch"
           ],
           "section": "shell",
-          "version": "2.72.0"
+          "version": "2.73.1"
         },
         {
           "description": "Program that shows the type of files",
@@ -2045,7 +2045,7 @@
             "magpie"
           ],
           "section": "ai",
-          "version": "0.1.8055"
+          "version": "0.1.8112"
         },
         {
           "description": "Run Claude Code in a Linux container with only the current project mounted",
@@ -2119,7 +2119,7 @@
             "paseo"
           ],
           "section": "ai",
-          "version": "0.23.2-nightly.20261229.2"
+          "version": "0.23.3-nightly.20261230.1"
         },
         {
           "description": "Google's terminal agent client for Antigravity",
@@ -2138,7 +2138,7 @@
             "agy"
           ],
           "section": "ai",
-          "version": "1.6.6"
+          "version": "1.6.7"
         },
         {
           "description": "Desktop environment for managing multiple autonomous agents across independent projects",
@@ -2196,7 +2196,7 @@
           "mainProgram": "lutris",
           "module": "modules/gaming/lutris.nix",
           "pname": "lutris",
-          "position": "pkgs/by-name/lu/lutris/package.nix:306",
+          "position": "pkgs/by-name/lu/lutris/package.nix:305",
           "programs": [
             "lutris"
           ],
@@ -2272,7 +2272,7 @@
           "mainProgram": "wine",
           "module": "modules/gaming/tools.nix",
           "pname": "wine-wow64-staging",
-          "position": "pkgs/applications/emulators/wine/base.nix:375",
+          "position": "pkgs/applications/emulators/wine/base.nix:393",
           "programs": [
             "wine"
           ],
