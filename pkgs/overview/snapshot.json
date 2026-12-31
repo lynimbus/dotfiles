@@ -83,11 +83,11 @@
     "rnnoise": true
   },
   "meta": {
-    "homeManagerRev": "aaa6573",
+    "homeManagerRev": "92be9b8",
     "hostname": "nixos",
     "localCount": 16,
-    "nixpkgsFullRev": "c4761e97a7a1219b83355ea42658cecc5f6d9b40",
-    "nixpkgsRev": "c4761e9",
+    "nixpkgsFullRev": "0a961f2ba865a8881a7689536f72d7a37a9b0c9b",
+    "nixpkgsRev": "0a961f2",
     "packageCount": 150,
     "stateVersion": "26.05",
     "system": "x86_64-linux",
@@ -841,7 +841,7 @@
           "description": "Fork of Firefox, focused on privacy, security and freedom",
           "desktopId": "librewolf.desktop",
           "homepage": "https://librewolf.net/",
-          "icon": "/nix/store/iicbzqr5vvv57hkgryd57gczvsrmgm50-librewolf-162.0.1-1/share/icons/hicolor/128x128/apps/librewolf.png",
+          "icon": "/nix/store/kz1bv36ybcc7lbwx5f2d6piybslz9h74-librewolf-162.0.1-1/share/icons/hicolor/128x128/apps/librewolf.png",
           "license": [
             "mpl20"
           ],
@@ -942,7 +942,7 @@
           "description": "Archive manager for the GNOME desktop environment",
           "desktopId": "org.gnome.FileRoller.desktop",
           "homepage": "https://gitlab.gnome.org/GNOME/file-roller",
-          "icon": "/nix/store/3dzd4cv8vdfnhpan4hw4j26nsnpcb9ws-file-roller-44.7/share/icons/hicolor/scalable/apps/org.gnome.FileRoller.Devel.svg",
+          "icon": "/nix/store/zgrrhink3f3akdka0h10p7h7ac8iy0aq-file-roller-44.7/share/icons/hicolor/scalable/apps/org.gnome.FileRoller.Devel.svg",
           "license": [
             "gpl2Plus"
           ],
@@ -1002,7 +1002,7 @@
           "description": "Native MyGo desktop app that inspects what this NixOS flake installs and configures",
           "desktopId": "overview.desktop",
           "homepage": null,
-          "icon": "/nix/store/73h8hsdqx6hs5k1gss3yyyl0hfdrv9f6-overview-0.1.0/share/icons/hicolor/scalable/apps/overview.svg",
+          "icon": "/nix/store/r0jprp6bpqvk86fxd94v3nadsl11h87a-overview-0.1.0/share/icons/hicolor/scalable/apps/overview.svg",
           "license": [
             "mit"
           ],
@@ -1074,7 +1074,7 @@
           ],
           "scope": "system",
           "section": "desktop",
-          "version": "unstable-0d00657"
+          "version": "unstable-cb2d28f"
         },
         {
           "description": "Messaging app",
@@ -1094,7 +1094,7 @@
           ],
           "scope": "system",
           "section": "desktop",
-          "version": "3.2.35-2026-11-03"
+          "version": "3.2.36-2026-12-16"
         },
         {
           "description": "mDNS/DNS-SD implementation",
@@ -1372,7 +1372,7 @@
           "mainProgram": "rg",
           "module": "modules/shell/tools.nix",
           "pname": "ripgrep",
-          "position": "pkgs/by-name/ri/ripgrep/package.nix:68",
+          "position": "pkgs/by-name/ri/ripgrep/package.nix:73",
           "programs": [
             "rg"
           ],
@@ -1499,7 +1499,7 @@
           ],
           "scope": "home",
           "section": "shell",
-          "version": "2.72.0"
+          "version": "2.73.1"
         },
         {
           "description": "Program that shows the type of files",
@@ -2901,7 +2901,7 @@
           "description": "Pick the model each AI coding agent on your machine uses",
           "desktopId": "magpie.desktop",
           "homepage": "https://usemagpie.ai/",
-          "icon": "/nix/store/cxrv6y7ncqypskq2pn192b18z5j1ajqs-magpie-0.1.8055/share/icons/hicolor/scalable/apps/magpie.svg",
+          "icon": "/nix/store/222kknkr4cpkx9rv236dz0x5g1ays5q9-magpie-0.1.8112/share/icons/hicolor/scalable/apps/magpie.svg",
           "license": [
             "mit"
           ],
@@ -2915,7 +2915,7 @@
           ],
           "scope": "home",
           "section": "ai",
-          "version": "0.1.8055"
+          "version": "0.1.8112"
         },
         {
           "description": "Run Claude Code in a Linux container with only the current project mounted",
@@ -3009,7 +3009,7 @@
           "description": "Self-hosted daemon and desktop app for AI coding agents",
           "desktopId": "paseo-desktop.desktop",
           "homepage": "https://github.com/getpaseo/paseo",
-          "icon": "/nix/store/ch1s5370jasvqbqw33rrn6niz72jm4l1-paseo-0.23.2-nightly.20261229.2/share/icons/hicolor/128x128/apps/Paseo.png",
+          "icon": "/nix/store/3djkajpnamxr5nx9n7c44zyrsdya57x9-paseo-0.23.3-nightly.20261230.1/share/icons/hicolor/128x128/apps/Paseo.png",
           "license": [
             "asl20"
           ],
@@ -3025,7 +3025,7 @@
           ],
           "scope": "home",
           "section": "ai",
-          "version": "0.23.2-nightly.20261229.2"
+          "version": "0.23.3-nightly.20261230.1"
         },
         {
           "description": "Google's terminal agent client for Antigravity",
@@ -3045,7 +3045,7 @@
           ],
           "scope": "home",
           "section": "ai",
-          "version": "1.6.6"
+          "version": "1.6.7"
         },
         {
           "description": "Desktop environment for managing multiple autonomous agents across independent projects",
@@ -3117,7 +3117,7 @@
           "description": "Open Source gaming platform for GNU/Linux",
           "desktopId": "net.lutris.Lutris.desktop",
           "homepage": "https://lutris.net",
-          "icon": "/nix/store/sghcqlqyihs7ac6spbgsvclwnza2xr47-lutris-0.5.23/share/icons/hicolor/scalable/apps/net.lutris.Lutris.svg",
+          "icon": "/nix/store/wf8anwhmgkvwhf9pakmh93gmp61caxfd-lutris-0.5.23/share/icons/hicolor/scalable/apps/net.lutris.Lutris.svg",
           "license": [
             "gpl3Plus"
           ],
@@ -3125,7 +3125,7 @@
           "mainProgram": "lutris",
           "module": "modules/gaming/lutris.nix",
           "pname": "lutris",
-          "position": "pkgs/by-name/lu/lutris/package.nix:306",
+          "position": "pkgs/by-name/lu/lutris/package.nix:305",
           "programs": [
             "lutris"
           ],
@@ -3208,7 +3208,7 @@
           "mainProgram": "wine",
           "module": "modules/gaming/tools.nix",
           "pname": "wine-wow64-staging",
-          "position": "pkgs/applications/emulators/wine/base.nix:375",
+          "position": "pkgs/applications/emulators/wine/base.nix:393",
           "programs": [
             "function_grep.pl",
             "msidb",
@@ -3759,7 +3759,7 @@
           "description": "Open source video player built with Qt/QML and libmpv",
           "desktopId": "org.kde.haruna.desktop",
           "homepage": "https://invent.kde.org/multimedia/haruna",
-          "icon": "/nix/store/yiaxx351la3a7brk08n5gfv30fxmbafy-haruna-1.9.0/share/icons/hicolor/256x256/apps/haruna.png",
+          "icon": "/nix/store/an1w7y5j33i075fipnljgs3bszgk8h0f-haruna-1.9.0/share/icons/hicolor/256x256/apps/haruna.png",
           "license": [
             "bsd3",
             "cc-by-40",
@@ -3970,7 +3970,7 @@
           "description": "Run Radmin VPN on Linux via Wine",
           "desktopId": "radmin-vpn.desktop",
           "homepage": "https://github.com/baptisterajaut/radmin-vpn-linux",
-          "icon": "/nix/store/p4g6qlprb12xgbsv4i40cmvlqcyjfa0w-radmin-vpn-linux-1.1.3/share/icons/hicolor/256x256/apps/radmin-vpn.png",
+          "icon": "/nix/store/a8zysnv5myyz4idz8mfis2gfvkcr8x8j-radmin-vpn-linux-1.1.3/share/icons/hicolor/256x256/apps/radmin-vpn.png",
           "license": [
             "gpl3Only"
           ],
