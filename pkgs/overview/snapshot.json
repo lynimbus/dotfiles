@@ -594,7 +594,7 @@
           "description": "A sleek, customizable desktop shell crafted for Wayland.",
           "desktopId": "dev.noctalia.Noctalia.desktop",
           "homepage": "https://github.com/noctalia-dev/noctalia",
-          "icon": "/nix/store/m7nmjbgp3fx6cbbmphzirkjjb0navw8v-noctalia-5.8.0/share/icons/hicolor/scalable/apps/noctalia.svg",
+          "icon": "/nix/store/h3yhmmhpds3dgzk6khyal9f055x8c57h-noctalia-5.8.0/share/icons/hicolor/scalable/apps/noctalia.svg",
           "license": [
             "mit"
           ],
@@ -1002,7 +1002,7 @@
           "description": "Native MyGo desktop app that inspects what this NixOS flake installs and configures",
           "desktopId": "overview.desktop",
           "homepage": null,
-          "icon": "/nix/store/w2gxylp2hs55hjvg6vhmr4vzgyrn55k2-overview-0.1.0/share/icons/hicolor/scalable/apps/overview.svg",
+          "icon": "/nix/store/61yra3cmgap2p6axqvjg3d8s810q5yrn-overview-0.1.0/share/icons/hicolor/scalable/apps/overview.svg",
           "license": [
             "mit"
           ],
@@ -2901,7 +2901,7 @@
           "description": "Pick the model each AI coding agent on your machine uses",
           "desktopId": "magpie.desktop",
           "homepage": "https://usemagpie.ai/",
-          "icon": "/nix/store/g88pfl2vlgi0sx2srsfayzjk3mz67sh8-magpie-0.1.8172/share/icons/hicolor/scalable/apps/magpie.svg",
+          "icon": "/nix/store/yv0yvj2xvn6dqrq3p1rjasv8p2vkhrjh-magpie-0.1.8185/share/icons/hicolor/scalable/apps/magpie.svg",
           "license": [
             "mit"
           ],
@@ -2915,7 +2915,7 @@
           ],
           "scope": "home",
           "section": "ai",
-          "version": "0.1.8172"
+          "version": "0.1.8185"
         },
         {
           "description": "Run Claude Code in a Linux container with only the current project mounted",
@@ -3009,7 +3009,7 @@
           "description": "Self-hosted daemon and desktop app for AI coding agents",
           "desktopId": "paseo-desktop.desktop",
           "homepage": "https://github.com/getpaseo/paseo",
-          "icon": "/nix/store/3djkajpnamxr5nx9n7c44zyrsdya57x9-paseo-0.23.3-nightly.20261230.1/share/icons/hicolor/128x128/apps/Paseo.png",
+          "icon": "/nix/store/l039ismbssw4mrfjk4dwa0wm8x4klg4r-paseo-0.23.3-nightly.20261231.1/share/icons/hicolor/128x128/apps/Paseo.png",
           "license": [
             "asl20"
           ],
@@ -3025,7 +3025,7 @@
           ],
           "scope": "home",
           "section": "ai",
-          "version": "0.23.3-nightly.20261230.1"
+          "version": "0.23.3-nightly.20261231.1"
         },
         {
           "description": "Google's terminal agent client for Antigravity",
