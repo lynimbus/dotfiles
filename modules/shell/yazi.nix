@@ -6,21 +6,6 @@
 }:
 
 let
-  mediainfoRules = [
-    {
-      mime = "{audio,video,image}/*";
-      run = "mediainfo";
-    }
-    {
-      mime = "application/{subrip,postscript,illustrator,dvb.ait,vnd.adobe.illustrator,eps}";
-      run = "mediainfo";
-    }
-    {
-      url = "*.{ai,eps,ait}";
-      run = "mediainfo";
-    }
-  ];
-
   key =
     on: run: desc:
     let
@@ -41,7 +26,6 @@ in
       extraPackages = with pkgs; [
         ouch
         unrar
-        mediainfo
         glow
         ripdrag
         nushell
@@ -55,7 +39,6 @@ in
           chmod
           mount
           git
-          mediainfo
           piper
           diff
           drag
@@ -109,15 +92,11 @@ in
               group = "git";
             }
           ];
-          prepend_preloaders = mediainfoRules;
           prepend_previewers = [
             {
               mime = "application/{*zip,tar,bzip2,7z*,rar,xz,zstd,java-archive}";
               run = "ouch --show-file-icons";
             }
-          ]
-          ++ mediainfoRules
-          ++ [
             {
               url = "*.md";
               run = ''piper -- CLICOLOR_FORCE=1 glow -w=$w -s=dark "$1"'';
@@ -142,10 +121,6 @@ in
           (key "c a h" "plugin compress -ph" "Archive selected files (password + header)")
           (key "c a l" "plugin compress -l" "Archive selected files (compression level)")
           (key "c a u" "plugin compress -phl" "Archive selected files (password + header + level)")
-
-          # Media preview toggles
-          (key "<F3>" "plugin mediainfo -- toggle-metadata" "Toggle media preview metadata")
-          (key "<F4>" "plugin mediainfo -- toggle-preview" "Toggle media preview image")
 
           # Sudo operations
           (key "R p p" "plugin sudo -- paste" "Sudo paste")
