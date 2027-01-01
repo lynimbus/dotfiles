@@ -83,11 +83,11 @@
     "rnnoise": true
   },
   "meta": {
-    "homeManagerRev": "74d075d",
+    "homeManagerRev": "4b19d9a",
     "hostname": "nixos",
     "localCount": 16,
-    "nixpkgsFullRev": "0a961f2ba865a8881a7689536f72d7a37a9b0c9b",
-    "nixpkgsRev": "0a961f2",
+    "nixpkgsFullRev": "11059ad89cac3bcc4be50a035eeceb52e0545eec",
+    "nixpkgsRev": "11059ad",
     "packageCount": 122,
     "stateVersion": "26.05",
     "system": "x86_64-linux"
@@ -1342,7 +1342,7 @@
             "delta"
           ],
           "section": "dev",
-          "version": "0.25.0"
+          "version": "0.26.3"
         },
         {
           "description": "GitHub CLI tool",
@@ -1816,7 +1816,7 @@
           "mainProgram": "node",
           "module": "modules/dev/toolchains.nix",
           "pname": "nodejs",
-          "position": "pkgs/development/web/nodejs/nodejs.nix:650",
+          "position": "pkgs/development/web/nodejs/nodejs.nix:651",
           "programs": [
             "node"
           ],
@@ -2045,7 +2045,7 @@
             "magpie"
           ],
           "section": "ai",
-          "version": "0.1.8185"
+          "version": "0.1.8232"
         },
         {
           "description": "Run Claude Code in a Linux container with only the current project mounted",
@@ -2119,7 +2119,7 @@
             "paseo"
           ],
           "section": "ai",
-          "version": "0.23.3-nightly.20261231.1"
+          "version": "0.23.4-nightly.20270101.1"
         },
         {
           "description": "Google's terminal agent client for Antigravity",
@@ -2310,7 +2310,7 @@
           "mainProgram": null,
           "module": "modules/gaming/tools.nix",
           "pname": "vulkan-tools",
-          "position": "pkgs/by-name/vu/vulkan-tools/package.nix:88",
+          "position": "pkgs/by-name/vu/vulkan-tools/package.nix:121",
           "programs": [],
           "section": "gaming",
           "version": "1.4.363.0"
