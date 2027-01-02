@@ -1,22 +1,19 @@
 {
   lib,
   stdenv,
+  callPackage,
   appimageTools,
   electron,
-  fetchurl,
   libuv,
   patchelf,
-  version ? "0.23.4-nightly.20270101.1",
-  hash ? "sha256-2VjIGJ0TZP258hy9T7rTSgv8+/Td5eZ8pDyFlSGzwmM=",
 }:
 
 let
   pname = "paseo";
-
-  src = fetchurl {
-    url = "https://github.com/getpaseo/paseo/releases/download/v${version}/Paseo-x86_64.AppImage";
-    inherit hash;
-  };
+  # Keep the AppImage packaging; source and version are managed by nvfetcher
+  # (pkgs/nvfetcher.toml -> pkgs/_sources/generated.nix).
+  source = (callPackage ./_sources/generated.nix { }).paseo;
+  inherit (source) version src;
 
   appimageContents = appimageTools.extract { inherit pname version src; };
   rpath = lib.makeLibraryPath [
@@ -59,11 +56,8 @@ let
         --replace-quiet 'Exec=AppRun' "Exec=$out/bin/paseo-desktop"
     '';
 
-    passthru.bump = [
-      "--use-github-releases"
-      "--version=unstable"
-      "--build"
-    ];
+    # Managed by nvfetcher (pkgs/nvfetcher.toml), not nix-update.
+    passthru.bump = null;
 
     meta = {
       description = "Self-hosted daemon and desktop app for AI coding agents";
