@@ -94,7 +94,11 @@ jobs:
       - name: Refresh overview snapshot
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: scripts/snapshot-overview.sh
+        run: |
+          set -euo pipefail
+          if [ -n "$(git diff --name-only -- flake.lock pkgs/)" ]; then
+            scripts/snapshot-overview.sh
+          fi
 
       - name: Run flake checks
         env:

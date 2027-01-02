@@ -262,8 +262,6 @@
           "pname": "umbriel",
           "position": null,
           "programs": [
-            "start-umbriel",
-            "start-umbriel-desktop",
             "umbriel"
           ],
           "section": "desktop",
@@ -271,9 +269,9 @@
         },
         {
           "description": "A sleek, customizable desktop shell crafted for Wayland.",
-          "desktopId": "dev.noctalia.Noctalia.desktop",
+          "desktopId": null,
           "homepage": "https://github.com/noctalia-dev/noctalia",
-          "icon": "/nix/store/h3yhmmhpds3dgzk6khyal9f055x8c57h-noctalia-5.8.0/share/icons/hicolor/scalable/apps/noctalia.svg",
+          "icon": null,
           "license": [
             "mit"
           ],
@@ -290,9 +288,9 @@
         },
         {
           "description": "Luciole, a native Wayland file manager using Noctalia rendering and controls (in development)",
-          "desktopId": "dev.noctalia.luciole.desktop",
+          "desktopId": null,
           "homepage": "https://github.com/noctalia-dev/luciole",
-          "icon": "/nix/store/gd5dmlj292spha02y5nklyzbwk5cipr8-luciole-1.3.0/share/icons/hicolor/scalable/apps/dev.noctalia.luciole.svg",
+          "icon": null,
           "license": [
             "mit"
           ],
@@ -328,9 +326,9 @@
         },
         {
           "description": "Core component for zathura PDF viewer",
-          "desktopId": "org.pwmt.zathura.desktop",
+          "desktopId": null,
           "homepage": "https://pwmt.org/projects/zathura",
-          "icon": "/nix/store/8r9j714xcawmbxydn3nk8ci57p31i9wp-zathura-with-plugins-2026.10.23/share/icons/hicolor/256x256/apps/org.pwmt.zathura.png",
+          "icon": null,
           "license": [
             "zlib"
           ],
@@ -340,8 +338,7 @@
           "pname": "zathura-with-plugins",
           "position": "pkgs/applications/misc/zathura/wrapper.nix:64",
           "programs": [
-            "zathura",
-            "zathura-sandbox"
+            "zathura"
           ],
           "section": "desktop",
           "version": "2026.10.23"
@@ -360,8 +357,7 @@
           "pname": "mpvpaper",
           "position": "pkgs/by-name/mp/mpvpaper/package.nix:59",
           "programs": [
-            "mpvpaper",
-            "mpvpaper-holder"
+            "mpvpaper"
           ],
           "section": "desktop",
           "version": "1.9"
@@ -380,13 +376,7 @@
           "pname": "socat",
           "position": "pkgs/by-name/so/socat/package.nix:59",
           "programs": [
-            "filan",
-            "procan",
-            "socat",
-            "socat-broker.sh",
-            "socat-chain.sh",
-            "socat-mux.sh",
-            "socat1"
+            "socat"
           ],
           "section": "desktop",
           "version": "1.8.1.3"
@@ -457,10 +447,7 @@
           "module": "modules/desktop/apps.nix",
           "pname": "wl-clipboard",
           "position": "pkgs/by-name/wl/wl-clipboard/package.nix:51",
-          "programs": [
-            "wl-copy",
-            "wl-paste"
-          ],
+          "programs": [],
           "section": "desktop",
           "version": "2.3.0"
         },
@@ -495,20 +482,16 @@
           "pname": "imv",
           "position": "pkgs/by-name/im/imv/package.nix:148",
           "programs": [
-            "imv",
-            "imv-dir",
-            "imv-msg",
-            "imv-wayland",
-            "imv-x11"
+            "imv"
           ],
           "section": "desktop",
           "version": "5.0.1"
         },
         {
           "description": "Fork of Firefox, focused on privacy, security and freedom",
-          "desktopId": "librewolf.desktop",
+          "desktopId": null,
           "homepage": "https://librewolf.net/",
-          "icon": "/nix/store/kz1bv36ybcc7lbwx5f2d6piybslz9h74-librewolf-162.0.1-1/share/icons/hicolor/128x128/apps/librewolf.png",
+          "icon": null,
           "license": [
             "mpl20"
           ],
@@ -525,9 +508,9 @@
         },
         {
           "description": "Open source web browser from Google, with dependencies on Google web services removed",
-          "desktopId": "chromium-browser.desktop",
+          "desktopId": null,
           "homepage": "https://github.com/ungoogled-software/ungoogled-chromium",
-          "icon": "/nix/store/17ridb7fnmwxv23b7cgmyg7cn9iq0s9q-ungoogled-chromium-159.0.8154.112/share/icons/hicolor/256x256/apps/chromium.png",
+          "icon": null,
           "license": [
             "bsd3"
           ],
@@ -537,17 +520,16 @@
           "pname": "ungoogled-chromium",
           "position": "pkgs/applications/networking/browsers/chromium/browser.nix:89",
           "programs": [
-            "chromium",
-            "chromium-browser"
+            "chromium"
           ],
           "section": "desktop",
           "version": "159.0.8154.112"
         },
         {
           "description": "AI agent-ready Chromium browser for parallel human and agent workflows",
-          "desktopId": "browserclaw.desktop",
+          "desktopId": null,
           "homepage": "https://www.browseros.com/",
-          "icon": "/nix/store/5nk4wvk916m6lvngj8kmliscmxy47ffr-browseros-neo-0.54.0.7/share/icons/hicolor/256x256/apps/browserclaw.png",
+          "icon": null,
           "license": [
             "agpl3Only"
           ],
@@ -564,9 +546,9 @@
         },
         {
           "description": "Desktop Telegram client with good customization and Ghost mode",
-          "desktopId": "com.ayugram.desktop.desktop",
+          "desktopId": null,
           "homepage": "https://github.com/AyuGram/AyuGramDesktop",
-          "icon": "/nix/store/b6jbi8wdlif102klvw4jnss0gcw0v85a-ayugram-desktop-7.2.9/share/icons/hicolor/256x256/apps/com.ayugram.desktop.png",
+          "icon": null,
           "license": [
             "gpl3Only"
           ],
@@ -583,9 +565,9 @@
         },
         {
           "description": "Messaging app",
-          "desktopId": "com.tencent.wechat.desktop",
+          "desktopId": null,
           "homepage": "https://weixin.qq.com/",
-          "icon": "/nix/store/sq9an4f1bsdys5kjb1ifzx0qm04j9045-wechat-uos-4.1.1.7/share/icons/hicolor/256x256/apps/com.tencent.wechat.png",
+          "icon": null,
           "license": [
             "unfree"
           ],
@@ -602,9 +584,9 @@
         },
         {
           "description": "Archive manager for the GNOME desktop environment",
-          "desktopId": "org.gnome.FileRoller.desktop",
+          "desktopId": null,
           "homepage": "https://gitlab.gnome.org/GNOME/file-roller",
-          "icon": "/nix/store/zgrrhink3f3akdka0h10p7h7ac8iy0aq-file-roller-44.7/share/icons/hicolor/scalable/apps/org.gnome.FileRoller.Devel.svg",
+          "icon": null,
           "license": [
             "gpl2Plus"
           ],
@@ -621,9 +603,9 @@
         },
         {
           "description": "Unofficial enhanced version of qBittorrent, a BitTorrent client",
-          "desktopId": "org.qbittorrent.qBittorrent.desktop",
+          "desktopId": null,
           "homepage": "https://github.com/c0re100/qBittorrent-Enhanced-Edition",
-          "icon": "/nix/store/wqinsdz3wd3ady9yxcn42p191bc3zh23-qbittorrent-enhanced-5.2.3.10/share/icons/hicolor/scalable/apps/qbittorrent.svg",
+          "icon": null,
           "license": [
             "unknown"
           ],
@@ -640,9 +622,9 @@
         },
         {
           "description": "Virtual / remote desktop infrastructure for everyone! Open source TeamViewer / Citrix alternative",
-          "desktopId": "rustdesk.desktop",
+          "desktopId": null,
           "homepage": "https://rustdesk.com",
-          "icon": "/nix/store/a23gjvzzrmj8mm6qx6w5rcmrwssgd9qv-rustdesk-1.5.5/share/icons/hicolor/256x256/apps/rustdesk.png",
+          "icon": null,
           "license": [
             "agpl3Only"
           ],
@@ -659,9 +641,9 @@
         },
         {
           "description": "Native MyGo desktop app that inspects what this NixOS flake installs and configures",
-          "desktopId": "overview.desktop",
+          "desktopId": null,
           "homepage": null,
-          "icon": "/nix/store/27gpm53nry7acfs1g9s88i5chk6fm4wa-overview-0.1.0/share/icons/hicolor/scalable/apps/overview.svg",
+          "icon": null,
           "license": [
             "mit"
           ],
@@ -678,9 +660,9 @@
         },
         {
           "description": "Electron shell for the OOPZ voice chat web client",
-          "desktopId": "oopz.desktop",
+          "desktopId": null,
           "homepage": "https://web.oopz.cn/",
-          "icon": "/nix/store/zag8vp792r5rnzlrxf6bc8lbn92czs4v-oopz-2.0.1/share/icons/hicolor/256x256/apps/oopz.png",
+          "icon": null,
           "license": [
             "mit"
           ],
@@ -722,7 +704,7 @@
         },
         {
           "description": "Blazing fast terminal file manager written in Rust, based on async I/O",
-          "desktopId": "yazi.desktop",
+          "desktopId": null,
           "homepage": "https://github.com/sxyazi/yazi",
           "icon": null,
           "license": [
@@ -734,7 +716,6 @@
           "pname": "yazi",
           "position": "pkgs/by-name/ya/yazi/package.nix:100",
           "programs": [
-            "ya",
             "yazi"
           ],
           "section": "shell",
@@ -761,9 +742,9 @@
         },
         {
           "description": "Fast, native, feature-rich terminal emulator pushing modern features",
-          "desktopId": "com.mitchellh.ghostty.desktop",
+          "desktopId": null,
           "homepage": "https://ghostty.org/",
-          "icon": "/nix/store/dhidz31fs8hs0l7ags6414h0yb0gzmx4-ghostty-1.4.0/share/icons/hicolor/256x256/apps/com.mitchellh.ghostty.png",
+          "icon": null,
           "license": [
             "mit"
           ],
@@ -792,9 +773,7 @@
           "pname": "fzf",
           "position": "pkgs/by-name/fz/fzf/package.nix:84",
           "programs": [
-            "fzf",
-            "fzf-share",
-            "fzf-tmux"
+            "fzf"
           ],
           "section": "shell",
           "version": "0.77.0"
@@ -813,9 +792,7 @@
           "pname": "fish",
           "position": "pkgs/by-name/fi/fish/package.nix:388",
           "programs": [
-            "fish",
-            "fish_indent",
-            "fish_key_reader"
+            "fish"
           ],
           "section": "shell",
           "version": "4.10.0"
@@ -834,8 +811,7 @@
           "pname": "atuin",
           "position": "pkgs/by-name/at/atuin/package.nix:81",
           "programs": [
-            "atuin",
-            "atuin-server"
+            "atuin"
           ],
           "section": "shell",
           "version": "18.29.0"
@@ -892,7 +868,6 @@
           "pname": "eza",
           "position": "pkgs/by-name/ez/eza/package.nix:71",
           "programs": [
-            "exa",
             "eza"
           ],
           "section": "shell",
@@ -1006,10 +981,7 @@
           "module": "modules/shell/tools.nix",
           "pname": "libxml2",
           "position": "pkgs/development/libraries/libxml2/common.nix:163",
-          "programs": [
-            "xmlcatalog",
-            "xmllint"
-          ],
+          "programs": [],
           "section": "shell",
           "version": "2.15.4"
         },
@@ -1034,9 +1006,9 @@
         },
         {
           "description": "Monitor of resources",
-          "desktopId": "btop.desktop",
+          "desktopId": null,
           "homepage": "https://github.com/aristocratos/btop",
-          "icon": "/nix/store/gz4ywpajv3aqvq93zylnkydaqf064np8-btop-1.4.8/share/icons/hicolor/scalable/apps/btop.svg",
+          "icon": null,
           "license": [
             "asl20"
           ],
@@ -1161,8 +1133,7 @@
           "pname": "xh",
           "position": "pkgs/by-name/xh/xh/package.nix:74",
           "programs": [
-            "xh",
-            "xhs"
+            "xh"
           ],
           "section": "shell",
           "version": "0.26.3"
@@ -1181,10 +1152,7 @@
           "pname": "zip",
           "position": "pkgs/by-name/zi/zip/package.nix:109",
           "programs": [
-            "zip",
-            "zipcloak",
-            "zipnote",
-            "zipsplit"
+            "zip"
           ],
           "section": "shell",
           "version": "3.0"
@@ -1203,11 +1171,7 @@
           "pname": "unzip",
           "position": "pkgs/by-name/un/unzip/package.nix:185",
           "programs": [
-            "funzip",
-            "unzip",
-            "unzipsfx",
-            "zipgrep",
-            "zipinfo"
+            "unzip"
           ],
           "section": "shell",
           "version": "6.0"
@@ -1265,13 +1229,7 @@
           "pname": "zstd",
           "position": "pkgs/by-name/zs/zstd/package.nix:149",
           "programs": [
-            "pzstd",
-            "unzstd",
-            "zstd",
-            "zstdcat",
-            "zstdgrep",
-            "zstdless",
-            "zstdmt"
+            "zstd"
           ],
           "section": "shell",
           "version": "1.6.0"
@@ -1290,31 +1248,7 @@
           "module": "modules/shell/tools.nix",
           "pname": "xz",
           "position": "pkgs/by-name/xz/xz/package.nix:84",
-          "programs": [
-            "lzcat",
-            "lzcmp",
-            "lzdiff",
-            "lzegrep",
-            "lzfgrep",
-            "lzgrep",
-            "lzless",
-            "lzma",
-            "lzmadec",
-            "lzmainfo",
-            "lzmore",
-            "unlzma",
-            "unxz",
-            "xz",
-            "xzcat",
-            "xzcmp",
-            "xzdec",
-            "xzdiff",
-            "xzegrep",
-            "xzfgrep",
-            "xzgrep",
-            "xzless",
-            "xzmore"
-          ],
+          "programs": [],
           "section": "shell",
           "version": "5.8.4"
         }
@@ -1345,18 +1279,16 @@
         },
         {
           "description": null,
-          "desktopId": "Helix.desktop",
+          "desktopId": null,
           "homepage": null,
-          "icon": "/nix/store/zz3i0dja5a4px36n16jdc83s09s0aqsh-helix-wrapped-25.07.1/share/icons/hicolor/256x256/apps/helix.png",
+          "icon": null,
           "license": [],
           "local": false,
           "mainProgram": null,
           "module": "modules/dev/helix.nix",
           "pname": "helix-wrapped-25.07.1",
           "position": null,
-          "programs": [
-            "hx"
-          ],
+          "programs": [],
           "section": "dev",
           "version": null
         },
@@ -1374,16 +1306,7 @@
           "pname": "git",
           "position": "pkgs/by-name/gi/git/package.nix:662",
           "programs": [
-            "git",
-            "git-credential-netrc",
-            "git-cvsserver",
-            "git-http-backend",
-            "git-jump",
-            "git-receive-pack",
-            "git-shell",
-            "git-upload-archive",
-            "git-upload-pack",
-            "scalar"
+            "git"
           ],
           "section": "dev",
           "version": "2.56.1"
@@ -1459,7 +1382,6 @@
           "pname": "jjui",
           "position": "pkgs/by-name/jj/jjui/package.nix:42",
           "programs": [
-            "genactions",
             "jjui"
           ],
           "section": "dev",
@@ -1467,9 +1389,9 @@
         },
         {
           "description": "Visual diff and merge tool",
-          "desktopId": "org.gnome.Meld.desktop",
+          "desktopId": null,
           "homepage": "https://meld.app/",
-          "icon": "/nix/store/r0gm812c2yi3wr1ri98zq83bb530c6za-meld-3.24.1/share/icons/hicolor/scalable/apps/org.gnome.Meld.svg",
+          "icon": null,
           "license": [
             "gpl2Plus"
           ],
@@ -1505,9 +1427,9 @@
         },
         {
           "description": "Code editor that draws its own UI on the GPU, with tabs, splits, plugins and a Vim mode",
-          "desktopId": "mayoi.desktop",
+          "desktopId": null,
           "homepage": "https://github.com/sorrycc/Mayoi",
-          "icon": "/nix/store/axr2gxk64r4i6qniqmyyl1gs6pr1fv97-mayoi-0.23.12/share/icons/hicolor/256x256/apps/mayoi.png",
+          "icon": null,
           "license": [
             "mit"
           ],
@@ -1537,11 +1459,7 @@
           "pname": "rustc",
           "position": "pkgs/build-support/rust/rustc-wrapper/default.nix:55",
           "programs": [
-            "rust-gdb",
-            "rust-gdbgui",
-            "rust-lldb",
-            "rustc",
-            "rustdoc"
+            "rustc"
           ],
           "section": "dev",
           "version": "1.100.1"
@@ -1581,8 +1499,7 @@
           "pname": "clippy",
           "position": "pkgs/development/compilers/rust/clippy.nix:44",
           "programs": [
-            "cargo-clippy",
-            "clippy-driver"
+            "cargo-clippy"
           ],
           "section": "dev",
           "version": "1.100.1"
@@ -1602,10 +1519,7 @@
           "pname": "rustfmt",
           "position": "pkgs/development/compilers/rust/rustfmt.nix:59",
           "programs": [
-            "cargo-fmt",
-            "git-rustfmt",
-            "rustfmt",
-            "rustfmt-format-diff"
+            "rustfmt"
           ],
           "section": "dev",
           "version": "1.100.1"
@@ -1643,19 +1557,6 @@
           "pname": "rustup",
           "position": "pkgs/development/tools/rust/rustup/default.nix:159",
           "programs": [
-            "cargo",
-            "cargo-clippy",
-            "cargo-fmt",
-            "cargo-miri",
-            "clippy-driver",
-            "rls",
-            "rust-analyzer",
-            "rust-gdb",
-            "rust-gdbgui",
-            "rust-lldb",
-            "rustc",
-            "rustdoc",
-            "rustfmt",
             "rustup"
           ],
           "section": "dev",
@@ -1694,7 +1595,6 @@
           "pname": "mold-unwrapped-wrapper",
           "position": "pkgs/build-support/bintools-wrapper/default.nix:488",
           "programs": [
-            "ld.mold",
             "mold"
           ],
           "section": "dev",
@@ -1847,29 +1747,7 @@
           "pname": "gcc-wrapper",
           "position": "pkgs/build-support/cc-wrapper/default.nix:1058",
           "programs": [
-            "addr2line",
-            "ar",
-            "as",
-            "c++",
-            "c++filt",
-            "cc",
-            "cpp",
-            "dwp",
-            "elfedit",
-            "g++",
-            "gcc",
-            "gprof",
-            "ld",
-            "ld.bfd",
-            "ld.gold",
-            "nm",
-            "objcopy",
-            "objdump",
-            "ranlib",
-            "readelf",
-            "size",
-            "strings",
-            "strip"
+            "gcc"
           ],
           "section": "dev",
           "version": "16.2.0"
@@ -1907,8 +1785,7 @@
           "pname": "go",
           "position": "pkgs/development/compilers/go/generic.nix:195",
           "programs": [
-            "go",
-            "gofmt"
+            "go"
           ],
           "section": "dev",
           "version": "1.27.5"
@@ -1946,18 +1823,7 @@
           "pname": "python3",
           "position": "pkgs/development/interpreters/python/cpython/default.nix:870",
           "programs": [
-            "idle",
-            "idle3",
-            "idle3.14",
-            "pydoc",
-            "pydoc3",
-            "pydoc3.14",
-            "python",
-            "python-config",
-            "python3",
-            "python3-config",
-            "python3.14",
-            "python3.14-config"
+            "python3.14"
           ],
           "section": "dev",
           "version": "3.14.11"
@@ -1976,9 +1842,7 @@
           "pname": "nodejs",
           "position": "pkgs/development/web/nodejs/nodejs.nix:651",
           "programs": [
-            "node",
-            "npm",
-            "npx"
+            "node"
           ],
           "section": "dev",
           "version": "26.15.1"
@@ -1997,10 +1861,7 @@
           "pname": "pnpm",
           "position": "pkgs/development/tools/pnpm/generic-rust.nix:118",
           "programs": [
-            "pn",
-            "pnpm",
-            "pnpx",
-            "pnx"
+            "pnpm"
           ],
           "section": "dev",
           "version": "12.9.0"
@@ -2020,28 +1881,7 @@
           "module": "modules/dev/toolchains.nix",
           "pname": "android-tools",
           "position": "pkgs/tools/misc/android-tools/default.nix:76",
-          "programs": [
-            "adb",
-            "append2simg",
-            "avbtool",
-            "e2fsdroid",
-            "ext2simg",
-            "fastboot",
-            "img2simg",
-            "lpadd",
-            "lpdump",
-            "lpflash",
-            "lpmake",
-            "lpunpack",
-            "make_f2fs",
-            "mkbootimg",
-            "mkdtboimg",
-            "mke2fs.android",
-            "repack_bootimg",
-            "simg2img",
-            "sload_f2fs",
-            "unpack_bootimg"
-          ],
+          "programs": [],
           "section": "dev",
           "version": "37.0.1"
         },
@@ -2058,26 +1898,7 @@
           "module": "modules/dev/toolchains.nix",
           "pname": "binutils-wrapper",
           "position": "pkgs/build-support/bintools-wrapper/default.nix:488",
-          "programs": [
-            "addr2line",
-            "ar",
-            "as",
-            "c++filt",
-            "dwp",
-            "elfedit",
-            "gprof",
-            "ld",
-            "ld.bfd",
-            "ld.gold",
-            "nm",
-            "objcopy",
-            "objdump",
-            "ranlib",
-            "readelf",
-            "size",
-            "strings",
-            "strip"
-          ],
+          "programs": [],
           "section": "dev",
           "version": "2.46.1"
         },
@@ -2094,106 +1915,7 @@
           "module": "modules/dev/toolchains.nix",
           "pname": "llvm",
           "position": "pkgs/development/compilers/llvm/common/llvm/default.nix:644",
-          "programs": [
-            "FileCheck",
-            "UnicodeNameMappingGenerator",
-            "clang-offload-packager",
-            "count",
-            "dsymutil",
-            "llc",
-            "lli",
-            "lli-child-target",
-            "llubi",
-            "llvm-PerfectShuffle",
-            "llvm-addr2line",
-            "llvm-ar",
-            "llvm-as",
-            "llvm-bcanalyzer",
-            "llvm-bitcode-strip",
-            "llvm-c-test",
-            "llvm-cas",
-            "llvm-cat",
-            "llvm-cfi-verify",
-            "llvm-cgdata",
-            "llvm-cov",
-            "llvm-ctxprof-util",
-            "llvm-cvtres",
-            "llvm-cxxdump",
-            "llvm-cxxfilt",
-            "llvm-cxxmap",
-            "llvm-debuginfo-analyzer",
-            "llvm-debuginfod",
-            "llvm-debuginfod-find",
-            "llvm-diff",
-            "llvm-dis",
-            "llvm-dlltool",
-            "llvm-dwarfdump",
-            "llvm-dwarfutil",
-            "llvm-dwp",
-            "llvm-exegesis",
-            "llvm-extract",
-            "llvm-extract-bundle-entry",
-            "llvm-gpu-loader",
-            "llvm-gsymutil",
-            "llvm-ifs",
-            "llvm-install-name-tool",
-            "llvm-ir2vec",
-            "llvm-jitlink",
-            "llvm-jitlink-executor",
-            "llvm-lib",
-            "llvm-libtool-darwin",
-            "llvm-link",
-            "llvm-lipo",
-            "llvm-lto",
-            "llvm-lto2",
-            "llvm-mc",
-            "llvm-mca",
-            "llvm-ml",
-            "llvm-ml64",
-            "llvm-modextract",
-            "llvm-mt",
-            "llvm-nm",
-            "llvm-objcopy",
-            "llvm-objdump",
-            "llvm-offload-binary",
-            "llvm-offload-wrapper",
-            "llvm-opt-report",
-            "llvm-otool",
-            "llvm-pdbutil",
-            "llvm-profdata",
-            "llvm-profgen",
-            "llvm-ranlib",
-            "llvm-rc",
-            "llvm-readelf",
-            "llvm-readobj",
-            "llvm-readtapi",
-            "llvm-reduce",
-            "llvm-remarkutil",
-            "llvm-rtdyld",
-            "llvm-sim",
-            "llvm-size",
-            "llvm-split",
-            "llvm-stress",
-            "llvm-strings",
-            "llvm-strip",
-            "llvm-symbolizer",
-            "llvm-tblgen",
-            "llvm-test-mustache-spec",
-            "llvm-tli-checker",
-            "llvm-undname",
-            "llvm-windres",
-            "llvm-xray",
-            "not",
-            "obj2yaml",
-            "opt",
-            "reduce-chunk-list",
-            "sancov",
-            "sanstats",
-            "split-file",
-            "verify-uselistorder",
-            "yaml-bench",
-            "yaml2obj"
-          ],
+          "programs": [],
           "section": "dev",
           "version": "23.1.7"
         }
@@ -2205,9 +1927,9 @@
       "items": [
         {
           "description": "Agent harness and GUI client for Claude Code, Codex, Antigravity and pi",
-          "desktopId": "alma.desktop",
+          "desktopId": null,
           "homepage": "https://alma.now",
-          "icon": "/nix/store/9v21sw71qxbjzrb3zdn1v8l3q46j8qb0-alma-0.4.3050/share/icons/hicolor/256x256/apps/alma.png",
+          "icon": null,
           "license": [
             "mit"
           ],
@@ -2217,8 +1939,7 @@
           "pname": "alma",
           "position": null,
           "programs": [
-            "alma",
-            "alma-desktop"
+            "alma"
           ],
           "section": "ai",
           "version": "0.4.3050"
@@ -2252,8 +1973,7 @@
           "pname": "agent-memory",
           "position": null,
           "programs": [
-            "agent-memory",
-            "agent-memory-mcp"
+            "agent-memory"
           ],
           "section": "ai",
           "version": "0.1.0"
@@ -2296,9 +2016,9 @@
         },
         {
           "description": "Desktop app for browsing and indexing local coding-agent history",
-          "desktopId": "obelisk.desktop",
+          "desktopId": null,
           "homepage": "https://github.com/tommy0103/obelisk",
-          "icon": "/nix/store/w1kf5al7b4gxikbp1slspzj7qhvw6ahk-obelisk-app-0.2.5/share/icons/hicolor/scalable/apps/obelisk-app.svg",
+          "icon": null,
           "license": [
             "agpl3Only"
           ],
@@ -2334,9 +2054,9 @@
         },
         {
           "description": "Pick the model each AI coding agent on your machine uses",
-          "desktopId": "magpie.desktop",
+          "desktopId": null,
           "homepage": "https://usemagpie.ai/",
-          "icon": "/nix/store/vyvwr0zxvllv8m1fd933hjaaqa1nr749-magpie-0.1.8232/share/icons/hicolor/scalable/apps/magpie.svg",
+          "icon": null,
           "license": [
             "mit"
           ],
@@ -2365,8 +2085,7 @@
           "pname": "blackhole",
           "position": "pkgs/blackhole.nix:84",
           "programs": [
-            "blackhole",
-            "claude"
+            "blackhole"
           ],
           "section": "ai",
           "version": "0-unstable-2026-11-10"
@@ -2385,36 +2104,7 @@
           "pname": "llama-cpp",
           "position": null,
           "programs": [
-            "libggml-cpu-alderlake.so",
-            "libggml-cpu-cannonlake.so",
-            "libggml-cpu-cascadelake.so",
-            "libggml-cpu-cooperlake.so",
-            "libggml-cpu-haswell.so",
-            "libggml-cpu-icelake.so",
-            "libggml-cpu-ivybridge.so",
-            "libggml-cpu-piledriver.so",
-            "libggml-cpu-sandybridge.so",
-            "libggml-cpu-sapphirerapids.so",
-            "libggml-cpu-skylakex.so",
-            "libggml-cpu-sse42.so",
-            "libggml-cpu-x64.so",
-            "libggml-cpu-zen4.so",
-            "libggml-vulkan.so",
-            "llama",
-            "llama-batched-bench",
-            "llama-bench",
-            "llama-cli",
-            "llama-completion",
-            "llama-fit-params",
-            "llama-gguf-split",
-            "llama-imatrix",
-            "llama-mtmd-cli",
-            "llama-perplexity",
-            "llama-quantize",
-            "llama-results",
-            "llama-server",
-            "llama-tokenize",
-            "llama-tts"
+            "llama"
           ],
           "section": "ai",
           "version": "1.0.0"
@@ -2438,9 +2128,9 @@
         },
         {
           "description": "Self-hosted daemon and desktop app for AI coding agents",
-          "desktopId": "paseo-desktop.desktop",
+          "desktopId": null,
           "homepage": "https://github.com/getpaseo/paseo",
-          "icon": "/nix/store/gnd8j7pj2xys3jzf20sy82pdm8xcydla-paseo-0.23.4-nightly.20270101.2/share/icons/hicolor/128x128/apps/Paseo.png",
+          "icon": null,
           "license": [
             "asl20"
           ],
@@ -2450,9 +2140,7 @@
           "pname": "paseo",
           "position": "pkgs/paseo.nix:63",
           "programs": [
-            "paseo",
-            "paseo-desktop",
-            "paseo-server"
+            "paseo"
           ],
           "section": "ai",
           "version": "0.23.4-nightly.20270101.2"
@@ -2478,9 +2166,9 @@
         },
         {
           "description": "Desktop environment for managing multiple autonomous agents across independent projects",
-          "desktopId": "antigravity-hub.desktop",
+          "desktopId": null,
           "homepage": "https://antigravity.google",
-          "icon": "/nix/store/l9mkpy114jc54gwj0k4aj98p3183mzf9-antigravity-hub-2.43.1/share/icons/hicolor/512x512/apps/antigravity.png",
+          "icon": null,
           "license": [
             "unfree"
           ],
@@ -2497,9 +2185,9 @@
         },
         {
           "description": "Native terminal for coding agents, whose sessions outlive the window",
-          "desktopId": "kero.desktop",
+          "desktopId": null,
           "homepage": "https://github.com/egoist/kero",
-          "icon": "/nix/store/qi9kxgw48g996njibi13068lm2maa1j8-kero-2.1.36/share/icons/hicolor/256x256/apps/kero.png",
+          "icon": null,
           "license": [
             "mit"
           ],
@@ -2522,9 +2210,9 @@
       "items": [
         {
           "description": "Open Source gaming platform for GNU/Linux",
-          "desktopId": "net.lutris.Lutris.desktop",
+          "desktopId": null,
           "homepage": "https://lutris.net",
-          "icon": "/nix/store/91pcph73pq2qd13pk0milphjd05kqx6a-lutris-0.5.23/share/icons/hicolor/scalable/apps/net.lutris.Lutris.svg",
+          "icon": null,
           "license": [
             "gpl3Plus"
           ],
@@ -2541,9 +2229,9 @@
         },
         {
           "description": "Prism Launcher fork aimed to provide a free way to play Minecraft",
-          "desktopId": "org.freesmlauncher.FreesmLauncher.desktop",
+          "desktopId": null,
           "homepage": "https://freesmlauncher.org/",
-          "icon": "/nix/store/n33fzrg48xv6ai0g3njyrc23i5q10zg1-freesmlauncher-8dc1f10/share/icons/hicolor/256x256/apps/org.freesmlauncher.FreesmLauncher.png",
+          "icon": null,
           "license": [
             "gpl3Only"
           ],
@@ -2562,7 +2250,7 @@
           "description": "Vulkan and OpenGL overlay for monitoring FPS, temperatures, CPU/GPU load and more",
           "desktopId": null,
           "homepage": "https://github.com/flightlessmango/MangoHud",
-          "icon": "/nix/store/ak2lyccn03carmkbilc1g7xippckcmph-mangohud-0.8.4/share/icons/hicolor/scalable/apps/io.github.flightlessmango.mangohud.svg",
+          "icon": null,
           "license": [
             "mit"
           ],
@@ -2572,10 +2260,7 @@
           "pname": "mangohud",
           "position": "pkgs/by-name/ma/mangohud/package.nix:241",
           "programs": [
-            "mangoapp",
-            "mangohud",
-            "mangohudctl",
-            "mangoplot"
+            "mangohud"
           ],
           "section": "gaming",
           "version": "0.8.4"
@@ -2613,39 +2298,16 @@
           "pname": "wine-wow64-staging",
           "position": "pkgs/applications/emulators/wine/base.nix:393",
           "programs": [
-            "function_grep.pl",
-            "msidb",
-            "msiexec",
-            "notepad",
-            "regedit",
-            "regsvr32",
-            "widl",
-            "wine",
-            "wineboot",
-            "winebuild",
-            "winecfg",
-            "wineconsole",
-            "winecpp",
-            "winedbg",
-            "winedump",
-            "winefile",
-            "wineg++",
-            "winegcc",
-            "winemaker",
-            "winemine",
-            "winepath",
-            "wineserver",
-            "wmc",
-            "wrc"
+            "wine"
           ],
           "section": "gaming",
           "version": "11.23"
         },
         {
           "description": "Script to install DLLs needed to work around problems in Wine",
-          "desktopId": "winetricks.desktop",
+          "desktopId": null,
           "homepage": "https://github.com/Winetricks/winetricks",
-          "icon": "/nix/store/11sncaxi7bq8aniw20jb1cjdy4xh7542-winetricks-20260125/share/icons/hicolor/scalable/apps/winetricks.svg",
+          "icon": null,
           "license": [
             "lgpl21"
           ],
@@ -2673,11 +2335,7 @@
           "module": "modules/gaming/tools.nix",
           "pname": "vulkan-tools",
           "position": "pkgs/by-name/vu/vulkan-tools/package.nix:121",
-          "programs": [
-            "vkcube",
-            "vkcubepp",
-            "vulkaninfo"
-          ],
+          "programs": [],
           "section": "gaming",
           "version": "1.4.363.0"
         },
@@ -2694,318 +2352,7 @@
           "module": "modules/gaming/tools.nix",
           "pname": "mesa-demos",
           "position": "pkgs/by-name/me/mesa-demos/package.nix:70",
-          "programs": [
-            "arbfplight",
-            "arbfslight",
-            "arbocclude",
-            "arbocclude2",
-            "array",
-            "bezier",
-            "bitmap",
-            "blinking-teapot",
-            "bounce",
-            "brick",
-            "bump",
-            "clear-color",
-            "clear-fbo",
-            "clear-fbo-scissor",
-            "clear-fbo-tex",
-            "clear-random",
-            "clear-repeat",
-            "clear-scissor",
-            "clear-undefined",
-            "clearspd",
-            "convolutions",
-            "copypix",
-            "createwin",
-            "cubemap",
-            "cuberender",
-            "deriv",
-            "dinoshade",
-            "dissolve",
-            "dlist-begin-call-end",
-            "dlist-dangling",
-            "dlist-degenerate",
-            "dlist-edgeflag",
-            "dlist-edgeflag-dangling",
-            "dlist-flat-tri",
-            "dlist-mat-tri",
-            "dlist-recursive-call",
-            "dlist-tri-flat-tri",
-            "dlist-tri-mat-tri",
-            "draw2arrays",
-            "drawarrays",
-            "drawelements",
-            "drawelements-large",
-            "drawpix",
-            "drawrange",
-            "eglgears_wayland",
-            "eglgears_x11",
-            "eglinfo",
-            "eglkms",
-            "egltri_wayland",
-            "egltri_x11",
-            "engine",
-            "es2_info",
-            "es2gears_wayland",
-            "es2gears_x11",
-            "es2tri",
-            "fbo_firecube",
-            "fbotexture",
-            "fire",
-            "flat-clip",
-            "fogcoord",
-            "fplight",
-            "fragcoord",
-            "fs-tri",
-            "fslight",
-            "fsraytrace",
-            "gamma",
-            "gearbox",
-            "gears",
-            "geartrain",
-            "geom-outlining-130",
-            "geom-outlining-150",
-            "geom-sprites",
-            "geom-stipple-lines",
-            "geom-wide-lines",
-            "glinfo",
-            "gloss",
-            "glsync",
-            "gltestperf",
-            "glthreads",
-            "glxcontexts",
-            "glxdemo",
-            "glxgears",
-            "glxgears_fbconfig",
-            "glxgears_pixmap",
-            "glxheads",
-            "glxinfo",
-            "glxpbdemo",
-            "glxpixmap",
-            "glxsnoop",
-            "glxswapcontrol",
-            "gsraytrace",
-            "identity",
-            "ipers",
-            "isosurf",
-            "line",
-            "line-clip",
-            "line-cull",
-            "line-flat",
-            "line-smooth",
-            "line-stipple-wide",
-            "line-userclip",
-            "line-userclip-clip",
-            "line-userclip-nop",
-            "line-userclip-nop-clip",
-            "line-wide",
-            "line-xor",
-            "lineloop",
-            "lineloop-clip",
-            "lineloop-elts",
-            "linestrip",
-            "linestrip-clip",
-            "linestrip-flat-stipple",
-            "linestrip-stipple",
-            "linestrip-stipple-wide",
-            "linktest",
-            "lodbias",
-            "long-fixed-func",
-            "mandelbrot",
-            "manywin",
-            "morph3d",
-            "multiarb",
-            "multictx",
-            "multinoise",
-            "multitex",
-            "noise",
-            "noise2",
-            "offset",
-            "overlay",
-            "paltex",
-            "pbdemo",
-            "pbinfo",
-            "peglgears",
-            "pgon-mode",
-            "pixeltest",
-            "point",
-            "point-clip",
-            "point-param",
-            "point-sprite",
-            "point-wide",
-            "point-wide-smooth",
-            "pointblast",
-            "pointcoord",
-            "points",
-            "poly",
-            "poly-flat",
-            "poly-flat-clip",
-            "poly-flat-unfilled-clip",
-            "poly-unfilled",
-            "projtex",
-            "quad",
-            "quad-clip",
-            "quad-clip-all-vertices",
-            "quad-clip-nearplane",
-            "quad-degenerate",
-            "quad-flat",
-            "quad-offset-factor",
-            "quad-offset-unfilled",
-            "quad-offset-units",
-            "quad-tex-2d",
-            "quad-tex-3d",
-            "quad-tex-alpha",
-            "quad-tex-pbo",
-            "quad-tex-sub",
-            "quad-unfilled",
-            "quad-unfilled-clip",
-            "quad-unfilled-stipple",
-            "quads",
-            "quadstrip",
-            "quadstrip-clip",
-            "quadstrip-cont",
-            "quadstrip-flat",
-            "ray",
-            "readpix",
-            "readpixels",
-            "reflect",
-            "renormal",
-            "samplers",
-            "samplers_array",
-            "shadow_sampler",
-            "shadowtex",
-            "shape",
-            "sharedtex",
-            "sharedtex_mt",
-            "shtest",
-            "simplex-noise",
-            "singlebuffer",
-            "skinning",
-            "spectex",
-            "spriteblast",
-            "stex3d",
-            "sub-tex",
-            "teapot",
-            "terrain",
-            "tessdemo",
-            "tex-quads",
-            "texaaline",
-            "texcyl",
-            "texdemo1",
-            "texenv",
-            "texture_from_pixmap",
-            "textures",
-            "toyball",
-            "tri",
-            "tri-2101010",
-            "tri-2101010-dlist",
-            "tri-alpha",
-            "tri-alpha-tex",
-            "tri-array-interleaved",
-            "tri-blend",
-            "tri-blend-color",
-            "tri-blend-max",
-            "tri-blend-min",
-            "tri-blend-revsub",
-            "tri-blend-sub",
-            "tri-clear",
-            "tri-clip",
-            "tri-cull",
-            "tri-cull-both",
-            "tri-dlist",
-            "tri-edgeflag",
-            "tri-edgeflag-array",
-            "tri-edgeflag-pv",
-            "tri-fbo",
-            "tri-fbo-tex",
-            "tri-fbo-tex-mip",
-            "tri-flat",
-            "tri-flat-clip",
-            "tri-fog",
-            "tri-fp",
-            "tri-fp-const-imm",
-            "tri-lit",
-            "tri-lit-material",
-            "tri-logicop-none",
-            "tri-logicop-xor",
-            "tri-mask-tri",
-            "tri-multitex-vbo",
-            "tri-orig",
-            "tri-point-line-clipped",
-            "tri-query",
-            "tri-repeat",
-            "tri-rotate",
-            "tri-scissor-tri",
-            "tri-square",
-            "tri-stencil",
-            "tri-stipple",
-            "tri-tex",
-            "tri-tex-1d",
-            "tri-tex-3d",
-            "tri-tex-stipple",
-            "tri-tri",
-            "tri-unfilled",
-            "tri-unfilled-clip",
-            "tri-unfilled-edgeflag",
-            "tri-unfilled-fog",
-            "tri-unfilled-point",
-            "tri-unfilled-smooth",
-            "tri-unfilled-tri",
-            "tri-unfilled-tri-lit",
-            "tri-unfilled-userclip",
-            "tri-unfilled-userclip-stip",
-            "tri-userclip",
-            "tri-viewport",
-            "tri-z",
-            "tri-z-9",
-            "tri-z-clip",
-            "tri-z-eq",
-            "trifan",
-            "trifan-flat",
-            "trifan-flat-clip",
-            "trifan-flat-unfilled-clip",
-            "trifan-unfilled",
-            "trirast",
-            "trispd",
-            "tristrip",
-            "tristrip-clip",
-            "tristrip-flat",
-            "tunnel",
-            "tunnel2",
-            "twoside",
-            "vao_demo",
-            "vbo-drawarrays",
-            "vbo-drawarrays-2101010",
-            "vbo-drawelements",
-            "vbo-drawrange",
-            "vbo-noninterleaved",
-            "vbo-tri",
-            "vert-or-frag-only",
-            "vert-tex",
-            "vkgears",
-            "vp-array",
-            "vp-array-hf",
-            "vp-array-int",
-            "vp-clip",
-            "vp-line-clip",
-            "vp-tri",
-            "vp-tri-cb",
-            "vp-tri-cb-pos",
-            "vp-tri-cb-tex",
-            "vp-tri-imm",
-            "vp-tri-invariant",
-            "vp-tri-swap",
-            "vp-tri-tex",
-            "vp-unfilled",
-            "vsraytrace",
-            "wincopy",
-            "winpos",
-            "xeglgears",
-            "xeglthreads",
-            "xfont",
-            "xrotfontdemo"
-          ],
+          "programs": [],
           "section": "gaming",
           "version": "9.0.0"
         }
@@ -3017,9 +2364,9 @@
       "items": [
         {
           "description": "General-purpose media player, fork of MPlayer and mplayer2",
-          "desktopId": "mpv.desktop",
+          "desktopId": null,
           "homepage": "https://mpv.io",
-          "icon": "/nix/store/nca5lax1gpza3m6nya12k7i809yzwx4a-mpv-with-scripts-0.42.0/share/icons/hicolor/scalable/apps/mpv.svg",
+          "icon": null,
           "license": [
             "gpl2Plus",
             "lgpl21Plus"
@@ -3030,18 +2377,16 @@
           "pname": "mpv-with-scripts",
           "position": "pkgs/by-name/mp/mpv/package.nix:177",
           "programs": [
-            "mpv",
-            "mpv_identify.sh",
-            "umpv"
+            "mpv"
           ],
           "section": "media",
           "version": "0.42.0"
         },
         {
           "description": "Open source video player built with Qt/QML and libmpv",
-          "desktopId": "org.kde.haruna.desktop",
+          "desktopId": null,
           "homepage": "https://invent.kde.org/multimedia/haruna",
-          "icon": "/nix/store/p8ly85ypnm1kir7bwfl4ffjdiys7fiwn-haruna-1.9.0/share/icons/hicolor/256x256/apps/haruna.png",
+          "icon": null,
           "license": [
             "bsd3",
             "cc-by-40",
@@ -3083,9 +2428,9 @@
         },
         {
           "description": "Free and open source software for video recording and live streaming",
-          "desktopId": "com.obsproject.Studio.desktop",
+          "desktopId": null,
           "homepage": "https://obsproject.com",
-          "icon": "/nix/store/fxbqb1axqxnglj4zvhddw3lsh769xxlm-obs-studio-33.0.3/share/icons/hicolor/256x256/apps/com.obsproject.Studio.png",
+          "icon": null,
           "license": [
             "gpl2Plus",
             "fraunhofer-fdk"
@@ -3096,18 +2441,16 @@
           "pname": "obs-studio",
           "position": "pkgs/by-name/ob/obs-studio/package.nix:366",
           "programs": [
-            "obs",
-            "obs-ffmpeg-mux",
-            "obs-nvenc-test"
+            "obs"
           ],
           "section": "media",
           "version": "33.0.3"
         },
         {
           "description": "Native music player for your own files and the streaming accounts you sign in to",
-          "desktopId": "mygo-music.desktop",
+          "desktopId": null,
           "homepage": "https://github.com/egoist/mygo-music",
-          "icon": "/nix/store/2ahanyvc54wdsvmggrdg9ia47gqilv5x-mygo-music-0.1.27/share/icons/hicolor/256x256/apps/mygo-music.png",
+          "icon": null,
           "license": [
             "agpl3Only"
           ],
@@ -3139,9 +2482,7 @@
           "pname": "ffmpeg",
           "position": "pkgs/development/libraries/ffmpeg/generic.nix:1095",
           "programs": [
-            "ffmpeg",
-            "ffplay",
-            "ffprobe"
+            "ffmpeg"
           ],
           "section": "media",
           "version": "9.1"
@@ -3160,19 +2501,7 @@
           "pname": "imagemagick",
           "position": "pkgs/by-name/im/imagemagick/package.nix:193",
           "programs": [
-            "animate",
-            "compare",
-            "composite",
-            "conjure",
-            "convert",
-            "display",
-            "identify",
-            "import",
-            "magick",
-            "magick-script",
-            "mogrify",
-            "montage",
-            "stream"
+            "magick"
           ],
           "section": "media",
           "version": "7.1.2-38"
@@ -3214,19 +2543,16 @@
           "pname": "bind",
           "position": "pkgs/by-name/bi/bind/package.nix:160",
           "programs": [
-            "delv",
-            "dig",
-            "nslookup",
-            "nsupdate"
+            "dig"
           ],
           "section": "network",
           "version": "9.20.32"
         },
         {
           "description": "Run Radmin VPN on Linux via Wine",
-          "desktopId": "radmin-vpn.desktop",
+          "desktopId": null,
           "homepage": "https://github.com/baptisterajaut/radmin-vpn-linux",
-          "icon": "/nix/store/a8zysnv5myyz4idz8mfis2gfvkcr8x8j-radmin-vpn-linux-1.1.3/share/icons/hicolor/256x256/apps/radmin-vpn.png",
+          "icon": null,
           "license": [
             "gpl3Only"
           ],
@@ -3255,7 +2581,6 @@
           "pname": "sing-box",
           "position": "pkgs/sing-box.nix:216",
           "programs": [
-            "libcronet.so",
             "sing-box"
           ],
           "section": "network",
@@ -3281,15 +2606,7 @@
           "pname": "man-db",
           "position": "pkgs/by-name/ma/man-db/package.nix:149",
           "programs": [
-            "accessdb",
-            "apropos",
-            "catman",
-            "lexgrog",
-            "man",
-            "man-recode",
-            "mandb",
-            "manpath",
-            "whatis"
+            "man"
           ],
           "section": "core",
           "version": "2.13.3"

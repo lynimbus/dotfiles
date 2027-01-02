@@ -17,6 +17,7 @@ build:
 
 update:
     scripts/update-flake.sh
+    scripts/snapshot-overview.sh
 
 # Update flake inputs, bump rolling packages, refresh the overview snapshot,
 # and run all flake checks in sequence.
@@ -33,6 +34,7 @@ update-all:
 #   just bump sing-box mygo   # just those
 bump *pkgs:
     scripts/bump-packages.sh {{pkgs}}
+    scripts/snapshot-overview.sh
 
 # Format all Nix files with nixfmt-tree.
 fmt:
@@ -58,8 +60,8 @@ verify:
     just check
 
 # Refresh the embedded fallback snapshot shipped inside the overview desktop app.
-# Write to a temp file first so nix eval (which builds overview to inspect its
-# outPath) never reads a half-truncated snapshot.json.
+# Evaluates purely (includeIcons = false) without building packages, and writes
+# to a temp file first so snapshot.json is replaced atomically.
 snapshot:
     scripts/snapshot-overview.sh
 

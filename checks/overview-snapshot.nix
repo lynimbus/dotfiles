@@ -6,37 +6,12 @@
 }:
 
 let
-  stripStoreFields =
-    data:
-    data
-    // {
-      sections = map (
-        section:
-        section
-        // {
-          items = map (
-            item:
-            item
-            // {
-              icon = null;
-              desktopId = null;
-              programs = null;
-            }
-          ) (section.items or [ ]);
-        }
-      ) (data.sections or [ ]);
-    };
+  expected = import (self + "/pkgs/overview/mk-data.nix") {
+    inherit self inputs;
+    includeIcons = false;
+  };
 
-  expected = stripStoreFields (
-    import (self + "/pkgs/overview/mk-data.nix") {
-      inherit self inputs;
-      includeIcons = false;
-    }
-  );
-
-  actual = stripStoreFields (
-    builtins.fromJSON (builtins.readFile (self + "/pkgs/overview/snapshot.json"))
-  );
+  actual = builtins.fromJSON (builtins.readFile (self + "/pkgs/overview/snapshot.json"));
 
   allKeys = lib.unique (builtins.attrNames expected ++ builtins.attrNames actual);
 
