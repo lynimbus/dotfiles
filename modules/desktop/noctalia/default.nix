@@ -85,17 +85,9 @@
         ];
       };
 
-      xdg.dataFile =
-        liveFiles {
-          from = "desktop/noctalia/plugins";
-          into = "noctalia/plugins";
-          files = [
-            "m3-expressive"
-          ];
-        }
-        // {
-          "noctalia/wallpapers".source = ./wallpapers;
-        };
+      xdg.dataFile = {
+        "noctalia/wallpapers".source = ./wallpapers;
+      };
 
       # Seed writable mpvpaper plugin state on first activation so dynamic video
       # wallpapers and 10-minute slideshow rotation start automatically without
