@@ -1,12 +1,12 @@
 {
   lib,
   stdenv,
+  callPackage,
   appimageTools,
   autoPatchelfHook,
   bash,
   coreutils,
   curl,
-  fetchurl,
   findutils,
   gawk,
   glibc,
@@ -26,18 +26,15 @@
   wineWow64Packages,
   winetricks,
   zenity,
-  version ? "1.1.3",
-  hash ? "sha256-lNW6UBK7zv3Y1hRzkdJjq/UDZhm0T1Lo54t7AsCVdVw=",
 }:
 
 let
   pname = "radmin-vpn-linux";
   wine = wineWow64Packages.stagingFull;
-
-  src = fetchurl {
-    url = "https://github.com/baptisterajaut/radmin-vpn-linux/releases/download/v${version}/RadminVPN-Linux-x86_64.AppImage";
-    inherit hash;
-  };
+  # Source and version are managed by nvfetcher (pkgs/nvfetcher.toml ->
+  # pkgs/_sources/generated.nix).
+  source = (callPackage ./_sources/generated.nix { }).radmin-vpn-linux;
+  inherit (source) version src;
 
   appimageContents = appimageTools.extract { inherit pname version src; };
 
@@ -138,10 +135,8 @@ stdenv.mkDerivation {
     runHook postInstallCheck
   '';
 
-  passthru.bump = [
-    "--use-github-releases"
-    "--build"
-  ];
+  # Managed by nvfetcher (pkgs/nvfetcher.toml), not nix-update.
+  passthru.bump = null;
 
   meta = {
     description = "Run Radmin VPN on Linux via Wine";
