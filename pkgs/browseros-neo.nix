@@ -1,18 +1,21 @@
 {
   lib,
   appimageTools,
-  fetchurl,
+  callPackage,
 }:
 
 let
   pname = "browseros-neo";
-  version = "0.52.1.1";
-  releaseTag = "browserclaw/v0.52.0";
-
-  src = fetchurl {
-    url = "https://github.com/browseros-ai/BrowserOS/releases/download/${releaseTag}/BrowserOS_neo_v${version}_x64.AppImage";
-    hash = "sha256-xiwFDB/Wdih7EbIDKUqwXI7mrYrvojaarb2gs34aE3k=";
-  };
+  source = (callPackage ./_sources/generated.nix { }).browseros-neo;
+  # nvfetcher encodes "<releaseTag>/<assetFilename>" as version because the
+  # browserclaw/* tag can differ from the BrowserOS_neo_v*_x64.AppImage version.
+  versionMatch = builtins.match ".*/BrowserOS_neo_v([^_]+)_x64\\.AppImage$" source.version;
+  version =
+    if versionMatch != null then
+      builtins.head versionMatch
+    else
+      throw "browseros-neo: unexpected nvfetcher version '${source.version}'";
+  inherit (source) src;
 
   appimageContents = appimageTools.extract { inherit pname version src; };
 in
@@ -26,8 +29,7 @@ appimageTools.wrapType2 {
       --replace-quiet 'Exec=AppRun' "Exec=$out/bin/${pname}"
   '';
 
-  # Upstream publishes the asset under a release tag (`browserclaw/v0.52.0`)
-  # that differs from the app version (`0.52.1.1`), so nix-update cannot track it.
+  # Managed by nvfetcher (pkgs/nvfetcher.toml), not nix-update.
   passthru.bump = null;
 
   meta = {
