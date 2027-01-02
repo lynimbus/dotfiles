@@ -1,7 +1,7 @@
 {
   lib,
   stdenvNoCC,
-  fetchurl,
+  callPackage,
   autoPatchelfHook,
   coreutils,
   glibc,
@@ -10,31 +10,28 @@
   versionCheckHook,
   # sing-box's unstable channel is upstream's GitHub prereleases (alpha/beta/rc
   # tags), and every tag carries prebuilt tarballs for each platform; this takes
-  # the linux-amd64 one. Version and hashes are literals in this file, and
-  # `just bump sing-box` (nix-update) rewrites them through the
-  # legacyPackages attribute path. The channel is pinned to unstable by this
-  # file's passthru.bump: --version=unstable lets prereleases past nix-update's
-  # stable preference, and --version-regex keeps stable tags out so a bump
-  # cannot drift to the stable channel (keeping v? inside the capture group so
-  # nix-update's replace_version strips it without setting new_version.rev on a
-  # fetchurl src). Those tags cover quic/dhcp/wireguard/clash_api/tailscale/
-  # naive, more than nixpkgs or a source build of the flake offers. Note that
-  # upstream's plain linux-amd64 build is dynamically linked PIE (its interpreter
-  # points at /lib64/ld-linux) even though CGO is off, so it cannot run in the
-  # sandbox: autoPatchelf replaces the interpreter, and appendRunpaths gives
-  # every ELF library the glibc rpath, because the naive outbound dlopens the
-  # bundled libcronet.so by the absolute path it finds (its NEEDED list also
-  # holds libm and other glibc parts). The musl variant is fully static but has
-  # no libcronet.so, which drops the naive outbound, so it is not used.
+  # the linux-amd64 one. Source and version are managed by nvfetcher
+  # (pkgs/nvfetcher.toml -> pkgs/_sources/generated.nix), which tracks only
+  # alpha/beta/rc tags so bumps cannot drift to the stable channel. Those tags
+  # cover quic/dhcp/wireguard/clash_api/tailscale/naive, more than nixpkgs or a
+  # source build of the flake offers. Note that upstream's plain linux-amd64
+  # build is dynamically linked PIE (its interpreter points at /lib64/ld-linux)
+  # even though CGO is off, so it cannot run in the sandbox: autoPatchelf
+  # replaces the interpreter, and appendRunpaths gives every ELF library the
+  # glibc rpath, because the naive outbound dlopens the bundled libcronet.so by
+  # the absolute path it finds (its NEEDED list also holds libm and other glibc
+  # parts). The musl variant is fully static but has no libcronet.so, which
+  # drops the naive outbound, so it is not used.
   #
   # patchelf 0.15.2's --set-rpath corrupts this ~79MB Go PIE binary (leaving it
   # segfaulting with no output); nixpkgs provides 0.19.x as patchelfUnstable,
   # put first on PATH in preFixup ahead of shrink-rpath and autoPatchelfHook.
-  version ? "1.15.0-beta.8",
-  hash ? "sha256-VlyE5Ewkrz5PbIxs+M90fgNboVsemQSAQuJFVqPifrc=",
 }:
 
 let
+  source = (callPackage ./_sources/generated.nix { }).sing-box;
+  inherit (source) version src;
+
   mkServiceUnit =
     { stateDirectory, execStart }:
     ''
@@ -74,12 +71,7 @@ let
 in
 stdenvNoCC.mkDerivation {
   pname = "sing-box";
-  inherit version;
-
-  src = fetchurl {
-    url = "https://github.com/SagerNet/sing-box/releases/download/v${version}/sing-box-${version}-linux-amd64.tar.gz";
-    inherit hash;
-  };
+  inherit version src;
 
   sourceRoot = "sing-box-${version}-linux-amd64";
 
@@ -217,15 +209,8 @@ stdenvNoCC.mkDerivation {
     fi
   '';
 
-  passthru.bump = [
-    # The unstable channel is upstream's prerelease tags: --version=unstable
-    # lets them past nix-update's stable preference and the regex keeps stable
-    # tags out, so a bump cannot drift channels. --build reruns versionCheckHook
-    # and the naive smoke check here rather than at switch time.
-    "--version=unstable"
-    "--version-regex=(v?\\d+\\.\\d+\\.\\d+-(?:alpha|beta|rc)\\.\\d+)"
-    "--build"
-  ];
+  # Managed by nvfetcher (pkgs/nvfetcher.toml), not nix-update.
+  passthru.bump = null;
 
   meta = {
     description = "Universal proxy platform (upstream unstable prerelease binaries)";

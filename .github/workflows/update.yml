@@ -62,7 +62,8 @@ jobs:
 
           bump_log="/tmp/bump-packages.log"
           set +e
-          nix shell nixpkgs#nix-update --command scripts/bump-packages.sh 2>&1 | tee "$bump_log"
+          nix shell nixpkgs#nvfetcher nixpkgs#nix-update nixpkgs#jq nixpkgs#curl \
+            --command scripts/bump-packages.sh 2>&1 | tee "$bump_log"
           rc=${PIPESTATUS[0]}
           set -e
 
@@ -75,7 +76,7 @@ jobs:
               exit "$rc"
             fi
             failed_packages="${failed_line#\[bump\] failed: }"
-            # Restore any half-updated package file so no partial rewrite enters the PR.
+            # Defensive restore for any nix-update package that reported an unrolled write.
             while IFS= read -r pkg; do
               [ -n "$pkg" ] || continue
               if [ -f "pkgs/${pkg}.nix" ]; then
@@ -116,103 +117,94 @@ jobs:
 
           echo "has_changes=true" >> "$GITHUB_OUTPUT"
 
-          python3 - <<'PY' > /tmp/pr-body.md
-          import json
-          import os
-          import re
-          import subprocess
-          from pathlib import Path
+          {
+            printf 'Automated update (scope: `%s`).\n\n' "${UPDATE_SCOPE:-all}"
 
-          scope = os.environ.get("UPDATE_SCOPE", "all")
-          failed_raw = os.environ.get("FAILED_PACKAGES", "").strip()
-          failed_pkgs = failed_raw.split() if failed_raw else []
+            # 1. Changed flake inputs
+            flake_changes="$(jq -rn \
+              --argjson old "$(git show HEAD:flake.lock)" \
+              --slurpfile new flake.lock '
+              ($new[0]) as $nl |
+              ($old.nodes) as $on |
+              ($nl.nodes) as $nn |
+              ($nn[$nl.root // "root"].inputs // {}) |
+              to_entries | sort_by(.key)[] |
+              select(.value | type == "string") |
+              (.key) as $name |
+              ($on[.value].locked.rev // null) as $orev |
+              ($nn[.value].locked.rev // null) as $nrev |
+              select($orev != $nrev) |
+              "- `\($name)`: `\((($orev // "none")[:7]))` -> `\((($nrev // "none")[:7]))`"
+            ')"
+            if [ -n "$flake_changes" ]; then
+              printf '### Changed flake inputs\n%s\n\n' "$flake_changes"
+            fi
 
-          def git_show(ref_path: str) -> str:
-              return subprocess.check_output(["git", "show", ref_path], text=True)
+            # 2. Bumped nvfetcher packages (pkgs/_sources/generated.json)
+            nv_changes=""
+            if [ -f pkgs/_sources/generated.json ]; then
+              old_nv="$(git show HEAD:pkgs/_sources/generated.json 2>/dev/null || printf '{}')"
+              nv_changes="$(jq -rn \
+                --argjson old "$old_nv" \
+                --slurpfile new pkgs/_sources/generated.json '
+                def fmt_ver($entry):
+                  if $entry == null then "none"
+                  elif ($entry.date // null) != null then "\($entry.date) (\(($entry.version // "unknown")[:7]))"
+                  elif (($entry.version // "") | test("/BrowserOS_neo_v[^_]+_x64\\.AppImage$")) then
+                    ($entry.version | capture("/BrowserOS_neo_v(?<v>[^_]+)_x64\\.AppImage$").v)
+                  else ($entry.version // "unknown")
+                  end;
+                ($new[0]) as $nn |
+                (($old | keys) + ($nn | keys) | unique | sort)[] |
+                . as $k |
+                ($old[$k] // null) as $ov |
+                ($nn[$k] // null) as $nv |
+                select($ov != $nv) |
+                "- `\($k)` (nvfetcher): `\(fmt_ver($ov))` -> `\(fmt_ver($nv))`"
+              ')"
+            fi
 
-          # 1. Changed flake inputs
-          flake_changes = []
-          old_lock = json.loads(git_show("HEAD:flake.lock"))
-          new_lock = json.loads(Path("flake.lock").read_text())
-          old_nodes = old_lock.get("nodes", {})
-          new_nodes = new_lock.get("nodes", {})
-          root_inputs = new_nodes.get(new_lock.get("root", "root"), {}).get("inputs", {})
-          for name, target in sorted(root_inputs.items()):
-              node_id = target if isinstance(target, str) else None
-              if not node_id:
-                  continue
-              old_rev = (old_nodes.get(node_id, {}).get("locked") or {}).get("rev")
-              new_rev = (new_nodes.get(node_id, {}).get("locked") or {}).get("rev")
-              if old_rev != new_rev:
-                  old_s = (old_rev or "none")[:7]
-                  new_s = (new_rev or "none")[:7]
-                  flake_changes.append(f"- `{name}`: `{old_s}` -> `{new_s}`")
+            # 3. Bumped nix-update packages (pkgs/*.nix)
+            nu_changes=""
+            while IFS= read -r rel; do
+              [ -n "$rel" ] || continue
+              pkg_name="$(basename "$rel" .nix)"
+              old_text="$(git show "HEAD:$rel" 2>/dev/null || true)"
+              new_text="$(cat "$rel" 2>/dev/null || true)"
+              old_v="$(printf '%s\n' "$old_text" | sed -nE 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' | head -n1)"
+              new_v="$(printf '%s\n' "$new_text" | sed -nE 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' | head -n1)"
+              old_v="${old_v:-unknown}"
+              new_v="${new_v:-unknown}"
+              if [ "$old_v" != "$new_v" ]; then
+                nu_changes="${nu_changes}- \`${pkg_name}\` (nix-update): \`${old_v}\` -> \`${new_v}\`"$'\n'
+              else
+                nu_changes="${nu_changes}- \`${pkg_name}\` (nix-update): updated (\`${new_v}\`)"$'\n'
+              fi
+            done < <(git diff --name-only -- 'pkgs/*.nix' | sort)
 
-          # 2. Bumped packages
-          pkg_changes = []
-          changed_files = subprocess.check_output(
-              ["git", "diff", "--name-only", "--", "pkgs/"], text=True
-          ).splitlines()
-          version_re = re.compile(r'^[ \t]*version\s*=\s*"([^"]+)"', re.MULTILINE)
-          for rel in sorted(changed_files):
-              if not rel.endswith(".nix"):
-                  continue
-              pkg_name = Path(rel).stem
-              try:
-                  old_text = git_show(f"HEAD:{rel}")
-              except subprocess.CalledProcessError:
-                  old_text = ""
-              new_text = Path(rel).read_text()
-              old_m = version_re.search(old_text)
-              new_m = version_re.search(new_text)
-              old_v = old_m.group(1) if old_m else "unknown"
-              new_v = new_m.group(1) if new_m else "unknown"
-              if old_v != new_v:
-                  pkg_changes.append(f"- `{pkg_name}`: `{old_v}` -> `{new_v}`")
-              else:
-                  pkg_changes.append(f"- `{pkg_name}`: updated (`{new_v}`)")
+            if [ -n "$nv_changes" ] || [ -n "$nu_changes" ]; then
+              printf '### Bumped packages\n'
+              [ -n "$nv_changes" ] && printf '%s\n' "$nv_changes"
+              [ -n "$nu_changes" ] && printf '%s' "$nu_changes"
+              printf '\n'
+            fi
 
-          snapshot_changed = bool(
-              subprocess.check_output(
-                  ["git", "diff", "--name-only", "--", "pkgs/overview/snapshot.json"],
-                  text=True,
-              ).strip()
-          )
+            # 4. Overview snapshot
+            if [ -n "$(git diff --name-only -- pkgs/overview/snapshot.json)" ]; then
+              printf '### Overview snapshot\n- Refreshed `pkgs/overview/snapshot.json`\n\n'
+            fi
 
-          lines = [
-              f"Automated update (scope: `{scope}`).",
-              "",
-          ]
+            # 5. Failed packages
+            if [ -n "${FAILED_PACKAGES:-}" ]; then
+              printf '### Failed packages\nThe following package(s) failed to bump and were left unchanged:\n'
+              for pkg in ${FAILED_PACKAGES}; do
+                printf -- '- `%s`\n' "$pkg"
+              done
+              printf '\n'
+            fi
 
-          if flake_changes:
-              lines.append("### Changed flake inputs")
-              lines.extend(flake_changes)
-              lines.append("")
-
-          if pkg_changes:
-              lines.append("### Bumped packages")
-              lines.extend(pkg_changes)
-              lines.append("")
-
-          if snapshot_changed:
-              lines.append("### Overview snapshot")
-              lines.append("- Refreshed `pkgs/overview/snapshot.json`")
-              lines.append("")
-
-          if failed_pkgs:
-              lines.append("### Failed packages")
-              lines.append(
-                  "The following package(s) failed to bump and were left unchanged:"
-              )
-              for pkg in failed_pkgs:
-                  lines.append(f"- `{pkg}`")
-              lines.append("")
-
-          lines.append("### Verification")
-          lines.append("- `nix flake check -L` passed")
-
-          print("\n".join(lines))
-          PY
+            printf '### Verification\n- `nix flake check -L` passed\n'
+          } > /tmp/pr-body.md
 
           cat /tmp/pr-body.md >> "$GITHUB_STEP_SUMMARY"
 

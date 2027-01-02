@@ -1,33 +1,26 @@
 {
   lib,
   stdenvNoCC,
-  fetchurl,
+  callPackage,
   autoPatchelfHook,
   versionCheckHook,
-  # The version and the archive hash come from the same release tag;
-  # "just bump antigravity-cli" (nix-update) rewrites these literals together.
-  # nixpkgs carries this package too, but its version trails upstream's latest
-  # release, and overlay.nix replaces the nixpkgs attribute in place.
-  version ? "1.6.7",
-  hash ? "sha256-W5d2FAAcy5RjdTuJBzx4rSo4yx8o9BFRL58XZOjX9Zc=",
+  # Source and version are managed by nvfetcher (pkgs/nvfetcher.toml ->
+  # pkgs/_sources/generated.nix). nixpkgs carries this package too, but its
+  # version trails upstream's latest release, and overlay.nix replaces the
+  # nixpkgs attribute in place.
 }:
 
+let
+  source = (callPackage ./_sources/generated.nix { }).antigravity-cli;
+  inherit (source) version src;
+in
 stdenvNoCC.mkDerivation {
   pname = "antigravity-cli";
-  inherit version;
+  inherit version src;
 
   # Upstream publishes a single dynamically linked glibc ELF per platform, so
   # patchelf is needed to point it at the store. The archive holds one file
   # named antigravity, which upstream's install.sh puts on PATH as agy.
-  #
-  # --build is what bump-packages.sh asks for on a release-asset package: a
-  # fetchurl src carries no rev, so nix-update re-fetches on every run and only
-  # the build proves the new hash and the version check.
-  src = fetchurl {
-    url = "https://github.com/google-antigravity/antigravity-cli/releases/download/${version}/agy_cli_linux_x64.tar.gz";
-    inherit hash;
-  };
-
   sourceRoot = ".";
 
   nativeBuildInputs = [ autoPatchelfHook ];
@@ -44,7 +37,7 @@ stdenvNoCC.mkDerivation {
   doInstallCheck = true;
   nativeInstallCheckInputs = [ versionCheckHook ];
 
-  passthru.bump = [ "--build" ];
+  passthru.bump = null;
 
   meta = {
     description = "Google's terminal agent client for Antigravity";
