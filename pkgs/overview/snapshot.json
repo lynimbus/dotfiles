@@ -88,7 +88,7 @@
     "localCount": 16,
     "nixpkgsFullRev": "11059ad89cac3bcc4be50a035eeceb52e0545eec",
     "nixpkgsRev": "11059ad",
-    "packageCount": 122,
+    "packageCount": 123,
     "stateVersion": "26.05",
     "system": "x86_64-linux"
   },
@@ -532,12 +532,12 @@
           "mainProgram": "browseros-neo",
           "module": "modules/desktop/apps.nix",
           "pname": "browseros-neo",
-          "position": "pkgs/browseros-neo.nix:34",
+          "position": "pkgs/browseros-neo.nix:36",
           "programs": [
             "browseros-neo"
           ],
           "section": "desktop",
-          "version": "0.52.1.1"
+          "version": "0.54.0.7"
         },
         {
           "description": "Desktop Telegram client with good customization and Ghost mode",
@@ -665,7 +665,7 @@
           "mainProgram": "oopz",
           "module": "modules/desktop/apps.nix",
           "pname": "oopz",
-          "position": "pkgs/oopz.nix:94",
+          "position": "pkgs/oopz.nix:92",
           "programs": [
             "oopz"
           ],
@@ -1634,6 +1634,25 @@
           "version": "1.17.1"
         },
         {
+          "description": "Generate nix sources expr for the latest version of packages",
+          "desktopId": null,
+          "homepage": "https://hackage.haskell.org/package/nvfetcher",
+          "icon": null,
+          "license": [
+            "mit"
+          ],
+          "local": false,
+          "mainProgram": "nvfetcher",
+          "module": "modules/dev/nix-tools.nix",
+          "pname": "nvfetcher",
+          "position": "pkgs/development/haskell-modules/hackage-packages.nix:507921",
+          "programs": [
+            "nvfetcher"
+          ],
+          "section": "dev",
+          "version": "0.8.0.0"
+        },
+        {
           "description": "Official formatter for Nix code",
           "desktopId": null,
           "homepage": "https://github.com/NixOS/nixfmt",
@@ -2059,12 +2078,12 @@
           "mainProgram": "blackhole",
           "module": "modules/ai/blackhole.nix",
           "pname": "blackhole",
-          "position": "pkgs/blackhole.nix:90",
+          "position": "pkgs/blackhole.nix:84",
           "programs": [
             "blackhole"
           ],
           "section": "ai",
-          "version": "0-unstable-2026-11-11"
+          "version": "0-unstable-2026-11-10"
         },
         {
           "description": "Inference of Meta's LLaMA model (and others) in pure C/C++, with Vulkan support",
@@ -2114,12 +2133,12 @@
           "mainProgram": "paseo",
           "module": "modules/ai/paseo.nix",
           "pname": "paseo",
-          "position": "pkgs/paseo.nix:69",
+          "position": "pkgs/paseo.nix:63",
           "programs": [
             "paseo"
           ],
           "section": "ai",
-          "version": "0.23.4-nightly.20270101.1"
+          "version": "0.23.4-nightly.20270101.2"
         },
         {
           "description": "Google's terminal agent client for Antigravity",
@@ -2133,7 +2152,7 @@
           "mainProgram": "agy",
           "module": "modules/ai/tools.nix",
           "pname": "antigravity-cli",
-          "position": "pkgs/antigravity-cli.nix:50",
+          "position": "pkgs/antigravity-cli.nix:43",
           "programs": [
             "agy"
           ],
@@ -2152,7 +2171,7 @@
           "mainProgram": "antigravity",
           "module": "modules/ai/tools.nix",
           "pname": "antigravity-hub",
-          "position": "pkgs/antigravity-hub.nix:190",
+          "position": "pkgs/antigravity-hub.nix:181",
           "programs": [
             "antigravity"
           ],
@@ -2536,7 +2555,7 @@
           "mainProgram": "radmin-vpn-linux",
           "module": "modules/network/radmin-vpn.nix",
           "pname": "radmin-vpn-linux",
-          "position": "pkgs/radmin-vpn-linux.nix:147",
+          "position": "pkgs/radmin-vpn-linux.nix:142",
           "programs": [
             "radmin-vpn-linux"
           ],
@@ -2555,7 +2574,7 @@
           "mainProgram": "sing-box",
           "module": "modules/network/sing-box.nix",
           "pname": "sing-box",
-          "position": "pkgs/sing-box.nix:231",
+          "position": "pkgs/sing-box.nix:216",
           "programs": [
             "sing-box"
           ],
@@ -2598,5 +2617,5 @@
     "python": "3.14.11",
     "rust": "1.100.1"
   },
-  "total": 122
+  "total": 123
 }

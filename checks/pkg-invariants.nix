@@ -8,7 +8,37 @@
 let
   pkgDerivations = self.packages.${system};
 
-  knownBumpPrefixes = [ "--bump-app-manifest=" ];
+  nvfetcherTomlPath = self + "/pkgs/nvfetcher.toml";
+  nvfetcherJsonPath = self + "/pkgs/_sources/generated.json";
+  nvfetcherConfig =
+    if builtins.pathExists nvfetcherTomlPath then
+      builtins.fromTOML (builtins.readFile nvfetcherTomlPath)
+    else
+      { };
+  nvfetcherGenerated =
+    if builtins.pathExists nvfetcherJsonPath then
+      builtins.fromJSON (builtins.readFile nvfetcherJsonPath)
+    else
+      { };
+  nvfetcherNames = builtins.attrNames nvfetcherConfig;
+
+  nvfetcherFailures = builtins.concatMap (
+    name:
+    let
+      drv = pkgDerivations.${name} or null;
+      hasBump = drv != null && drv ? passthru && drv.passthru ? bump;
+      bump = if hasBump then drv.passthru.bump else null;
+    in
+    lib.optional (
+      !(nvfetcherGenerated ? ${name})
+    ) "${name}: declared in pkgs/nvfetcher.toml but missing from pkgs/_sources/generated.json"
+    ++ lib.optional (
+      drv == null
+    ) "${name}: declared in pkgs/nvfetcher.toml but missing pkgs/${name}.nix"
+    ++ lib.optional (
+      bump != null
+    ) "${name}: managed by nvfetcher; set passthru.bump = null so nix-update does not also touch it"
+  ) nvfetcherNames;
 
   invariantFailures = builtins.concatMap (
     name:
@@ -19,12 +49,7 @@ let
       bumpValidList = bump == null || (builtins.isList bump && builtins.all builtins.isString bump);
       bumpList = if bump != null && bumpValidList then bump else [ ];
       doInstallCheck = drv.doInstallCheck or false;
-      unknownBumpFlags = builtins.filter (
-        flag:
-        lib.hasPrefix "--bump-" flag
-        && !(builtins.any (prefix: lib.hasPrefix prefix flag) knownBumpPrefixes)
-      ) bumpList;
-      hasAppManifest = builtins.any (lib.hasPrefix "--bump-app-manifest=") bumpList;
+      unknownBumpFlags = builtins.filter (lib.hasPrefix "--bump-") bumpList;
       src = drv.src or null;
       isFetchUrl = src != null && (src ? url) && !(src ? rev) && !(src ? tag);
       pos = (drv.meta or { }).position or "";
@@ -48,9 +73,6 @@ let
       unknownBumpFlags != [ ]
     ) "${name}: unknown --bump-* flag(s): ${lib.concatStringsSep ", " unknownBumpFlags}"
     ++ lib.optional (
-      hasAppManifest && (drv.passthru.buildId or "") == ""
-    ) "${name}: --bump-app-manifest requires non-empty passthru.buildId"
-    ++ lib.optional (
       bump != null && !(lib.hasInfix expectedPos pos)
     ) "${name}: meta.position (${pos}) must point into pkgs/${name}.nix for nix-update"
     ++ lib.optional (
@@ -70,6 +92,6 @@ in
 helpers.mkFailureCheck "check-pkg-invariants" [
   {
     header = "Package invariant check failed:";
-    failures = invariantFailures;
+    failures = nvfetcherFailures ++ invariantFailures;
   }
 ]
