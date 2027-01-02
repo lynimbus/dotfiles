@@ -88,7 +88,7 @@
     "rnnoise": true
   },
   "meta": {
-    "homeManagerRev": "4b19d9a",
+    "homeManagerRev": "ac63180",
     "hostname": "nixos",
     "localCount": 16,
     "nixpkgsFullRev": "11059ad89cac3bcc4be50a035eeceb52e0545eec",
@@ -2660,7 +2660,7 @@
           ],
           "scope": "home",
           "section": "ai",
-          "version": "0.1.8232"
+          "version": "0.1.8265"
         },
         {
           "description": "Run Claude Code in a Linux container with only the current project mounted",
