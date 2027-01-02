@@ -24,7 +24,10 @@
       lifelog = {
         enable = true;
         backup = true;
-        xiaomi.enable = true;
+        xiaomi = {
+          enable = true;
+          interval = "*-*-* *:00:00";
+        };
         appleHealth.enable = false;
         desktop.enable = true;
         browser.enable = true;
