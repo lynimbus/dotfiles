@@ -48,6 +48,9 @@
       "agent-memory-archive",
       "agent-memory-backup",
       "agent-memory-dream",
+      "agent-memory-lifelog-browser",
+      "agent-memory-lifelog-desktop",
+      "agent-memory-lifelog-xiaomi",
       "alma-backup",
       "hourly-chime",
       "hy-mt2-server",
@@ -59,6 +62,8 @@
       "agent-memory-archive",
       "agent-memory-backup",
       "agent-memory-dream",
+      "agent-memory-lifelog-browser",
+      "agent-memory-lifelog-xiaomi",
       "alma-backup",
       "hourly-chime"
     ],

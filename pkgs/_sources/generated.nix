@@ -62,12 +62,12 @@
       sha256 = "sha256-TYMmSuvCVA7u00l8XM1mPIiwR1ulJMyfNFbRHAzKsMY=";
     };
   };
-  proton-wineland-bin = {
-    pname = "proton-wineland-bin";
-    version = "11.0-20261231";
+  proton-cachyos-bin = {
+    pname = "proton-cachyos-bin";
+    version = "11.0-20261204";
     src = fetchurl {
-      url = "https://github.com/nanomatters/proton-salkim/releases/download/wineland-11.0-20261231/proton-wineland-11.0-20261231-x86_64_v3.tar.xz";
-      sha256 = "sha256-HxW806Z9aQEnd2VnOSrgtril4kPZZjzyhxSrxgCxma8=";
+      url = "https://github.com/CachyOS/proton-cachyos/releases/download/cachyos-11.0-20261204-slr/proton-cachyos-11.0-20261204-slr-x86_64_v3.tar.xz";
+      sha256 = "sha256-h11fT9gq/J8KEnAHMJL9hIVeMry3tIl59uTrLK+4cuk=";
     };
   };
   radmin-vpn-linux = {

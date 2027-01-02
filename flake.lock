@@ -7,11 +7,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798621363,
-        "narHash": "sha256-p4P7IN5jHjKnc3vszEETiiLDJuBK2TJFRH/RzSe51E0=",
+        "lastModified": 1798865159,
+        "narHash": "sha256-ejSNcQqK/s9LWAPTyPDFtknv6PwqRr7QKF7gbP/SFI0=",
         "owner": "lynimbus",
         "repo": "agent-memory",
-        "rev": "642ec07bace45cb3c8a929768745fe3aa9609a43",
+        "rev": "a2cf9a5b4060be22bbfc9671cca3b0bfa2a2a013",
         "type": "github"
       },
       "original": {

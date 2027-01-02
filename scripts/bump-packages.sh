@@ -5,7 +5,7 @@
 #
 #   1. nvfetcher (pkgs/nvfetcher.toml -> pkgs/_sources/generated.{nix,json})
 #      Manages prebuilt binaries, AppImages, git-HEAD packages, and custom
-#      manifests (e.g. antigravity-hub, browseros-neo, proton-wineland-bin,
+#      manifests (e.g. antigravity-hub, browseros-neo, proton-cachyos-bin,
 #      paseo, sing-box, radmin-vpn-linux, oopz, blackhole, antigravity-cli).
 #      Runs serially per package with -f '^<pkg>$', passes GITHUB_TOKEN via a
 #      temporary keyfile and environment, and runs `nix build --no-link .#<pkg>`
