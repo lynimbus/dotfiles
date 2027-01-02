@@ -41,6 +41,15 @@ let
     ];
   };
 
+  scriptsTestsSrc = lib.fileset.toSource {
+    root = ../.;
+    fileset = lib.fileset.unions [
+      ./scripts-tests.sh
+      ../scripts/lib.sh
+      ../scripts/bump-packages.sh
+    ];
+  };
+
   umbrielGtkHooksSrc = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
@@ -96,7 +105,7 @@ in
         ];
       }
       ''
-        bash ${self}/checks/scripts-tests.sh ${self}
+        bash ${scriptsTestsSrc}/checks/scripts-tests.sh ${scriptsTestsSrc}
         touch $out
       '';
 
