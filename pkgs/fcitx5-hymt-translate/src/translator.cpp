@@ -18,11 +18,11 @@ constexpr std::string_view kPromptPrefixTail =
     ". Note that you should only output the translated result without any "
     "additional explanation: ";
 
-constexpr std::string_view kBufferPrefix = "[ZH] ";
+constexpr std::string_view kBufferPrefix = "[SRC] ";
 constexpr std::string_view kHintLegendSuffix =
-    " | Shift+Enter: ZH | Esc: Clear";
+    " | Shift+Enter: Raw | Esc: Clear";
 
-constexpr std::array<TargetLanguageInfo, 7> kTargetLanguages = {{
+constexpr std::array<TargetLanguageInfo, 9> kTargetLanguages = {{
     {"English", "EN", "English", true},
     {"Japanese", "JA", "Japanese", false},
     {"Korean", "KO", "Korean", true},
@@ -30,6 +30,8 @@ constexpr std::array<TargetLanguageInfo, 7> kTargetLanguages = {{
     {"German", "DE", "German", true},
     {"Spanish", "ES", "Spanish", true},
     {"Russian", "RU", "Russian", true},
+    {"SimplifiedChinese", "ZH", "Simplified Chinese", false},
+    {"TraditionalChinese", "ZH-TW", "Traditional Chinese", false},
 }};
 
 bool equalsIgnoreCase(std::string_view a, std::string_view b) {
@@ -228,6 +230,52 @@ bool isCjkIdeograph(uint32_t cp) {
            (cp >= 0x20000 && cp <= 0x2EBEF); // Extensions B-F
 }
 
+bool isKana(uint32_t cp) {
+    return (cp >= 0x3040 && cp <= 0x309F) || // Hiragana
+           (cp >= 0x30A0 && cp <= 0x30FF) || // Katakana
+           (cp >= 0x31F0 && cp <= 0x31FF) || // Katakana Phonetic Extensions
+           (cp >= 0xFF66 && cp <= 0xFF9D);   // Halfwidth Katakana
+}
+
+bool isHangul(uint32_t cp) {
+    return (cp >= 0xAC00 && cp <= 0xD7AF) || // Hangul Syllables
+           (cp >= 0x1100 && cp <= 0x11FF) || // Hangul Jamo
+           (cp >= 0x3130 && cp <= 0x318F);   // Hangul Compatibility Jamo
+}
+
+bool isCyrillic(uint32_t cp) {
+    return (cp >= 0x0400 && cp <= 0x04FF) || // Cyrillic
+           (cp >= 0x0500 && cp <= 0x052F);   // Cyrillic Supplement
+}
+
+bool isLatinLetter(uint32_t cp) {
+    return (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') ||
+           (cp >= 0x00C0 && cp <= 0x00FF && cp != 0x00D7 && cp != 0x00F7) ||
+           (cp >= 0x0100 && cp <= 0x024F);
+}
+
+bool isOtherLetter(uint32_t cp) {
+    return (cp >= 0x0370 && cp <= 0x03FF) || // Greek and Coptic
+           (cp >= 0x0590 && cp <= 0x05FF) || // Hebrew
+           (cp >= 0x0600 && cp <= 0x06FF) || // Arabic
+           (cp >= 0x0900 && cp <= 0x097F) || // Devanagari
+           (cp >= 0x0E00 && cp <= 0x0E7F);   // Thai
+}
+
+struct ScriptProfile {
+    bool hasCjk = false;
+    bool hasKana = false;
+    bool hasHangul = false;
+    bool hasCyrillic = false;
+    bool hasLatin = false;
+    bool hasOtherLetter = false;
+
+    bool hasAnyLetter() const {
+        return hasCjk || hasKana || hasHangul || hasCyrillic || hasLatin ||
+               hasOtherLetter;
+    }
+};
+
 bool decodeNextUtf8(std::string_view s, size_t &i, uint32_t &cp) {
     if (i >= s.size()) {
         return false;
@@ -272,6 +320,49 @@ bool decodeNextUtf8(std::string_view s, size_t &i, uint32_t &cp) {
     cp = val;
     i += len;
     return true;
+}
+
+ScriptProfile analyzeScripts(std::string_view text) {
+    ScriptProfile profile;
+    size_t i = 0;
+    uint32_t cp = 0;
+    while (decodeNextUtf8(text, i, cp)) {
+        if (isCjkIdeograph(cp)) {
+            profile.hasCjk = true;
+        } else if (isKana(cp)) {
+            profile.hasKana = true;
+        } else if (isHangul(cp)) {
+            profile.hasHangul = true;
+        } else if (isCyrillic(cp)) {
+            profile.hasCyrillic = true;
+        } else if (isLatinLetter(cp)) {
+            profile.hasLatin = true;
+        } else if (isOtherLetter(cp)) {
+            profile.hasOtherLetter = true;
+        }
+    }
+    return profile;
+}
+
+bool sourceMatchesTargetScript(const ScriptProfile &profile,
+                               std::string_view targetId) {
+    if (targetId == "SimplifiedChinese" || targetId == "TraditionalChinese") {
+        return profile.hasCjk && !profile.hasKana && !profile.hasHangul;
+    }
+    if (targetId == "Japanese") {
+        return profile.hasKana;
+    }
+    if (targetId == "Korean") {
+        return profile.hasHangul;
+    }
+    if (targetId == "Russian") {
+        return profile.hasCyrillic && !profile.hasCjk && !profile.hasKana &&
+               !profile.hasHangul;
+    }
+    // Latin-script targets (English, French, German, Spanish): only treat as
+    // matching when the text has Latin letters and no CJK/Kana/Hangul/Cyrillic.
+    return profile.hasLatin && !profile.hasCjk && !profile.hasKana &&
+           !profile.hasHangul && !profile.hasCyrillic;
 }
 
 } // namespace
@@ -334,6 +425,29 @@ bool containsChinese(std::string_view text) {
     return false;
 }
 
+bool hasTranslatableText(std::string_view text) {
+    return analyzeScripts(text).hasAnyLetter();
+}
+
+TargetLanguageInfo resolveEffectiveTarget(std::string_view sourceText,
+                                          std::string_view primaryTarget,
+                                          std::string_view secondTarget,
+                                          bool autoDirection) {
+    const auto primary = resolveTargetLanguage(primaryTarget);
+    if (!autoDirection) {
+        return primary;
+    }
+    const auto secondary = resolveTargetLanguage(secondTarget);
+    if (primary.id == secondary.id) {
+        return primary;
+    }
+    const ScriptProfile profile = analyzeScripts(sourceText);
+    if (sourceMatchesTargetScript(profile, primary.id)) {
+        return secondary;
+    }
+    return primary;
+}
+
 bool isChineseInputMethod(std::string_view languageCode,
                           std::string_view uniqueName) {
     if (startsWithIgnoreCase(languageCode, "zh")) {
@@ -378,10 +492,6 @@ std::string buildTranslationPrompt(std::string_view sourceText,
     prompt.append(kPromptPrefixTail);
     prompt.append(sourceText);
     return prompt;
-}
-
-std::string buildEnglishPrompt(std::string_view sourceText) {
-    return buildTranslationPrompt(sourceText, "English");
 }
 
 std::string buildChatRequestJson(const RequestConfig &cfg,
@@ -622,16 +732,16 @@ void PanelState::cancelPreview() {
     }
 }
 
-void PanelState::clearAll() {
-    sentenceBuffer.clear();
+void PanelState::clearTransient() {
     activePreviewSource.clear();
     pendingCommitSource.clear();
     statusText.clear();
 }
 
-void PanelState::onFocusOut() { clearAll(); }
-
-void PanelState::onReset() { clearAll(); }
+void PanelState::clearAll() {
+    sentenceBuffer.clear();
+    clearTransient();
+}
 
 bool PanelState::shouldShowBufferHints() const {
     if (sentenceBuffer.empty()) {
@@ -691,11 +801,6 @@ void TranslationCache::put(const std::string &key, std::string value) {
     }
     lru_.emplace_front(key, std::move(value));
     index_[key] = lru_.begin();
-}
-
-void TranslationCache::clear() {
-    lru_.clear();
-    index_.clear();
 }
 
 HttpTranslator::HttpTranslator() {

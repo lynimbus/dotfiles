@@ -30,7 +30,7 @@
 namespace fcitx {
 
 FCITX_CONFIG_ENUM(TargetLanguage, English, Japanese, Korean, French, German,
-                  Spanish, Russian);
+                  Spanish, Russian, SimplifiedChinese, TraditionalChinese);
 
 FCITX_CONFIGURATION(
     HyMtTranslateConfig,
@@ -41,6 +41,15 @@ FCITX_CONFIGURATION(
     Option<TargetLanguage> targetLanguage{this, "TargetLanguage",
                                           "Target translation language",
                                           TargetLanguage::English};
+    Option<TargetLanguage> secondTargetLanguage{
+        this, "SecondTargetLanguage",
+        "Fallback target language when input matches TargetLanguage",
+        TargetLanguage::SimplifiedChinese};
+    Option<bool> autoDirection{
+        this, "AutoDirection",
+        "Automatically route input matching TargetLanguage to "
+        "SecondTargetLanguage",
+        true};
     Option<std::string> apiKey{
         this, "ApiKey", "API key for Bearer authentication (optional)", ""};
     Option<std::string> apiKeyEnvVar{this, "ApiKeyEnvVar",
@@ -85,8 +94,21 @@ FCITX_CONFIGURATION(
 
 class HyMtContextState : public InputContextProperty {
 public:
+    explicit HyMtContextState(bool initialAutoTranslate = false)
+        : autoTranslateActive(initialAutoTranslate) {}
+
+    bool autoTranslateActive = false;
     hymt::PanelState panel;
     std::unique_ptr<EventSourceTime> debounceTimer;
+
+    bool needCopy() const override { return true; }
+
+    void copyTo(InputContextProperty *other) override {
+        if (other) {
+            static_cast<HyMtContextState *>(other)->autoTranslateActive =
+                autoTranslateActive;
+        }
+    }
 
     void stopDebounce() {
         if (debounceTimer) {
@@ -96,6 +118,11 @@ public:
 
     void cancelPreview() {
         panel.cancelPreview();
+        stopDebounce();
+    }
+
+    void pauseForFocusOut() {
+        panel.clearTransient();
         stopDebounce();
     }
 
@@ -120,7 +147,7 @@ private:
 
     void workerLoop();
     void enqueueTranslation(InputContext *ic, const std::string &source,
-                            bool commitOnDone);
+                            std::string targetLanguage, bool commitOnDone);
     void handleTranslationPartial(uint64_t generation,
                                   TrackableObjectReference<InputContext> icRef,
                                   const std::string &source,
@@ -136,9 +163,13 @@ private:
     void onUpdateUI(InputContextUpdateUIEvent &event);
     void onCommitFilter(InputContext *ic, std::string &orig);
 
-    std::string currentTargetLanguage() const;
-    hymt::RequestConfig currentRequestConfig() const;
-    bool isChineseInputMethod(InputContext *ic) const;
+    std::string primaryTargetLanguage() const;
+    std::string secondTargetLanguage() const;
+    hymt::TargetLanguageInfo effectiveTargetFor(std::string_view source) const;
+    hymt::RequestConfig
+    currentRequestConfig(std::string_view targetLanguage) const;
+    bool isAutoTranslateActive(InputContext *ic) const;
+    bool isKeyboardInputMethod(InputContext *ic) const;
     static std::optional<std::string> currentCandidateText(InputContext *ic);
     static bool isImComposing(InputContext *ic);
     static std::string combinedSource(const HyMtContextState *state,
@@ -149,15 +180,19 @@ private:
     void toggleAutoTranslate(InputContext *ic, bool showToast);
     void cycleTargetLanguage(InputContext *ic);
 
+    void writePanelText(InputContext *ic, std::string_view curUp,
+                        std::string_view nextUp, std::string_view curDown,
+                        std::string_view nextDown, bool flushUi);
     void updatePanelDisplay(InputContext *ic, std::string_view buffer,
                             std::string_view preview, bool showBufferHints,
-                            bool flushUi);
+                            bool flushUi, std::string_view targetLanguage = {});
     void applyPanelState(InputContext *ic, const HyMtContextState *state,
                          bool flushUi);
     void refreshBufferPanel(InputContext *ic, HyMtContextState *state,
                             bool flushUi);
     void commitTextBypass(InputContext *ic, const std::string &text,
-                          bool isTranslated);
+                          bool isTranslated,
+                          std::string_view targetLanguage = {});
     void triggerCommitTranslation(InputContext *ic, HyMtContextState *state,
                                   const std::string &source);
     void scheduleDebounce(InputContext *ic, HyMtContextState *state,
@@ -176,7 +211,6 @@ private:
     ScopedConnection commitFilterConn_;
 
     std::shared_ptr<std::atomic<bool>> alive_;
-    bool autoTranslateActive_ = false;
     bool updatingPanel_ = false;
     bool bypassCommitFilter_ = false;
 

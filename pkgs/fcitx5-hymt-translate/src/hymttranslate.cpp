@@ -40,14 +40,13 @@ bool matchesKeyList(const KeyEvent &event, const KeyList &keys) {
 } // namespace
 
 HyMtTranslateEngine::HyMtTranslateEngine(Instance *instance)
-    : instance_(instance),
-      stateFactory_([](InputContext &) { return new HyMtContextState(); }),
+    : instance_(instance), stateFactory_([this](InputContext &) {
+          return new HyMtContextState(config_.autoTranslate.value());
+      }),
       cache_(256), alive_(std::make_shared<std::atomic<bool>>(true)) {
+    readAsIni(config_, StandardPathsType::PkgConfig, kConfigFile);
     instance_->inputContextManager().registerProperty("hymtTranslateState",
                                                       &stateFactory_);
-    reloadConfig();
-    autoTranslateActive_ =
-        config_.rememberMode.value() && config_.autoTranslate.value();
 
     instance_->userInterfaceManager().registerAction("hymttranslate-toggle",
                                                      &statusAction_);
@@ -69,50 +68,54 @@ HyMtTranslateEngine::HyMtTranslateEngine(Instance *instance)
             onUpdateUI(static_cast<InputContextUpdateUIEvent &>(event));
         }));
 
-    eventWatchers_.push_back(instance_->watchEvent(
-        EventType::InputContextFocusIn, EventWatcherPhase::PostInputMethod,
-        [this](Event &event) {
-            auto &focusEvent = static_cast<FocusInEvent &>(event);
-            if (auto *ic = focusEvent.inputContext()) {
+    auto makeSyncContextWatcher = [this](bool restoreBuffer) {
+        return [this, restoreBuffer](Event &event) {
+            auto &icEvent = static_cast<InputContextEvent &>(event);
+            if (auto *ic = icEvent.inputContext()) {
                 attachStatusAction(ic);
                 syncStatusAction(ic);
+                if (restoreBuffer) {
+                    if (auto *state = ic->propertyFor(&stateFactory_);
+                        state && state->autoTranslateActive &&
+                        !state->panel.sentenceBuffer.empty()) {
+                        refreshBufferPanel(ic, state, true);
+                    }
+                }
             }
-        }));
+        };
+    };
+
+    eventWatchers_.push_back(instance_->watchEvent(
+        EventType::InputContextFocusIn, EventWatcherPhase::PostInputMethod,
+        makeSyncContextWatcher(true)));
 
     eventWatchers_.push_back(instance_->watchEvent(
         EventType::InputContextSwitchInputMethod,
-        EventWatcherPhase::PostInputMethod, [this](Event &event) {
-            auto &switchEvent =
-                static_cast<InputContextSwitchInputMethodEvent &>(event);
-            if (auto *ic = switchEvent.inputContext()) {
-                attachStatusAction(ic);
-                syncStatusAction(ic);
+        EventWatcherPhase::PostInputMethod, makeSyncContextWatcher(false)));
+
+    auto makeClearPanelWatcher = [this](bool clearBuffer) {
+        return [this, clearBuffer](Event &event) {
+            auto &icEvent = static_cast<InputContextEvent &>(event);
+            if (auto *ic = icEvent.inputContext()) {
+                if (auto *state = ic->propertyFor(&stateFactory_)) {
+                    if (clearBuffer) {
+                        state->clearAll();
+                    } else {
+                        state->pauseForFocusOut();
+                    }
+                }
+                updatePanelDisplay(ic, "", "", false, false);
             }
-        }));
+        };
+    };
 
     eventWatchers_.push_back(instance_->watchEvent(
         EventType::InputContextReset, EventWatcherPhase::PostInputMethod,
-        [this](Event &event) {
-            auto &resetEvent = static_cast<ResetEvent &>(event);
-            if (auto *ic = resetEvent.inputContext()) {
-                if (auto *state = ic->propertyFor(&stateFactory_)) {
-                    state->clearAll();
-                }
-                updatePanelDisplay(ic, "", "", false, false);
-            }
-        }));
+        makeClearPanelWatcher(true)));
 
     eventWatchers_.push_back(instance_->watchEvent(
         EventType::InputContextFocusOut, EventWatcherPhase::PostInputMethod,
-        [this](Event &event) {
-            auto &focusEvent = static_cast<FocusOutEvent &>(event);
-            if (auto *ic = focusEvent.inputContext()) {
-                if (auto *state = ic->propertyFor(&stateFactory_)) {
-                    state->clearAll();
-                }
-                updatePanelDisplay(ic, "", "", false, false);
-            }
-        }));
+        makeClearPanelWatcher(false)));
 
     commitFilterConn_ = instance_->connect<Instance::CommitFilter>(
         [this](InputContext *ic, std::string &orig) {
@@ -142,21 +145,46 @@ void HyMtTranslateEngine::reloadConfig() {
 }
 
 void HyMtTranslateEngine::setConfig(const RawConfig &config) {
+    const bool prevAutoTranslate = config_.autoTranslate.value();
     config_.load(config, true);
     safeSaveAsIni(config_, StandardPathsType::PkgConfig, kConfigFile);
-    autoTranslateActive_ = config_.autoTranslate.value();
+    if (config_.autoTranslate.value() != prevAutoTranslate) {
+        const bool nextActive = config_.autoTranslate.value();
+        instance_->inputContextManager().foreach (
+            [this, nextActive](InputContext *ic) {
+                if (auto *state = ic->propertyFor(&stateFactory_)) {
+                    state->autoTranslateActive = nextActive;
+                }
+                return true;
+            });
+    }
     reloadConfig();
 }
 
-std::string HyMtTranslateEngine::currentTargetLanguage() const {
+std::string HyMtTranslateEngine::primaryTargetLanguage() const {
     return TargetLanguageToString(config_.targetLanguage.value());
 }
 
-hymt::RequestConfig HyMtTranslateEngine::currentRequestConfig() const {
+std::string HyMtTranslateEngine::secondTargetLanguage() const {
+    return TargetLanguageToString(config_.secondTargetLanguage.value());
+}
+
+hymt::TargetLanguageInfo
+HyMtTranslateEngine::effectiveTargetFor(std::string_view source) const {
+    if (source.empty()) {
+        return hymt::resolveTargetLanguage(primaryTargetLanguage());
+    }
+    return hymt::resolveEffectiveTarget(source, primaryTargetLanguage(),
+                                        secondTargetLanguage(),
+                                        config_.autoDirection.value());
+}
+
+hymt::RequestConfig HyMtTranslateEngine::currentRequestConfig(
+    std::string_view targetLanguage) const {
     hymt::RequestConfig req;
     req.endpoint = config_.endpoint.value();
     req.model = config_.model.value();
-    req.targetLanguage = currentTargetLanguage();
+    req.targetLanguage = std::string(targetLanguage);
     req.apiKey = hymt::resolveApiKey(config_.apiKey.value(),
                                      config_.apiKeyEnvVar.value());
     req.stream = config_.stream.value();
@@ -165,7 +193,15 @@ hymt::RequestConfig HyMtTranslateEngine::currentRequestConfig() const {
     return req;
 }
 
-bool HyMtTranslateEngine::isChineseInputMethod(InputContext *ic) const {
+bool HyMtTranslateEngine::isAutoTranslateActive(InputContext *ic) const {
+    if (!ic) {
+        return false;
+    }
+    const auto *state = ic->propertyFor(&stateFactory_);
+    return state && state->autoTranslateActive;
+}
+
+bool HyMtTranslateEngine::isKeyboardInputMethod(InputContext *ic) const {
     if (!ic) {
         return false;
     }
@@ -173,8 +209,8 @@ bool HyMtTranslateEngine::isChineseInputMethod(InputContext *ic) const {
     if (!entry) {
         return false;
     }
-    return hymt::isChineseInputMethod(entry->languageCode(),
-                                      entry->uniqueName());
+    return entry->addon() == "keyboard" ||
+           entry->uniqueName().starts_with("keyboard-");
 }
 
 std::optional<std::string>
@@ -225,43 +261,43 @@ void HyMtTranslateEngine::attachStatusAction(InputContext *ic) {
 }
 
 void HyMtTranslateEngine::syncStatusAction(InputContext *ic) {
-    const auto info = hymt::resolveTargetLanguage(currentTargetLanguage());
+    const auto info = hymt::resolveTargetLanguage(primaryTargetLanguage());
     const std::string code(info.code);
     const std::string name(info.promptName);
-    statusAction_.setChecked(autoTranslateActive_);
-    statusAction_.setShortText(code +
-                               (autoTranslateActive_ ? ": ON" : ": OFF"));
-    statusAction_.setLongText("Hy-MT2 Translate (" + name +
-                              "): " + (autoTranslateActive_ ? "ON" : "OFF"));
+    auto applyForIc = [this, &code, &name](InputContext *ctx) {
+        const bool active = isAutoTranslateActive(ctx);
+        statusAction_.setChecked(active);
+        statusAction_.setShortText(code + (active ? ": ON" : ": OFF"));
+        statusAction_.setLongText("Hy-MT2 Translate (" + name +
+                                  "): " + (active ? "ON" : "OFF"));
+        statusAction_.update(ctx);
+    };
     if (ic) {
-        statusAction_.update(ic);
+        applyForIc(ic);
         return;
     }
-    instance_->inputContextManager().foreach ([this](InputContext *ctx) {
-        statusAction_.update(ctx);
+    InputContext *focused = nullptr;
+    instance_->inputContextManager().foreach ([&](InputContext *ctx) {
+        if (ctx->hasFocus()) {
+            focused = ctx;
+        } else {
+            applyForIc(ctx);
+        }
         return true;
     });
+    if (focused) {
+        applyForIc(focused);
+    } else {
+        const bool active = config_.autoTranslate.value();
+        statusAction_.setChecked(active);
+        statusAction_.setShortText(code + (active ? ": ON" : ": OFF"));
+        statusAction_.setLongText("Hy-MT2 Translate (" + name +
+                                  "): " + (active ? "ON" : "OFF"));
+    }
 }
 
 void HyMtTranslateEngine::toggleAutoTranslate(InputContext *ic,
                                               bool showToast) {
-    autoTranslateActive_ = !autoTranslateActive_;
-    if (config_.rememberMode.value()) {
-        config_.autoTranslate.setValue(autoTranslateActive_);
-        safeSaveAsIni(config_, StandardPathsType::PkgConfig, kConfigFile);
-    }
-    syncStatusAction();
-
-    if (showToast && ic) {
-        const auto info = hymt::resolveTargetLanguage(currentTargetLanguage());
-        const std::string code(info.code);
-        const std::string msg =
-            autoTranslateActive_ ? ("Hy-MT2 " + code + ": ON (Enter: " + code +
-                                    ", Shift+Enter: ZH, Esc: Clear)")
-                                 : ("Hy-MT2 " + code + ": OFF");
-        instance_->showCustomInputMethodInformation(ic, msg);
-    }
-
     if (!ic) {
         return;
     }
@@ -270,9 +306,32 @@ void HyMtTranslateEngine::toggleAutoTranslate(InputContext *ic,
         return;
     }
 
-    if (!autoTranslateActive_) {
+    const bool active = !state->autoTranslateActive;
+    state->autoTranslateActive = active;
+    ic->updateProperty(&stateFactory_);
+
+    if (config_.rememberMode.value()) {
+        config_.autoTranslate.setValue(active);
+        safeSaveAsIni(config_, StandardPathsType::PkgConfig, kConfigFile);
+    }
+    syncStatusAction();
+    if (!ic->hasFocus()) {
+        syncStatusAction(ic);
+    }
+
+    if (showToast) {
+        const auto info = hymt::resolveTargetLanguage(primaryTargetLanguage());
+        const std::string code(info.code);
+        const std::string msg =
+            active ? ("Hy-MT2 " + code + ": ON (Enter: " + code +
+                      ", Shift+Enter: Raw, Esc: Clear)")
+                   : ("Hy-MT2 " + code + ": OFF");
+        instance_->showCustomInputMethodInformation(ic, msg);
+    }
+
+    if (!active) {
         if (!state->panel.sentenceBuffer.empty()) {
-            // Flush buffered Chinese as-is when turning the mode off.
+            // Flush buffered text as-is when turning the mode off.
             commitTextBypass(ic, state->panel.sentenceBuffer, false);
         } else {
             state->cancelPreview();
@@ -285,7 +344,7 @@ void HyMtTranslateEngine::toggleAutoTranslate(InputContext *ic,
 
 void HyMtTranslateEngine::cycleTargetLanguage(InputContext *ic) {
     const std::string_view nextId =
-        hymt::nextTargetLanguageId(currentTargetLanguage());
+        hymt::nextTargetLanguageId(primaryTargetLanguage());
     RawConfig raw;
     raw = std::string(nextId);
     TargetLanguage nextLang = config_.targetLanguage.value();
@@ -295,17 +354,14 @@ void HyMtTranslateEngine::cycleTargetLanguage(InputContext *ic) {
     }
     syncStatusAction();
 
-    const auto info = hymt::resolveTargetLanguage(currentTargetLanguage());
+    const auto info = hymt::resolveTargetLanguage(primaryTargetLanguage());
     if (ic) {
         instance_->showCustomInputMethodInformation(
             ic, "Hy-MT2 Target: " + std::string(info.code) + " (" +
                     std::string(info.promptName) + ")");
         if (auto *state = ic->propertyFor(&stateFactory_)) {
-            state->stopDebounce();
-            state->panel.activePreviewSource.clear();
-            state->panel.pendingCommitSource.clear();
-            state->panel.statusText.clear();
-            if (autoTranslateActive_) {
+            state->pauseForFocusOut();
+            if (state->autoTranslateActive) {
                 refreshBufferPanel(ic, state, true);
             } else {
                 updatePanelDisplay(ic, "", "", false, isImComposing(ic));
@@ -314,32 +370,42 @@ void HyMtTranslateEngine::cycleTargetLanguage(InputContext *ic) {
     }
 }
 
-void HyMtTranslateEngine::updatePanelDisplay(InputContext *ic,
-                                             std::string_view buffer,
-                                             std::string_view preview,
-                                             bool showBufferHints,
-                                             bool flushUi) {
+void HyMtTranslateEngine::writePanelText(
+    InputContext *ic, std::string_view curUp, std::string_view nextUp,
+    std::string_view curDown, std::string_view nextDown, bool flushUi) {
     if (!ic) {
         return;
     }
-    const std::string curUp = ic->inputPanel().auxUp().toString();
-    const std::string nextUp = hymt::formatAuxUpWithBuffer(curUp, buffer);
     if (nextUp != curUp) {
-        ic->inputPanel().setAuxUp(Text(nextUp));
+        ic->inputPanel().setAuxUp(Text(std::string(nextUp)));
     }
-
-    const std::string curDown = ic->inputPanel().auxDown().toString();
-    const std::string nextDown = hymt::formatAuxWithPreview(
-        curDown, preview, currentTargetLanguage(), showBufferHints);
     if (nextDown != curDown) {
-        ic->inputPanel().setAuxDown(Text(nextDown));
+        ic->inputPanel().setAuxDown(Text(std::string(nextDown)));
     }
-
     if (flushUi) {
         updatingPanel_ = true;
         ic->updateUserInterface(UserInterfaceComponent::InputPanel, true);
         updatingPanel_ = false;
     }
+}
+
+void HyMtTranslateEngine::updatePanelDisplay(InputContext *ic,
+                                             std::string_view buffer,
+                                             std::string_view preview,
+                                             bool showBufferHints, bool flushUi,
+                                             std::string_view targetLanguage) {
+    if (!ic) {
+        return;
+    }
+    const std::string resolvedTarget = targetLanguage.empty()
+                                           ? primaryTargetLanguage()
+                                           : std::string(targetLanguage);
+    const std::string curUp = ic->inputPanel().auxUp().toString();
+    const std::string nextUp = hymt::formatAuxUpWithBuffer(curUp, buffer);
+    const std::string curDown = ic->inputPanel().auxDown().toString();
+    const std::string nextDown = hymt::formatAuxWithPreview(
+        curDown, preview, resolvedTarget, showBufferHints);
+    writePanelText(ic, curUp, nextUp, curDown, nextDown, flushUi);
 }
 
 void HyMtTranslateEngine::applyPanelState(InputContext *ic,
@@ -348,21 +414,20 @@ void HyMtTranslateEngine::applyPanelState(InputContext *ic,
     if (!ic || !state) {
         return;
     }
+    std::string_view activeSource = state->panel.sentenceBuffer;
+    if (!state->panel.pendingCommitSource.empty()) {
+        activeSource = state->panel.pendingCommitSource;
+    } else if (!state->panel.activePreviewSource.empty()) {
+        activeSource = state->panel.activePreviewSource;
+    }
+    const auto target = effectiveTargetFor(activeSource);
+
     const std::string curUp = ic->inputPanel().auxUp().toString();
     const std::string curDown = ic->inputPanel().auxDown().toString();
-    const auto rendered = state->panel.renderPanel(
-        curUp, curDown, currentTargetLanguage(), autoTranslateActive_);
-    if (rendered.auxUp != curUp) {
-        ic->inputPanel().setAuxUp(Text(rendered.auxUp));
-    }
-    if (rendered.auxDown != curDown) {
-        ic->inputPanel().setAuxDown(Text(rendered.auxDown));
-    }
-    if (flushUi) {
-        updatingPanel_ = true;
-        ic->updateUserInterface(UserInterfaceComponent::InputPanel, true);
-        updatingPanel_ = false;
-    }
+    const auto rendered = state->panel.renderPanel(curUp, curDown, target.id,
+                                                   state->autoTranslateActive);
+    writePanelText(ic, curUp, rendered.auxUp, curDown, rendered.auxDown,
+                   flushUi);
 }
 
 void HyMtTranslateEngine::refreshBufferPanel(InputContext *ic,
@@ -376,14 +441,14 @@ void HyMtTranslateEngine::refreshBufferPanel(InputContext *ic,
         return;
     }
     const std::string source = combinedSource(state, ic);
-    if (source.empty() || !hymt::containsChinese(source)) {
+    if (source.empty() || !hymt::hasTranslatableText(source)) {
         state->cancelPreview();
         applyPanelState(ic, state, flushUi);
         return;
     }
 
-    const std::string cacheKey =
-        hymt::makeCacheKey(currentTargetLanguage(), source);
+    const auto target = effectiveTargetFor(source);
+    const std::string cacheKey = hymt::makeCacheKey(target.id, source);
     if (auto cached = cache_.get(cacheKey)) {
         state->stopDebounce();
         state->panel.beginPreview(source, *cached);
@@ -402,12 +467,16 @@ void HyMtTranslateEngine::refreshBufferPanel(InputContext *ic,
 
 void HyMtTranslateEngine::commitTextBypass(InputContext *ic,
                                            const std::string &text,
-                                           bool isTranslated) {
+                                           bool isTranslated,
+                                           std::string_view targetLanguage) {
     if (!ic) {
         return;
     }
     std::string out = text;
-    const auto langInfo = hymt::resolveTargetLanguage(currentTargetLanguage());
+    const std::string resolvedTarget = targetLanguage.empty()
+                                           ? primaryTargetLanguage()
+                                           : std::string(targetLanguage);
+    const auto langInfo = hymt::resolveTargetLanguage(resolvedTarget);
     if (isTranslated && config_.appendSpace.value() && langInfo.usesSpaces &&
         !out.empty() && out.back() != ' ') {
         out.push_back(' ');
@@ -425,10 +494,10 @@ void HyMtTranslateEngine::commitTextBypass(InputContext *ic,
 void HyMtTranslateEngine::triggerCommitTranslation(InputContext *ic,
                                                    HyMtContextState *state,
                                                    const std::string &source) {
-    const std::string cacheKey =
-        hymt::makeCacheKey(currentTargetLanguage(), source);
+    const auto target = effectiveTargetFor(source);
+    const std::string cacheKey = hymt::makeCacheKey(target.id, source);
     if (auto cached = cache_.get(cacheKey)) {
-        commitTextBypass(ic, *cached, true);
+        commitTextBypass(ic, *cached, true, target.id);
         return;
     }
 
@@ -437,9 +506,9 @@ void HyMtTranslateEngine::triggerCommitTranslation(InputContext *ic,
         state->panel.beginCommit(source);
         applyPanelState(ic, state, true);
     } else {
-        updatePanelDisplay(ic, "", "translating...", false, true);
+        updatePanelDisplay(ic, "", "translating...", false, true, target.id);
     }
-    enqueueTranslation(ic, source, true);
+    enqueueTranslation(ic, source, std::string(target.id), true);
 }
 
 void HyMtTranslateEngine::workerLoop() {
@@ -543,6 +612,7 @@ void HyMtTranslateEngine::workerLoop() {
 
 void HyMtTranslateEngine::enqueueTranslation(InputContext *ic,
                                              const std::string &source,
+                                             std::string targetLanguage,
                                              bool commitOnDone) {
     if (!ic || source.empty()) {
         return;
@@ -551,7 +621,8 @@ void HyMtTranslateEngine::enqueueTranslation(InputContext *ic,
     bool queued = false;
     {
         std::lock_guard<std::mutex> lock(taskMutex_);
-        queued = scheduler_.enqueue(ic->watch(), source, currentRequestConfig(),
+        queued = scheduler_.enqueue(ic->watch(), source,
+                                    currentRequestConfig(targetLanguage),
                                     commitOnDone);
     }
     if (queued) {
@@ -573,7 +644,8 @@ void HyMtTranslateEngine::handleTranslationPartial(
     if (!state) {
         return;
     }
-    if (!autoTranslateActive_ && state->panel.pendingCommitSource != source) {
+    if (!state->autoTranslateActive &&
+        state->panel.pendingCommitSource != source) {
         return;
     }
     if (combinedSource(state, ic) != source) {
@@ -602,7 +674,7 @@ void HyMtTranslateEngine::handleTranslationDone(
         return;
     }
 
-    if (targetLanguage != currentTargetLanguage()) {
+    if (targetLanguage != effectiveTargetFor(source).id) {
         return;
     }
 
@@ -615,7 +687,7 @@ void HyMtTranslateEngine::handleTranslationDone(
         }
         if (result.ok) {
             state->panel.pendingCommitSource.clear();
-            commitTextBypass(ic, result.text, true);
+            commitTextBypass(ic, result.text, true, targetLanguage);
         } else {
             const bool hasBuffer = !state->panel.sentenceBuffer.empty();
             const std::string errText =
@@ -623,7 +695,8 @@ void HyMtTranslateEngine::handleTranslationDone(
                            : hymt::formatCommitError(result, hasBuffer);
             state->panel.setCommitFailure(errText);
             updatePanelDisplay(ic, state->panel.sentenceBuffer, errText,
-                               state->panel.shouldShowBufferHints(), true);
+                               state->panel.shouldShowBufferHints(), true,
+                               targetLanguage);
         }
         return;
     }
@@ -631,24 +704,20 @@ void HyMtTranslateEngine::handleTranslationDone(
     if (generation != scheduler_.latestGeneration()) {
         return;
     }
-    if (!autoTranslateActive_) {
+    if (!state || !state->autoTranslateActive) {
         return;
     }
     if (combinedSource(state, ic) != source) {
         return;
     }
 
-    const bool hasBuffer = state && !state->panel.sentenceBuffer.empty();
+    const bool hasBuffer = !state->panel.sentenceBuffer.empty();
     const std::string nextStatus =
         result.ok ? result.text
                   : (authFailed ? "(auth failed)"
                                 : hymt::formatPreviewError(result, hasBuffer));
-    if (state) {
-        state->panel.setPreviewResult(source, nextStatus);
-        applyPanelState(ic, state, true);
-    } else {
-        updatePanelDisplay(ic, "", nextStatus, false, true);
-    }
+    state->panel.setPreviewResult(source, nextStatus);
+    applyPanelState(ic, state, true);
 }
 
 void HyMtTranslateEngine::scheduleDebounce(InputContext *ic,
@@ -656,7 +725,8 @@ void HyMtTranslateEngine::scheduleDebounce(InputContext *ic,
                                            const std::string &source) {
     const int delayMs = config_.debounceMs.value();
     if (delayMs <= 0) {
-        enqueueTranslation(ic, source, false);
+        const auto target = effectiveTargetFor(source);
+        enqueueTranslation(ic, source, std::string(target.id), false);
         return;
     }
 
@@ -674,21 +744,22 @@ void HyMtTranslateEngine::scheduleDebounce(InputContext *ic,
                     return false;
                 }
                 InputContext *targetIc = icRef.get();
-                if (!targetIc || !targetIc->hasFocus() ||
-                    !autoTranslateActive_) {
+                if (!targetIc || !targetIc->hasFocus()) {
                     return false;
                 }
                 auto *ctxState = targetIc->propertyFor(&stateFactory_);
-                if (!ctxState || ctxState->panel.activePreviewSource.empty() ||
+                if (!ctxState || !ctxState->autoTranslateActive ||
+                    ctxState->panel.activePreviewSource.empty() ||
                     !ctxState->panel.pendingCommitSource.empty()) {
                     return false;
                 }
                 const std::string cur = combinedSource(ctxState, targetIc);
-                const std::string cacheKey =
-                    hymt::makeCacheKey(currentTargetLanguage(), cur);
+                const auto target = effectiveTargetFor(cur);
+                const std::string cacheKey = hymt::makeCacheKey(target.id, cur);
                 if (cur == ctxState->panel.activePreviewSource &&
                     !cache_.get(cacheKey).has_value()) {
-                    enqueueTranslation(targetIc, cur, false);
+                    enqueueTranslation(targetIc, cur, std::string(target.id),
+                                       false);
                 }
                 return false;
             });
@@ -714,18 +785,12 @@ void HyMtTranslateEngine::onKeyEvent(KeyEvent &event) {
     }
 
     if (matchesKeyList(event, config_.toggleKey.value())) {
-        if (!isChineseInputMethod(ic) && state->panel.sentenceBuffer.empty()) {
-            return;
-        }
         toggleAutoTranslate(ic, true);
         event.filterAndAccept();
         return;
     }
 
     if (matchesKeyList(event, config_.cycleTargetKey.value())) {
-        if (!isChineseInputMethod(ic) && state->panel.sentenceBuffer.empty()) {
-            return;
-        }
         cycleTargetLanguage(ic);
         event.filterAndAccept();
         return;
@@ -733,7 +798,7 @@ void HyMtTranslateEngine::onKeyEvent(KeyEvent &event) {
 
     if (matchesKeyList(event, config_.translateKey.value())) {
         const std::string source = combinedSource(state, ic);
-        if (source.empty() || !hymt::containsChinese(source)) {
+        if (source.empty() || !hymt::hasTranslatableText(source)) {
             return;
         }
         event.filterAndAccept();
@@ -742,23 +807,25 @@ void HyMtTranslateEngine::onKeyEvent(KeyEvent &event) {
     }
 
     if (!event.key().isModifier() && state->panel.cancelCommit()) {
-        if (autoTranslateActive_ && !state->panel.sentenceBuffer.empty()) {
+        if (state->autoTranslateActive &&
+            !state->panel.sentenceBuffer.empty()) {
             refreshBufferPanel(ic, state, true);
         } else {
             updatePanelDisplay(ic, "", "", false, true);
         }
     }
 
-    // When AutoTranslate is ON and a Chinese phrase buffer is already held
-    // (between words, after Rime committed a word), let Return/Backspace/Escape
-    // drive the buffer without interfering with Rime while it is composing.
-    if (autoTranslateActive_ && !state->panel.sentenceBuffer.empty() &&
+    // When AutoTranslate is ON and a phrase buffer is already held
+    // (between words, after an IM committed a word or on a keyboard layout),
+    // let Return/Backspace/Escape/Space drive the buffer without interfering
+    // with an active composing IM.
+    if (state->autoTranslateActive && !state->panel.sentenceBuffer.empty() &&
         !isImComposing(ic)) {
         const Key norm = event.key().normalize();
         if (norm.check(Key(FcitxKey_Return)) ||
             norm.check(Key(FcitxKey_KP_Enter))) {
             event.filterAndAccept();
-            if (hymt::containsChinese(state->panel.sentenceBuffer)) {
+            if (hymt::hasTranslatableText(state->panel.sentenceBuffer)) {
                 triggerCommitTranslation(ic, state,
                                          state->panel.sentenceBuffer);
             } else {
@@ -792,6 +859,31 @@ void HyMtTranslateEngine::onKeyEvent(KeyEvent &event) {
             return;
         }
     }
+
+    // On keyboard-layout input methods (e.g. keyboard-us), capture printable
+    // UTF-8 key events into the phrase buffer when live translation is active,
+    // without interfering with application shortcuts or composing IMs.
+    if (state->autoTranslateActive && !isImComposing(ic) &&
+        isKeyboardInputMethod(ic) && !event.key().isModifier()) {
+        const KeyStates mods = event.key().states();
+        const bool hasShortcutMod = mods.testAny(
+            KeyStates{KeyState::Ctrl, KeyState::Alt, KeyState::Super});
+        if (!hasShortcutMod) {
+            const std::string utf8 = Key::keySymToUTF8(event.key().sym());
+            const bool isPrintable =
+                !utf8.empty() &&
+                !(utf8.size() == 1 &&
+                  (static_cast<unsigned char>(utf8[0]) < 0x20 ||
+                   static_cast<unsigned char>(utf8[0]) == 0x7F));
+            if (isPrintable &&
+                hymt::shouldBufferCommit(state->panel.sentenceBuffer, utf8)) {
+                event.filterAndAccept();
+                state->panel.sentenceBuffer.append(utf8);
+                refreshBufferPanel(ic, state, true);
+                return;
+            }
+        }
+    }
 }
 
 void HyMtTranslateEngine::onUpdateUI(InputContextUpdateUIEvent &event) {
@@ -809,7 +901,7 @@ void HyMtTranslateEngine::onUpdateUI(InputContextUpdateUIEvent &event) {
         return;
     }
 
-    if (!autoTranslateActive_) {
+    if (!state->autoTranslateActive) {
         if (state->panel.pendingCommitSource.empty()) {
             state->cancelPreview();
         }
@@ -821,19 +913,15 @@ void HyMtTranslateEngine::onUpdateUI(InputContextUpdateUIEvent &event) {
 }
 
 void HyMtTranslateEngine::onCommitFilter(InputContext *ic, std::string &orig) {
-    if (bypassCommitFilter_ || !autoTranslateActive_ || !ic) {
+    if (bypassCommitFilter_ || !ic) {
         return;
     }
     auto *state = ic->propertyFor(&stateFactory_);
-    if (!state) {
-        return;
-    }
-    if (!isChineseInputMethod(ic) && state->panel.sentenceBuffer.empty()) {
+    if (!state || !state->autoTranslateActive) {
         return;
     }
 
-    // Hold committed text (including leading English letters/words and
-    // punctuation) inside the per-IC buffer so phrase-by-phrase typing
+    // Hold committed text inside the per-IC buffer so phrase-by-phrase typing
     // assembles one coherent sentence before translating.
     if (!hymt::shouldBufferCommit(state->panel.sentenceBuffer, orig)) {
         return;
@@ -850,10 +938,11 @@ void HyMtTranslateEngine::onCommitFilter(InputContext *ic, std::string &orig) {
                 return;
             }
             InputContext *targetIc = icRef.get();
-            if (!targetIc || !autoTranslateActive_) {
+            if (!targetIc) {
                 return;
             }
-            if (auto *ctxState = targetIc->propertyFor(&stateFactory_)) {
+            if (auto *ctxState = targetIc->propertyFor(&stateFactory_);
+                ctxState && ctxState->autoTranslateActive) {
                 refreshBufferPanel(targetIc, ctxState, true);
             }
         });
