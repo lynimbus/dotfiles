@@ -35,6 +35,15 @@ assert_contains() {
 	fi
 }
 
+write_stub() {
+	local path="$1"
+	{
+		printf '#!%s\n' "$BASH"
+		cat
+	} >"$path"
+	chmod +x "$path"
+}
+
 # ---------------------------------------------------------------------------
 # 1. Unit tests via sourcing scripts/bump-packages.sh (verifies BASH_SOURCE guard)
 # ---------------------------------------------------------------------------
@@ -121,13 +130,27 @@ make_fake_repo() {
 	install -m 755 "$repo_src/scripts/bump-packages.sh" "$dir/scripts/bump-packages.sh"
 
 	# Stub git (not a git checkout unless caller creates .git)
-	cat >"$dir/bin/git" <<'EOF'
-#!/usr/bin/env bash
+	write_stub "$dir/bin/git" <<'EOF'
 echo "fatal: not a git repository" >&2
 exit 129
 EOF
-	chmod +x "$dir/bin/git"
-	sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$dir/bin/git"
+}
+
+write_nix_eval_stub() {
+	local dir="$1"
+	{
+		cat <<'EOF'
+if [ "${1:-}" = "eval" ] && [[ "$*" == *"bumpMatrix"* ]]; then
+	cat <<'JSON'
+EOF
+		cat
+		cat <<'EOF'
+JSON
+	exit 0
+fi
+exit 0
+EOF
+	} | write_stub "$dir/bin/nix"
 }
 
 # ---------------------------------------------------------------------------
@@ -156,8 +179,7 @@ cat >"$combo_repo/pkgs/mygo.nix" <<'EOF'
 EOF
 
 nix_build_log="$combo_repo/nix-build.log"
-cat >"$combo_repo/bin/nix" <<EOF
-#!/usr/bin/env bash
+write_stub "$combo_repo/bin/nix" <<EOF
 if [ "\${1:-}" = "eval" ] && [[ "\$*" == *"bumpMatrix"* ]]; then
 	cat <<'JSON'
 {
@@ -182,12 +204,9 @@ if [ "\${1:-}" = "build" ]; then
 fi
 exit 0
 EOF
-chmod +x "$combo_repo/bin/nix"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$combo_repo/bin/nix"
 
 nv_keyfile_log="$combo_repo/nvfetcher-keyfile.log"
-cat >"$combo_repo/bin/nvfetcher" <<EOF
-#!/usr/bin/env bash
+write_stub "$combo_repo/bin/nvfetcher" <<EOF
 set -euo pipefail
 keyfile=""
 while [ \$# -gt 0 ]; do
@@ -203,16 +222,11 @@ cat "\$keyfile" >"$nv_keyfile_log"
 printf '{"sing-box":{"version":"1.15.0-beta.9"}}\n' >pkgs/_sources/generated.json
 printf '{ fetchurl }: { sing-box = { version = "1.15.0-beta.9"; }; }\n' >pkgs/_sources/generated.nix
 EOF
-chmod +x "$combo_repo/bin/nvfetcher"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$combo_repo/bin/nvfetcher"
 
-cat >"$combo_repo/bin/nix-update" <<'EOF'
-#!/usr/bin/env bash
+write_stub "$combo_repo/bin/nix-update" <<'EOF'
 set -euo pipefail
 perl -pi -e 's/1\.0\.0/1.0.1/g' pkgs/mygo.nix
 EOF
-chmod +x "$combo_repo/bin/nix-update"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$combo_repo/bin/nix-update"
 
 combo_out="$(PATH="$combo_repo/bin:$PATH" GITHUB_TOKEN="test-tok" BUMP_RETRY_DELAY=0 bash "$combo_repo/scripts/bump-packages.sh" 2>&1)" && combo_rc=0 || combo_rc=$?
 assert_eq "$combo_rc" "0" "combined nvfetcher + nix-update batch exits 0"
@@ -240,8 +254,7 @@ printf '{"sing-box":{"version":"1.15.0-beta.8"}}\n' >"$nvrb_repo/pkgs/_sources/g
 cp "$nvrb_repo/pkgs/_sources/generated.nix" "$work_dir/nv.orig.nix"
 cp "$nvrb_repo/pkgs/_sources/generated.json" "$work_dir/nv.orig.json"
 
-cat >"$nvrb_repo/bin/nix" <<'EOF'
-#!/usr/bin/env bash
+write_stub "$nvrb_repo/bin/nix" <<'EOF'
 if [ "${1:-}" = "eval" ] && [[ "$*" == *"bumpMatrix"* ]]; then
 	printf '{"sing-box":null}\n'
 	exit 0
@@ -256,16 +269,11 @@ if [ "${1:-}" = "build" ]; then
 fi
 exit 0
 EOF
-chmod +x "$nvrb_repo/bin/nix"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$nvrb_repo/bin/nix"
 
-cat >"$nvrb_repo/bin/nvfetcher" <<'EOF'
-#!/usr/bin/env bash
+write_stub "$nvrb_repo/bin/nvfetcher" <<'EOF'
 printf '{"sing-box":{"version":"1.15.0-beta.9"}}\n' >pkgs/_sources/generated.json
 printf '{ fetchurl }: { sing-box = { version = "1.15.0-beta.9"; }; }\n' >pkgs/_sources/generated.nix
 EOF
-chmod +x "$nvrb_repo/bin/nvfetcher"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$nvrb_repo/bin/nvfetcher"
 
 nvrb_out="$(PATH="$nvrb_repo/bin:$PATH" BUMP_RETRY_DELAY=0 bash "$nvrb_repo/scripts/bump-packages.sh" sing-box 2>&1)" && nvrb_rc=0 || nvrb_rc=$?
 assert_eq "$nvrb_rc" "1" "nvfetcher build failure exits 1"
@@ -287,10 +295,7 @@ cat >"$noop_repo/pkgs/kero.nix" <<'EOF'
 { version ? "2.1.36" }: { inherit version; }
 EOF
 
-cat >"$noop_repo/bin/nix" <<'EOF'
-#!/usr/bin/env bash
-if [ "${1:-}" = "eval" ] && [[ "$*" == *"bumpMatrix"* ]]; then
-	cat <<'JSON'
+write_nix_eval_stub "$noop_repo" <<'JSON'
 {
   "kero": {
     "flags": ["--build"],
@@ -300,19 +305,10 @@ if [ "${1:-}" = "eval" ] && [[ "$*" == *"bumpMatrix"* ]]; then
   }
 }
 JSON
-	exit 0
-fi
-exit 0
-EOF
-chmod +x "$noop_repo/bin/nix"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$noop_repo/bin/nix"
 
-cat >"$noop_repo/bin/nix-update" <<'EOF'
-#!/usr/bin/env bash
+write_stub "$noop_repo/bin/nix-update" <<'EOF'
 git diff --word-diff=porcelain pkgs/kero.nix
 EOF
-chmod +x "$noop_repo/bin/nix-update"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$noop_repo/bin/nix-update"
 
 noop_out="$(PATH="$noop_repo/bin:$PATH" BUMP_RETRY_DELAY=0 bash "$noop_repo/scripts/bump-packages.sh" kero 2>&1)" && noop_rc=0 || noop_rc=$?
 assert_eq "$noop_rc" "0" "normal unchanged nix-update package exits 0 via git shim noop"
@@ -338,10 +334,7 @@ cat >"$rb_repo/pkgs/omega.nix" <<'EOF'
 { version ? "1.0.0" }: { inherit version; }
 EOF
 
-cat >"$rb_repo/bin/nix" <<'EOF'
-#!/usr/bin/env bash
-if [ "${1:-}" = "eval" ] && [[ "$*" == *"bumpMatrix"* ]]; then
-	cat <<'JSON'
+write_nix_eval_stub "$rb_repo" <<'JSON'
 {
   "alpha": {
     "flags": ["--build"],
@@ -363,15 +356,8 @@ if [ "${1:-}" = "eval" ] && [[ "$*" == *"bumpMatrix"* ]]; then
   }
 }
 JSON
-	exit 0
-fi
-exit 0
-EOF
-chmod +x "$rb_repo/bin/nix"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$rb_repo/bin/nix"
 
-cat >"$rb_repo/bin/nix-update" <<'EOF'
-#!/usr/bin/env bash
+write_stub "$rb_repo/bin/nix-update" <<'EOF'
 set -euo pipefail
 case "$*" in
 *legacyPackages.x86_64-linux.alpha*)
@@ -387,8 +373,6 @@ case "$*" in
 	;;
 esac
 EOF
-chmod +x "$rb_repo/bin/nix-update"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$rb_repo/bin/nix-update"
 
 rb_out="$(PATH="$rb_repo/bin:$PATH" BUMP_RETRY_DELAY=0 bash "$rb_repo/scripts/bump-packages.sh" alpha beta omega 2>&1)" && rb_rc=0 || rb_rc=$?
 assert_eq "$rb_rc" "1" "batch with one failing package exits 1"
@@ -417,10 +401,7 @@ cat >"$sig_repo/pkgs/beta.nix" <<'EOF'
 EOF
 cp "$sig_repo/pkgs/beta.nix" "$work_dir/sig-beta.orig.nix"
 
-cat >"$sig_repo/bin/nix" <<'EOF'
-#!/usr/bin/env bash
-if [ "${1:-}" = "eval" ] && [[ "$*" == *"bumpMatrix"* ]]; then
-	cat <<'JSON'
+write_nix_eval_stub "$sig_repo" <<'JSON'
 {
   "alpha": {
     "flags": ["--build"],
@@ -436,16 +417,9 @@ if [ "${1:-}" = "eval" ] && [[ "$*" == *"bumpMatrix"* ]]; then
   }
 }
 JSON
-	exit 0
-fi
-exit 0
-EOF
-chmod +x "$sig_repo/bin/nix"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$sig_repo/bin/nix"
 
 sig_pid_file="$sig_repo/bump.pid"
-cat >"$sig_repo/bin/nix-update" <<EOF
-#!/usr/bin/env bash
+write_stub "$sig_repo/bin/nix-update" <<EOF
 set -euo pipefail
 case "\$*" in
 *legacyPackages.x86_64-linux.alpha*)
@@ -458,8 +432,6 @@ case "\$*" in
 	;;
 esac
 EOF
-chmod +x "$sig_repo/bin/nix-update"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$sig_repo/bin/nix-update"
 
 sig_log="$sig_repo/out.log"
 (
@@ -491,10 +463,7 @@ cat >"$fb_repo/pkgs/orphan.nix" <<'EOF'
 { version ? "1.0.0" }: { inherit version; }
 EOF
 
-cat >"$fb_repo/bin/nix" <<'EOF'
-#!/usr/bin/env bash
-if [ "${1:-}" = "eval" ] && [[ "$*" == *"bumpMatrix"* ]]; then
-	cat <<'JSON'
+write_nix_eval_stub "$fb_repo" <<'JSON'
 {
   "orphan": {
     "flags": ["--build"],
@@ -504,20 +473,11 @@ if [ "${1:-}" = "eval" ] && [[ "$*" == *"bumpMatrix"* ]]; then
   }
 }
 JSON
-	exit 0
-fi
-exit 0
-EOF
-chmod +x "$fb_repo/bin/nix"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$fb_repo/bin/nix"
 
-cat >"$fb_repo/bin/nix-update" <<'EOF'
-#!/usr/bin/env bash
+write_stub "$fb_repo/bin/nix-update" <<'EOF'
 perl -pi -e 's/1\.0\.0/1.0.1/g' pkgs/orphan.nix
 exit 1
 EOF
-chmod +x "$fb_repo/bin/nix-update"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$fb_repo/bin/nix-update"
 
 fb_out="$(PATH="$fb_repo/bin:$PATH" BUMP_RETRY_DELAY=0 bash "$fb_repo/scripts/bump-packages.sh" orphan 2>&1)" && fb_rc=0 || fb_rc=$?
 assert_eq "$fb_rc" "1" "fallback unresolved package exits 1"
