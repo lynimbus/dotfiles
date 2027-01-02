@@ -1,7 +1,7 @@
 {
   lib,
   stdenv,
-  fetchurl,
+  callPackage,
   alsa-lib,
   asar,
   at-spi2-atk,
@@ -38,32 +38,31 @@
   pipewire,
   systemdLibs,
   wrapGAppsHook3,
-  # Google addresses a release as `${version}-${buildId}`: the download
-  # directory carries a build id that upstream renumbers on every upload, and
-  # only the update manifest states it. So the two literals move together —
-  # "just bump antigravity-hub" reads both out of that manifest and writes them
-  # here, and the URL below only resolves once both are in place.
+  # Source, version, and buildId are managed by nvfetcher (pkgs/nvfetcher.toml
+  # -> pkgs/_sources/generated.nix), which reads Google's update manifest as
+  # `${version}-${buildId}` because the download directory carries a build id
+  # that upstream renumbers on every upload.
   #
   # nixpkgs carries this package too, but its release pin trails upstream's: on
   # 2026-11-16 nixpkgs still held 2.29.0 while the app was on 2.32.1, and the
   # bump for it was sitting unmerged in NixOS/nixpkgs#587894. overlay.nix
   # replaces the nixpkgs attribute in place.
-  version ? "2.43.1",
-  buildId ? "4643048328658944",
-  hash ? "sha256-Ku1ZvFvoxQ32s7dQC6ebhz3M132AhgbofOVPGXHM5Eo=",
 }:
 
+let
+  source = (callPackage ./_sources/generated.nix { }).antigravity-hub;
+  parts = builtins.match "^([^-]+)-([0-9]+)$" source.version;
+  version =
+    if parts != null then
+      builtins.elemAt parts 0
+    else
+      throw "antigravity-hub: unexpected nvfetcher version '${source.version}'";
+  buildId = builtins.elemAt parts 1;
+in
 stdenv.mkDerivation {
   pname = "antigravity-hub";
   inherit version;
-
-  # Only the x86_64-linux asset is pinned. This flake builds one system, and a
-  # bump rewrites the hash of the system it runs on; pinning the other assets
-  # would leave their hashes silently stale instead of failing to evaluate.
-  src = fetchurl {
-    url = "https://storage.googleapis.com/antigravity-public/antigravity-hub/${version}-${buildId}/linux-x64/Antigravity.tar.gz";
-    inherit hash;
-  };
+  inherit (source) src;
 
   __structuredAttrs = true;
   strictDeps = true;
@@ -173,17 +172,9 @@ stdenv.mkDerivation {
   '';
 
   passthru = {
-    # The literal the URL is built from, read back by scripts/bump-packages.sh so a
-    # build id is never replaced by matching a number it guesses at.
     inherit buildId;
-
-    # The manifest is Google's own: it states the version at the top and every
-    # asset's URL, whose path segment is `${version}-${buildId}`. --build proves
-    # the hash nix-update prefetched and the version the upload states.
-    bump = [
-      "--build"
-      "--bump-app-manifest=https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/latest-x64-linux.yml"
-    ];
+    # Managed by nvfetcher (pkgs/nvfetcher.toml), not nix-update.
+    bump = null;
   };
 
   meta = {

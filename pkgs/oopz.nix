@@ -1,18 +1,20 @@
 {
   lib,
   stdenvNoCC,
-  fetchFromGitHub,
+  callPackage,
   electron,
   jq,
   copyDesktopItems,
   makeDesktopItem,
   makeShellWrapper,
-  # The tag and the source hash come from the same release;
-  # "just bump oopz" (nix-update) rewrites both literals together.
-  version ? "2.0.1",
-  hash ? "sha256-lyVpAyFJl/0QY8YARswV3AK305oSe5MGA+kB4hIZ484=",
+  # Source and version are managed by nvfetcher (pkgs/nvfetcher.toml ->
+  # pkgs/_sources/generated.nix).
 }:
 
+let
+  source = (callPackage ./_sources/generated.nix { }).oopz;
+  version = lib.removePrefix "v" source.version;
+in
 stdenvNoCC.mkDerivation {
   pname = "oopz";
   inherit version;
@@ -21,12 +23,7 @@ stdenvNoCC.mkDerivation {
   # that page and nothing is compiled. The AppImage and deb assets are the same
   # shell with Electron 45 bundled in, which would add ~100MB and a second copy
   # of Chromium to patch; this package runs the nixpkgs runtime instead.
-  src = fetchFromGitHub {
-    owner = "miaoermua";
-    repo = "oopz-electron";
-    tag = "v${version}";
-    inherit hash;
-  };
+  inherit (source) src;
 
   dontConfigure = true;
   dontBuild = true;
@@ -88,7 +85,8 @@ stdenvNoCC.mkDerivation {
     runHook postInstallCheck
   '';
 
-  passthru.bump = [ "--build" ];
+  # Managed by nvfetcher (pkgs/nvfetcher.toml), not nix-update.
+  passthru.bump = null;
 
   meta = {
     description = "Electron shell for the OOPZ voice chat web client";

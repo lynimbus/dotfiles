@@ -1,73 +1,28 @@
 #!/usr/bin/env bash
-# Move the packages in pkgs/ that track an upstream release to that release's
-# latest version.
+# Move the rolling packages in pkgs/ to their latest upstream releases.
 #
-# A package pins its version and every hash as literals in its own file, and
-# nix-update rewrites them through '--flake legacyPackages.<system>.<attr>':
-# version, asset hash, vendorHash and any --custom-dep in the same file move in
-# one run, so no release has a second version source that can drift.
+# Two updaters share this single entry point:
 #
-# Which packages track a release, and the extra nix-update flags each needs, is
-# declared by the package file itself in passthru.bump; flake.nix collects them
-# into legacyPackages.<system>.bumpMatrix. Adding a package therefore never
-# means editing this script.
+#   1. nvfetcher (pkgs/nvfetcher.toml -> pkgs/_sources/generated.{nix,json})
+#      Manages prebuilt binaries, AppImages, git-HEAD packages, and custom
+#      manifests (e.g. antigravity-hub, browseros-neo, proton-wineland-bin,
+#      paseo, sing-box, radmin-vpn-linux, oopz, blackhole, antigravity-cli).
+#      Runs serially per package with -f '^<pkg>$', passes GITHUB_TOKEN via a
+#      temporary keyfile and environment, and runs `nix build --no-link .#<pkg>`
+#      whenever a package's generated entry changes.
 #
-# Some tokens in passthru.bump are not nix-update flags but indices this
-# script reads itself, before nix-update runs:
-#
-#   --bump-app-manifest=<url>
-#                         Google's app update manifest, the electron-updater
-#                         shape Antigravity publishes: the version at the top,
-#                         and in every asset URL that same version with the
-#                         build id appended as the path segment ahead of the
-#                         platform. The download only resolves with both, so
-#                         the script reads both out of the one answer and
-#                         writes the build id itself; see app_manifest_release.
-#
-# --bump-app-manifest= names a build id that must be in the file before
-# nix-update fetches that version, so it is written first.
+#   2. nix-update (legacyPackages.<system>.<attr>)
+#      Manages the remaining packages that declare passthru.bump (e.g. Go
+#      source builds with vendorHash: mygo, kero, mayoi, mygo-music).
 #
 # Usage:
-#   scripts/bump-packages.sh              # every package that tracks a release
-#   scripts/bump-packages.sh sing-box mygo # just those
+#   scripts/bump-packages.sh                # every rolling package
+#   scripts/bump-packages.sh sing-box mygo  # just those
 #
-# A failed rewrite can leave a half-updated file, version written and hash not.
-# Each resolved package file is snapshotted before write_build_id or nix-update
-# runs and restored automatically on failure or INT/TERM, so only the failing
-# package is rolled back while earlier successful bumps in the same batch stay
-# intact. If a package file cannot be resolved from bumpMatrix, the run falls
-# back to comparing checksums and reporting a dirty failure.
-#
-# The failure modes measured on 2026-11-09, plus one for the jj-only checkout,
-# decide the defences below:
-#
-#   - A fetchurl package is re-fetched unconditionally: nix-update's version
-#     comparison treats a fetchurl src as changed every time, because the
-#     derivation carries no rev to compare. sing-box's 31MB asset then has to
-#     be downloaded to confirm a hash that is already correct, and a transient
-#     504 from release-assets.githubusercontent.com (nix's built-in curl window
-#     is about 11s) ends the run with exit 1. Retrying is the right answer for
-#     that and wrong for anything deterministic, hence the narrow match below:
-#     version detection, a regex that matches nothing, an eval failure or a
-#     failed --build behave the same on every attempt.
-#   - A handshake can be cut instead of answered with 504: on 2026-11-19
-#     dl.google.com ended the ClientHello with an unexpected EOF (curl exit 35)
-#     and took the r8 index read with it. That EOF turned out to be DNS -- the
-#     machine resolved the host to a China-only edge node its proxy exit cannot
-#     use, while a Google IP answered 200 -- but a cut handshake is a network
-#     break like a reset, not a deterministic failure, so 35 is retried.
-#   - A prebuilt binary can be served stale inside the release window, where
-#     the CDN serves previous bytes behind a new tag's URL and nix-update
-#     prefetches the old hash while writing the new version. Packages whose
-#     hashes are release assets therefore carry --build, which runs the build
-#     and install checks (including versionCheckHook) during the bump rather
-#     than at switch time; source-built packages have vendorHash covered by
-#     nix-update itself.
-#   - nix-update shells out to `git diff` when the version it found equals the
-#     pin (update.py: update_version -> git.old_version_from_git). Letting an
-#     empty diff succeed makes nix-update fall through to replace_version and
-#     re-fetch every src and dependency hash for an unchanged package. See the
-#     git shim below.
+# Every package runs with a pre-bump snapshot (pkgs/_sources/generated.{nix,json}
+# for nvfetcher packages, or the resolved pkgs/<name>.nix for nix-update
+# packages). A failure or INT/TERM rolls back only the in-flight package so
+# earlier successful bumps in the same batch remain intact.
 set -euo pipefail
 
 # shellcheck source=scripts/lib.sh
@@ -75,15 +30,25 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 system=x86_64-linux
 NET_RETRY_RE='502|503|504|cannot download|failed to retrieve hash|timed out|Failed to connect|Connection reset|curl: \((6|7|22|28|35)\)'
-VERSION_RE='^[0-9]+(\.[0-9]+)*([.-][0-9A-Za-z]+)*$'
 retries="${BUMP_RETRIES:-2}"
 retry_delay="${BUMP_RETRY_DELAY:-30}"
 nix_update_noop_marker='[bump] nix-update probed an unchanged checkout for its old version'
 
+nvfetcher_toml="pkgs/nvfetcher.toml"
+nvfetcher_out="pkgs/_sources"
+nvfetcher_nix="$nvfetcher_out/generated.nix"
+nvfetcher_json="$nvfetcher_out/generated.json"
+
 shim_dir=""
 active_pkg=""
+active_kind=""
 active_file=""
 active_snapshot=""
+active_nv_nix_snap=""
+active_nv_nix_existed=0
+active_nv_json_snap=""
+active_nv_json_existed=0
+nvfetcher_keyfile=""
 nix_update_cmd=(nix-update)
 nix_update_env=()
 matrix=""
@@ -98,14 +63,73 @@ clear_active_snapshot() {
 	if [ -n "${active_snapshot:-}" ]; then
 		rm -f -- "$active_snapshot"
 	fi
+	if [ -n "${active_nv_nix_snap:-}" ]; then
+		rm -f -- "$active_nv_nix_snap"
+	fi
+	if [ -n "${active_nv_json_snap:-}" ]; then
+		rm -f -- "$active_nv_json_snap"
+	fi
 	active_pkg=""
+	active_kind=""
 	active_file=""
 	active_snapshot=""
+	active_nv_nix_snap=""
+	active_nv_nix_existed=0
+	active_nv_json_snap=""
+	active_nv_json_existed=0
+}
+
+restore_nvfetcher_snapshots() {
+	local p="$1" changed=0
+	if ((active_nv_nix_existed)); then
+		if [ -f "$active_nv_nix_snap" ] && { [ ! -f "$nvfetcher_nix" ] || ! cmp -s -- "$active_nv_nix_snap" "$nvfetcher_nix"; }; then
+			cp -p -- "$active_nv_nix_snap" "$nvfetcher_nix" 2>/dev/null || return 1
+			changed=1
+		fi
+	elif [ -e "$nvfetcher_nix" ]; then
+		rm -f -- "$nvfetcher_nix"
+		changed=1
+	fi
+
+	if ((active_nv_json_existed)); then
+		if [ -f "$active_nv_json_snap" ] && { [ ! -f "$nvfetcher_json" ] || ! cmp -s -- "$active_nv_json_snap" "$nvfetcher_json"; }; then
+			cp -p -- "$active_nv_json_snap" "$nvfetcher_json" 2>/dev/null || return 1
+			changed=1
+		fi
+	elif [ -e "$nvfetcher_json" ]; then
+		rm -f -- "$nvfetcher_json"
+		changed=1
+	fi
+
+	if ((changed)); then
+		echo "[bump] $p failed; rolled back $nvfetcher_out/generated.{nix,json}" >&2
+	else
+		echo "[bump] $p failed before modifying $nvfetcher_out/generated.{nix,json}; nothing to restore" >&2
+	fi
 }
 
 on_signal() {
 	local sig="$1"
-	if [ -n "${active_file:-}" ] && [ -n "${active_snapshot:-}" ] && [ -f "$active_snapshot" ]; then
+	if [ "$active_kind" = "nvfetcher" ]; then
+		local restored=0
+		if ((active_nv_nix_existed)) && [ -f "$active_nv_nix_snap" ] && ! cmp -s -- "$active_nv_nix_snap" "$nvfetcher_nix" 2>/dev/null; then
+			cp -p -- "$active_nv_nix_snap" "$nvfetcher_nix" 2>/dev/null || true
+			restored=1
+		elif ((!active_nv_nix_existed)) && [ -e "$nvfetcher_nix" ]; then
+			rm -f -- "$nvfetcher_nix"
+			restored=1
+		fi
+		if ((active_nv_json_existed)) && [ -f "$active_nv_json_snap" ] && ! cmp -s -- "$active_nv_json_snap" "$nvfetcher_json" 2>/dev/null; then
+			cp -p -- "$active_nv_json_snap" "$nvfetcher_json" 2>/dev/null || true
+			restored=1
+		elif ((!active_nv_json_existed)) && [ -e "$nvfetcher_json" ]; then
+			rm -f -- "$nvfetcher_json"
+			restored=1
+		fi
+		if ((restored)); then
+			echo "[bump] $active_pkg interrupted ($sig); rolled back $nvfetcher_out/generated.{nix,json}" >&2
+		fi
+	elif [ -n "${active_file:-}" ] && [ -n "${active_snapshot:-}" ] && [ -f "$active_snapshot" ]; then
 		if ! cmp -s -- "$active_snapshot" "$active_file"; then
 			cp -p -- "$active_snapshot" "$active_file" 2>/dev/null || true
 			echo "[bump] $active_pkg interrupted ($sig); rolled back ${active_file#"$repo_dir/"}" >&2
@@ -117,6 +141,31 @@ on_signal() {
 	kill -s "$sig" "$$" 2>/dev/null || exit 130
 }
 
+init_shim_dir() {
+	if [ -z "${shim_dir:-}" ]; then
+		shim_dir="$(mktemp -d)" || die "cannot create a temporary directory"
+		trap 'cleanup' EXIT
+		trap 'on_signal INT' INT
+		trap 'on_signal TERM' TERM
+	fi
+}
+
+# Prepare a temporary TOML keyfile so nvfetcher/nvchecker authenticates to the
+# GitHub API instead of hitting the anonymous 60 req/hr limit.
+setup_nvfetcher_keyfile() {
+	local token="${GITHUB_TOKEN:-}" escaped
+	nvfetcher_keyfile=""
+	[ -n "$token" ] || return 0
+	init_shim_dir
+	nvfetcher_keyfile="$shim_dir/nvfetcher-keyfile.toml"
+	escaped="${token//\\/\\\\}"
+	escaped="${escaped//\"/\\\"}"
+	(
+		umask 077
+		printf '[keys]\ngithub = "%s"\n' "$escaped" >"$nvfetcher_keyfile"
+	) || die "cannot write nvfetcher keyfile"
+}
+
 # nix-update relies on two assumptions that break in this repo:
 #
 #   1. In a jj-only checkout (no .git), nix-update asks git for the old version
@@ -124,37 +173,27 @@ on_signal() {
 #      update_version -> git.old_version_from_git). That `git diff` exits 129
 #      and kills the run for every already-current package. Even in a colocated
 #      jj/git checkout, letting an empty `git diff` succeed with exit 0 causes
-#      nix-update to fall through to replace_version; any fetchurl package whose
-#      --version-regex stripped a tag prefix (e.g. sing-box) then sees
-#      new_version.rev != null and re-fetches and rebuilds an unchanged package.
-#      Intercept `--word-diff=porcelain`: in a colocated checkout, delegate to
-#      real git only when the target file actually has an uncommitted diff;
-#      otherwise emit a marker and exit 42 so nix_update treats it as current.
-#      When BUMP_ALLOW_SAME_VERSION=1 (a same-version buildId hotfix), allow
-#      `--word-diff=porcelain` to exit 0 so nix-update refreshes the asset hash
-#      and runs --build instead of skipping as unchanged.
+#      nix-update to fall through to replace_version. Intercept
+#      `--word-diff=porcelain`: delegate to real git only when the target file
+#      actually has an uncommitted diff; otherwise emit a marker and exit 42 so
+#      nix_update treats it as current.
 #   2. nix-update calls `nix flake metadata --json` to copy the local flake into
 #      /nix/store before passing that store path to `nix-instantiate` via
-#      `builtins.getFlake` (options.py: get_flake_store_path). With Nix 2.35's
-#      fetch-tree on a colocated git checkout, `nix flake metadata --json`
-#      computes and prints `/nix/store/...-source` lazily without realizing it
-#      on disk, so `nix-instantiate` fails with "No such file or directory" —
-#      both before and immediately after nix-update edits a package file.
-#      Shimming `nix` to capture `nix flake metadata --json` and run `nix flake
-#      prefetch --json .` only when `.path` does not already exist on disk
-#      realizes changed trees without re-hashing unchanged ones.
+#      `builtins.getFlake`. With Nix 2.35's fetch-tree on a colocated git
+#      checkout, `nix flake metadata --json` computes `/nix/store/...-source`
+#      lazily without realizing it on disk, so `nix-instantiate` fails with
+#      "No such file or directory". Shimming `nix` to run `nix flake prefetch
+#      --json .` only when `.path` does not already exist realizes changed
+#      trees without re-hashing unchanged ones.
 #
 # nixpkgs wraps nix-update with makeWrapper, which prepends its own nix/bin to
 # PATH and would shadow our nix shim. When `.nix-update-wrapped` sits beside the
 # resolved binary, invoke it directly with our shim dir ahead of the wrapper's
 # PATH entries.
-setup_shims() {
+setup_nix_update_shims() {
 	local real_nix real_git has_git nix_update_bin nix_update_wrapped wrapper_path
 
-	shim_dir="$(mktemp -d)" || die "cannot create a temporary directory"
-	trap 'cleanup' EXIT
-	trap 'on_signal INT' INT
-	trap 'on_signal TERM' TERM
+	init_shim_dir
 
 	real_nix="$(command -v nix)" || die "nix is not on PATH"
 	{
@@ -197,12 +236,6 @@ EOF
 		cat <<'EOF'
 for arg in "$@"; do
 	if [ "$arg" = "--word-diff=porcelain" ]; then
-		if [ "${BUMP_ALLOW_SAME_VERSION:-0}" = 1 ]; then
-			if [ "$has_git" = 1 ]; then
-				"$real_git" "$@" 2>/dev/null || true
-			fi
-			exit 0
-		fi
 		if [ "$has_git" = 1 ]; then
 			if diff_out="$("$real_git" "$@" 2>/dev/null)" && [ -n "$diff_out" ]; then
 				printf '%s\n' "$diff_out"
@@ -232,80 +265,9 @@ EOF
 	fi
 }
 
-valid_version() {
-	[[ "$1" =~ $VERSION_RE ]]
-}
-
-# The release a Google app update manifest announces: version on the first
-# line, build id on the next.
-#
-# The manifest (Antigravity App publishes one per platform under
-# antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/)
-# states a release twice: `version:` at the top, and in every asset URL that
-# same version with the build id appended,
-# antigravity-hub/2.32.1-6001966350991360/. The storage path only resolves with
-# both, so the second half is read out of the path rather than guessed at — and
-# only from a segment that starts with the version the same answer states,
-# which is what keeps a release caught halfway through rollout from writing a
-# version from one upload and a build id from another.
-#
-# The answer is YAML and only this one line is taken from it, so the parse is a
-# sed and a grep rather than a dependency on a YAML reader neither this script
-# nor the machines it runs on otherwise have.
-app_manifest_release() {
-	local url="$1" yml version segment build_id
-	yml="$(curl -fsSL --retry 2 --retry-delay 2 "$url")" || return 1
-	version="$(sed -n '/^version:[[:space:]]*[^[:space:]]*$/{s/^version:[[:space:]]*//;p;q;}' <<<"$yml")"
-	[ -n "$version" ] || return 1
-	segment="$(awk '{
-		n = split($0, parts, /[ \t\/]+/)
-		for (i = 1; i <= n; i++) {
-			if (parts[i] ~ /^[0-9]+(\.[0-9]+)+-[0-9]+$/) {
-				print parts[i]
-				exit
-			}
-		}
-	}' <<<"$yml")"
-	[ -n "$segment" ] || return 1
-	case "$segment" in
-	"$version"-*) build_id="${segment#"$version"-}" ;;
-	*) return 1 ;;
-	esac
-	printf '%s\n%s\n' "$version" "$build_id"
-}
-
-# True when the first version is newer than the second, comparing numeric
-# components of a dotted version rather than text. A leading "v" and any
-# non-numeric suffix after the digits are ignored.
-version_newer() {
-	local a="$1" b="$2" i x y
-	local -a as bs
-	IFS=. read -r -a as <<<"${a#v}"
-	IFS=. read -r -a bs <<<"${b#v}"
-	for ((i = 0; i < ${#as[@]} || i < ${#bs[@]}; i++)); do
-		x="${as[i]:-0}"
-		y="${bs[i]:-0}"
-		# A suffix (a -rc1, a date) is dropped; the digits before it are what
-		# compared. %%[!0-9]* keeps the whole string when it is already all digits,
-		# and an empty part counts as 0, so a shorter version is not "newer".
-		case "$x" in *[!0-9]*) x="${x%%[!0-9]*}" ;; esac
-		case "$y" in *[!0-9]*) y="${y%%[!0-9]*}" ;; esac
-		x="${x:-0}"
-		y="${y:-0}"
-		if ((10#$x > 10#$y)); then
-			return 0
-		fi
-		if ((10#$x < 10#$y)); then
-			return 1
-		fi
-	done
-	return 1
-}
-
 # stdout and stderr are teed to a per-package log, so the terminal keeps showing
-# progress and the failure can still be classified. The exit code is the
-# command's, not tee's.
-run_nix_update() {
+# progress and transient network failures can still be classified and retried.
+run_with_retry() {
 	local p="$1"
 	shift
 	local log attempt=0 rc
@@ -331,10 +293,7 @@ run_nix_update() {
 	done
 }
 
-# Runs nix-update with the git shim on PATH. Only the no-op decision reads a
-# marker, and it is a marker the shim above wrote itself: nix-update's error
-# wording is never consulted for control flow. The VersionError hint below is
-# just a hint; if its wording changes, the exit code still decides the outcome.
+# Runs nix-update with the git shim on PATH.
 nix_update() {
 	local p="$1" log rc
 	shift
@@ -360,62 +319,88 @@ nix_update() {
 		rm -f "$log"
 		return 0
 	fi
-	# The shim answers before nix-update rewrites anything, so no package file
-	# changed and no traceback needs to reach the terminal.
 	if grep -qF -- "$nix_update_noop_marker" "$log"; then
 		rm -f "$log"
 		echo "[bump] $p: already current" >&2
 		return 0
 	fi
-	if grep -q 'VersionError: Please specify the version' "$log"; then
-		echo "[bump] $p: nix-update cannot enumerate this package's releases; declare a version index in passthru.bump (--bump-app-manifest=)" >&2
-	fi
 	rm -f "$log"
 	return "$rc"
 }
 
-# Reads a package's declared version index once. Runs inside run_nix_update's
-# retry loop so an index that 502s is retried on the same terms as a release
-# asset that does, and its error text is in the log the retry match reads.
-resolve_index_once() {
-	local p="$1" kind="$2" url="$3" out_file="$4"
-	local version="" build_id="" out
-	case "$kind" in
-	app-manifest)
-		if ! out="$(app_manifest_release "$url")"; then
-			echo "[bump] $p: cannot read the app manifest $url" >&2
-			return 1
-		fi
-		version="$(sed -n 1p <<<"$out")"
-		build_id="$(sed -n 2p <<<"$out")"
-		echo "[bump] $p: $url publishes $version-$build_id" >&2
-		;;
-	*)
-		echo "[bump] $p: unknown index kind $kind" >&2
-		return 1
-		;;
-	esac
-	printf '%s\n%s\n' "$version" "$build_id" >"$out_file"
+regex_escape() {
+	printf '%s' "$1" | sed 's/[][\.^$*+?(){}|]/\\&/g'
 }
 
-# Rewrites the build id a package file pins. The file and old value come from
-# bumpMatrix (derived from meta.position and passthru.buildId), so the
-# replacement cannot land on another number that happens to sit in the same file.
-write_build_id() {
-	local p="$1" new="$2" file old
-	file="$(package_file "$p")" || return 1
-	old="$(jq -r --arg p "$p" '.[$p].buildId // empty' <<<"$matrix")"
-	if [ -z "$old" ]; then
-		echo "[bump] $p: missing passthru.buildId in bumpMatrix" >&2
+nvfetcher_entry_json() {
+	local p="$1"
+	if [ -f "$nvfetcher_json" ]; then
+		jq -c --arg p "$p" '.[$p] // null' "$nvfetcher_json"
+	else
+		printf 'null\n'
+	fi
+}
+
+bump_nvfetcher_pkg() {
+	local p="$1" before_entry after_entry escaped_p rc=0
+	local -a nv_args=(-c "$nvfetcher_toml" -o "$nvfetcher_out")
+
+	init_shim_dir
+	active_pkg="$p"
+	active_kind="nvfetcher"
+	active_nv_nix_existed=0
+	active_nv_json_existed=0
+	active_nv_nix_snap="$shim_dir/$p.generated.nix.snapshot"
+	active_nv_json_snap="$shim_dir/$p.generated.json.snapshot"
+
+	if [ -f "$nvfetcher_nix" ]; then
+		cp -p -- "$nvfetcher_nix" "$active_nv_nix_snap" || die "cannot snapshot $nvfetcher_nix"
+		active_nv_nix_existed=1
+	fi
+	if [ -f "$nvfetcher_json" ]; then
+		cp -p -- "$nvfetcher_json" "$active_nv_json_snap" || die "cannot snapshot $nvfetcher_json"
+		active_nv_json_existed=1
+	fi
+
+	before_entry="$(nvfetcher_entry_json "$p")"
+	escaped_p="$(regex_escape "$p")"
+	nv_args+=(-f "^${escaped_p}$")
+	if [ -n "$nvfetcher_keyfile" ]; then
+		nv_args+=(-k "$nvfetcher_keyfile")
+	fi
+
+	if ! run_with_retry "$p" nvfetcher "${nv_args[@]}"; then
+		restore_nvfetcher_snapshots "$p" || true
+		clear_active_snapshot
 		return 1
 	fi
-	[ "$old" != "$new" ] || return 0
-	if ! grep -qF -- "$old" "$file"; then
-		echo "[bump] $p: $file carries no build id $old" >&2
+
+	after_entry="$(nvfetcher_entry_json "$p")"
+	if [ "$before_entry" = "$after_entry" ]; then
+		echo "[bump] $p: already current" >&2
+		echo "[bump] $p ok"
+		clear_active_snapshot
+		return 0
+	fi
+
+	if [ "$after_entry" = "null" ]; then
+		echo "[bump] $p: missing from $nvfetcher_json after nvfetcher run" >&2
+		restore_nvfetcher_snapshots "$p" || true
+		clear_active_snapshot
 		return 1
 	fi
-	OLD="$old" NEW="$new" perl -pi -e 's/\Q$ENV{OLD}\E/$ENV{NEW}/g' "$file"
-	echo "[bump] $p: build id -> $new" >&2
+
+	echo "[bump] $p: building .#$p to verify updated source" >&2
+	run_with_retry "$p" nix build --no-link ".#$p" || rc=$?
+	if ((rc != 0)); then
+		restore_nvfetcher_snapshots "$p" || true
+		clear_active_snapshot
+		return "$rc"
+	fi
+
+	echo "[bump] $p ok"
+	clear_active_snapshot
+	return 0
 }
 
 # The file a package was defined in, as a path in the checkout, read from
@@ -436,8 +421,6 @@ package_file() {
 	printf '%s\n' "$file"
 }
 
-# A checksum of every package file, used only as a fallback when a package's
-# own file is absent from bumpMatrix.
 pkgs_checksum() {
 	find pkgs -maxdepth 1 -type f -name '*.nix' -print0 |
 		sort -z |
@@ -445,8 +428,6 @@ pkgs_checksum() {
 		sha256sum
 }
 
-# A checksum of just one package's own file from bumpMatrix, taken before and
-# after one package's run to tell whether a failure left a half-written file.
 file_checksum() {
 	local p="$1" rel
 	rel="$(jq -r --arg p "$p" '.[$p].file // empty' <<<"$matrix")"
@@ -482,141 +463,119 @@ handle_package_failure() {
 	fi
 }
 
+read_nvfetcher_names() {
+	if [ -f "$nvfetcher_toml" ]; then
+		nix eval --impure --json --expr "builtins.attrNames (builtins.fromTOML (builtins.readFile \"$repo_dir/$nvfetcher_toml\"))" ||
+			die "cannot parse $nvfetcher_toml"
+	else
+		printf '[]\n'
+	fi
+}
+
 main() {
 	cd "$repo_dir" || exit 1
 	github_token
-	setup_shims
+	init_shim_dir
 
 	matrix="$(nix eval --json ".#legacyPackages.$system.bumpMatrix")" ||
 		die "cannot evaluate .#legacyPackages.$system.bumpMatrix"
 
-	# Packages that track a release, alphabetical.
-	local -a rolling=() pkgs=() dedup_pkgs=() fail=() pass=()
-	mapfile -t rolling < <(jq -r 'to_entries[] | select(.value != null) | .key' <<<"$matrix")
-	((${#rolling[@]})) || die "no package declares passthru.bump"
+	local nv_names_json
+	nv_names_json="$(read_nvfetcher_names)"
 
-	local p kind url arg version build_id res_file current current_build_id
-	local same_version_hotfix pkg_file snapshot before bump_rc
+	local -a nv_all=() nu_all=() nv_pkgs=() nu_pkgs=() fail=() pass=()
+	mapfile -t nv_all < <(jq -r '.[]' <<<"$nv_names_json" | sort -u)
+	mapfile -t nu_all < <(jq -r 'to_entries[] | select(.value != null) | .key' <<<"$matrix" | sort -u)
 
-	pkgs=("$@")
-	if ((${#pkgs[@]} == 0)); then
-		pkgs=("${rolling[@]}")
-	else
-		local -A seen_pkg=()
-		for p in "${pkgs[@]}"; do
-			printf '%s\n' "${rolling[@]}" | grep -qx -- "$p" ||
-				die "$p does not track a release (no passthru.bump); known: ${rolling[*]}"
-			[ -n "${seen_pkg[$p]:-}" ] && continue
-			seen_pkg[$p]=1
-			dedup_pkgs+=("$p")
-		done
-		pkgs=("${dedup_pkgs[@]}")
+	if ((${#nv_all[@]} == 0 && ${#nu_all[@]} == 0)); then
+		die "no package declared in $nvfetcher_toml or passthru.bump"
 	fi
 
-	for p in "${pkgs[@]}"; do
-		kind=""
-		url=""
-		pass=()
-		while IFS= read -r arg; do
-			case "$arg" in
-			--bump-app-manifest=*)
-				kind="app-manifest"
-				url="${arg#--bump-app-manifest=}"
-				;;
-			*) pass+=("$arg") ;;
-			esac
-		done < <(jq -r --arg p "$p" '.[$p].flags[]' <<<"$matrix")
-
-		version=""
-		build_id=""
-		same_version_hotfix=0
-		if [ -n "$kind" ]; then
-			res_file="$shim_dir/$p.res"
-			if ! run_nix_update "$p" resolve_index_once "$p" "$kind" "$url" "$res_file"; then
-				fail+=("$p")
-				echo "[bump] $p failed before writing any package file; nothing to restore" >&2
-				continue
-			fi
-			version="$(sed -n 1p "$res_file")"
-			build_id="$(sed -n 2p "$res_file")"
-			if ! valid_version "$version"; then
-				echo "[bump] $p: refusing invalid version format" >&2
-				fail+=("$p")
-				echo "[bump] $p failed before writing any package file; nothing to restore" >&2
-				continue
-			fi
-			current="$(jq -r --arg p "$p" '.[$p].version // empty' <<<"$matrix")"
-			if [ -z "$current" ]; then
-				echo "[bump] $p: missing version in bumpMatrix" >&2
-				fail+=("$p")
-				echo "[bump] $p failed before writing any package file; nothing to restore" >&2
-				continue
-			fi
-			current_build_id=""
-			if [ "$kind" = "app-manifest" ]; then
-				current_build_id="$(jq -r --arg p "$p" '.[$p].buildId // empty' <<<"$matrix")"
-			fi
-			if version_newer "$version" "$current"; then
-				:
-			elif [ "$kind" = "app-manifest" ] && [ "$version" = "$current" ] && [ -n "$build_id" ] && [ "$build_id" != "$current_build_id" ]; then
-				same_version_hotfix=1
-				echo "[bump] $p: same-version hotfix $version ($current_build_id -> $build_id)" >&2
-			else
-				if [ "$kind" = "app-manifest" ] && [ "$version" = "$current" ] && [ -n "$current_build_id" ]; then
-					echo "[bump] $p: at $current ($current_build_id), not older than $version ($build_id)" >&2
-				else
-					echo "[bump] $p: at $current, not older than $version" >&2
-				fi
-				echo "[bump] $p ok"
-				continue
-			fi
-			pass+=("--version=$version")
-		fi
-
-		pkg_file=""
-		snapshot=""
-		before=""
-		if pkg_file="$(package_file "$p" 2>/dev/null)"; then
-			snapshot="$shim_dir/$p.snapshot"
-			cp -p -- "$pkg_file" "$snapshot" || die "cannot snapshot $pkg_file"
-			active_pkg="$p"
-			active_file="$pkg_file"
-			active_snapshot="$snapshot"
-		else
-			before="$(file_checksum "$p")"
-		fi
-
-		# The download URL carries the build id, so it has to be in the file before
-		# nix-update fetches the release the version names. Done once before the
-		# retry loop so a network retry does not fail looking for the old build id.
-		if [ -n "$build_id" ] && ! write_build_id "$p" "$build_id"; then
-			fail+=("$p")
-			handle_package_failure "$p" "$pkg_file" "$snapshot" "$before"
-			clear_active_snapshot
-			continue
-		fi
-
-		bump_rc=0
-		if ((same_version_hotfix)); then
-			BUMP_ALLOW_SAME_VERSION=1 run_nix_update "$p" nix_update "$p" "${pass[@]}" || bump_rc=$?
-		else
-			run_nix_update "$p" nix_update "$p" "${pass[@]}" || bump_rc=$?
-		fi
-
-		if ((bump_rc == 0)); then
-			echo "[bump] $p ok"
-		else
-			fail+=("$p")
-			handle_package_failure "$p" "$pkg_file" "$snapshot" "$before"
-		fi
-		clear_active_snapshot
+	local -A is_nv=() is_nu=() seen_pkg=()
+	local p
+	for p in "${nv_all[@]}"; do
+		[ -n "$p" ] && is_nv["$p"]=1
 	done
+	for p in "${nu_all[@]}"; do
+		[ -n "$p" ] && is_nu["$p"]=1
+	done
+
+	if (($# == 0)); then
+		nv_pkgs=("${nv_all[@]}")
+		nu_pkgs=("${nu_all[@]}")
+	else
+		for p in "$@"; do
+			if [ -n "${is_nv[$p]:-}" ] && [ -n "${is_nu[$p]:-}" ]; then
+				die "$p is declared in both $nvfetcher_toml and passthru.bump"
+			elif [ -n "${is_nv[$p]:-}" ]; then
+				[ -n "${seen_pkg[$p]:-}" ] && continue
+				seen_pkg["$p"]=1
+				nv_pkgs+=("$p")
+			elif [ -n "${is_nu[$p]:-}" ]; then
+				[ -n "${seen_pkg[$p]:-}" ] && continue
+				seen_pkg["$p"]=1
+				nu_pkgs+=("$p")
+			else
+				die "$p does not track a release (not in $nvfetcher_toml or passthru.bump); known nvfetcher: ${nv_all[*]:-none}; known nix-update: ${nu_all[*]:-none}"
+			fi
+		done
+	fi
+
+	local total=$((${#nv_pkgs[@]} + ${#nu_pkgs[@]}))
+
+	# 1. Run nvfetcher packages serially.
+	if ((${#nv_pkgs[@]} > 0)); then
+		command -v nvfetcher >/dev/null || die "nvfetcher is not on PATH (it comes from modules/dev/nix-tools.nix)"
+		setup_nvfetcher_keyfile
+		for p in "${nv_pkgs[@]}"; do
+			if ! bump_nvfetcher_pkg "$p"; then
+				fail+=("$p")
+			fi
+		done
+	fi
+
+	# 2. Run remaining nix-update packages serially.
+	if ((${#nu_pkgs[@]} > 0)); then
+		setup_nix_update_shims
+		local arg pkg_file snapshot before bump_rc
+		for p in "${nu_pkgs[@]}"; do
+			pass=()
+			while IFS= read -r arg; do
+				pass+=("$arg")
+			done < <(jq -r --arg p "$p" '.[$p].flags[]' <<<"$matrix")
+
+			pkg_file=""
+			snapshot=""
+			before=""
+			active_kind="nix-update"
+			if pkg_file="$(package_file "$p" 2>/dev/null)"; then
+				snapshot="$shim_dir/$p.snapshot"
+				cp -p -- "$pkg_file" "$snapshot" || die "cannot snapshot $pkg_file"
+				active_pkg="$p"
+				active_file="$pkg_file"
+				active_snapshot="$snapshot"
+			else
+				before="$(file_checksum "$p")"
+			fi
+
+			bump_rc=0
+			run_with_retry "$p" nix_update "$p" "${pass[@]}" || bump_rc=$?
+
+			if ((bump_rc == 0)); then
+				echo "[bump] $p ok"
+			else
+				fail+=("$p")
+				handle_package_failure "$p" "$pkg_file" "$snapshot" "$before"
+			fi
+			clear_active_snapshot
+		done
+	fi
 
 	if ((${#fail[@]})); then
 		echo "[bump] failed: ${fail[*]}" >&2
 		exit 1
 	fi
-	echo "[bump] all ${#pkgs[@]} package(s) updated"
+	echo "[bump] all $total package(s) updated"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

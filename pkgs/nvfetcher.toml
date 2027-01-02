@@ -1,0 +1,126 @@
+# Managed sources updated by `nvfetcher` (via `scripts/bump-packages.sh` / `just bump`).
+# Regenerates pkgs/_sources/generated.nix and pkgs/_sources/generated.json.
+# Future packages can also use `src.aur = "<pkg>"`, `src.pypi`, etc.
+
+[antigravity-cli]
+src.github = "google-antigravity/antigravity-cli"
+fetch.url = "https://github.com/google-antigravity/antigravity-cli/releases/download/$ver/agy_cli_linux_x64.tar.gz"
+
+[antigravity-hub]
+src.cmd = '''
+set -eu
+yml="$(curl -fsSL --retry 2 --retry-delay 2 https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/latest-x64-linux.yml)"
+version="$(printf '%s\n' "$yml" | sed -n '/^version:[[:space:]]*[^[:space:]]*$/{s/^version:[[:space:]]*//;p;q;}')"
+[ -n "$version" ] || { echo "antigravity-hub manifest missing version" >&2; exit 1; }
+segment="$(printf '%s\n' "$yml" | awk '{
+  n = split($0, parts, /[ \t\/]+/)
+  for (i = 1; i <= n; i++) {
+    if (parts[i] ~ /^[0-9]+(\.[0-9]+)+-[0-9]+$/) {
+      print parts[i]
+      exit
+    }
+  }
+}')"
+case "$segment" in
+  "$version"-*) printf '%s\n' "$segment" ;;
+  *) echo "antigravity-hub manifest mismatch: version=$version segment=$segment" >&2; exit 1 ;;
+esac
+'''
+fetch.url = "https://storage.googleapis.com/antigravity-public/antigravity-hub/$ver/linux-x64/Antigravity.tar.gz"
+
+[blackhole]
+src.git = "https://github.com/tommy0103/blackhole.git"
+fetch.github = "tommy0103/blackhole"
+git.date_format = "%Y-%m-%d"
+
+[browseros-neo]
+# Upstream publishes browserclaw/* releases whose tag can differ from the
+# BrowserOS_neo_v*_x64.AppImage asset version (e.g. browserclaw/v0.52.0 shipped
+# BrowserOS_neo_v0.52.1.1_x64.AppImage). Encode "<tag>/<asset>" as $ver so the
+# URL always resolves, and parse the app version out in pkgs/browseros-neo.nix.
+src.cmd = '''
+set -eu
+url="https://api.github.com/repos/browseros-ai/BrowserOS/releases?per_page=100"
+if [ -n "${GITHUB_TOKEN:-}" ]; then
+  resp="$(curl -fsSL --retry 2 --retry-delay 2 -H "Authorization: Bearer $GITHUB_TOKEN" "$url")"
+else
+  resp="$(curl -fsSL --retry 2 --retry-delay 2 "$url")"
+fi
+printf '%s\n' "$resp" | jq -er '
+  [.[]
+    | select((.draft | not) and (.tag_name | startswith("browserclaw/")))
+    | .tag_name as $tag
+    | (.assets
+        | map(.name | select(test("^BrowserOS_neo_v[0-9.]+_x64\\.AppImage$")))
+        | sort_by(capture("v(?<v>[0-9.]+)").v | split(".") | map(tonumber))
+        | last) as $asset
+    | select($asset != null)
+    | "\($tag)/\($asset)"
+  ] | first
+'
+'''
+fetch.url = "https://github.com/browseros-ai/BrowserOS/releases/download/$ver"
+url.name = "BrowserOS_neo_x64.AppImage"
+
+[oopz]
+src.github = "miaoermua/oopz-electron"
+fetch.github = "miaoermua/oopz-electron"
+
+[paseo]
+# Track latest published release including nightly/prerelease that ships
+# Paseo-x86_64.AppImage. Uses src.cmd because nixpkgs' nvfetcher 0.8.0 does not
+# emit include_prereleases for src.prerelease = true (added in 0.8.1).
+src.cmd = '''
+set -eu
+url="https://api.github.com/repos/getpaseo/paseo/releases?per_page=20"
+if [ -n "${GITHUB_TOKEN:-}" ]; then
+  resp="$(curl -fsSL --retry 2 --retry-delay 2 -H "Authorization: Bearer $GITHUB_TOKEN" "$url")"
+else
+  resp="$(curl -fsSL --retry 2 --retry-delay 2 "$url")"
+fi
+printf '%s\n' "$resp" | jq -er '
+  [.[]
+    | select((.draft | not) and (.assets | any(.name == "Paseo-x86_64.AppImage")))
+    | .tag_name
+    | ltrimstr("v")
+  ] | first
+'
+'''
+fetch.url = "https://github.com/getpaseo/paseo/releases/download/v$ver/Paseo-x86_64.AppImage"
+
+[proton-wineland-bin]
+# Query published Releases API (draft tags 404 before CI uploads tarballs) and
+# restrict to X.Y-YYYYMMDD so hotfix tags like -hf1 do not shadow newer builds.
+src.cmd = '''
+set -eu
+url="https://api.github.com/repos/nanomatters/proton-salkim/releases?per_page=30"
+if [ -n "${GITHUB_TOKEN:-}" ]; then
+  resp="$(curl -fsSL --retry 2 --retry-delay 2 -H "Authorization: Bearer $GITHUB_TOKEN" "$url")"
+else
+  resp="$(curl -fsSL --retry 2 --retry-delay 2 "$url")"
+fi
+printf '%s\n' "$resp" | jq -er '
+  [.[]
+    | select((.draft | not) and (.prerelease | not))
+    | .tag_name
+    | select(test("^wineland-[0-9]+\\.[0-9]+-[0-9]+$"))
+    | ltrimstr("wineland-")
+  ]
+  | sort_by(split("-") | [(.[0] | split(".") | map(tonumber)), (.[1] | tonumber)])
+  | last
+'
+'''
+fetch.url = "https://github.com/nanomatters/proton-salkim/releases/download/wineland-$ver/proton-wineland-$ver-x86_64_v3.tar.xz"
+
+[radmin-vpn-linux]
+src.github = "baptisterajaut/radmin-vpn-linux"
+src.prefix = "v"
+fetch.url = "https://github.com/baptisterajaut/radmin-vpn-linux/releases/download/v$ver/RadminVPN-Linux-x86_64.AppImage"
+
+[sing-box]
+# Track upstream unstable prerelease tags (alpha/beta/rc) only so bumps never
+# drift onto the stable channel.
+src.github_tag = "SagerNet/sing-box"
+src.include_regex = "^v\\d+\\.\\d+\\.\\d+-(alpha|beta|rc)\\.\\d+$"
+src.prefix = "v"
+fetch.url = "https://github.com/SagerNet/sing-box/releases/download/v$ver/sing-box-$ver-linux-amd64.tar.gz"
