@@ -77,7 +77,7 @@ in
   '';
 
   deadnix = pkgs.runCommandLocal "check-deadnix" { nativeBuildInputs = [ pkgs.deadnix ]; } ''
-    deadnix --fail ${nixSrc}
+    deadnix --fail --exclude ${nixSrc}/pkgs/_sources/generated.nix ${nixSrc}
     touch $out
   '';
 

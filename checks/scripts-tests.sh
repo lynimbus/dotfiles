@@ -39,102 +39,22 @@ assert_contains() {
 # 1. Unit tests via sourcing scripts/bump-packages.sh (verifies BASH_SOURCE guard)
 # ---------------------------------------------------------------------------
 
-unit_bin="$work_dir/unit-bin"
-mkdir -p "$unit_bin"
-
-cat >"$unit_bin/curl" <<'EOF'
-#!/usr/bin/env bash
-url="${*: -1}"
-case "$url" in
-*valid-app.yml)
-	cat <<'YML'
-version: 2.43.1
-files:
-  - url: https://storage.googleapis.com/antigravity-public/antigravity-hub/2.43.1-4643048328658944/linux-x64/Antigravity.tar.gz
-YML
-	;;
-*mismatch-app.yml)
-	cat <<'YML'
-version: 2.44.0
-files:
-  - url: https://storage.googleapis.com/antigravity-public/antigravity-hub/2.43.1-4643048328658944/linux-x64/Antigravity.tar.gz
-YML
-	;;
-*missing-ver-app.yml)
-	printf 'files:\n  - url: https://example.com/2.43.1-123/app.tar.gz\n'
-	;;
-*valid-manifest.json)
-	printf '{"version":"1.2.3"}\n'
-	;;
-*bad-manifest.json)
-	printf '{"version":"not a version!"}\n'
-	;;
-*empty-manifest.json)
-	printf '{}\n'
-	;;
-*maven-metadata.xml)
-	cat <<'XML'
-<metadata>
-  <versioning>
-    <latest>9.6.0-alpha12</latest>
-    <release>9.6.0-alpha12</release>
-    <versions>
-      <version>9.5.9</version>
-      <version>9.5.29</version>
-      <version>9.6.0-alpha12</version>
-      <version>9.6.0-beta1</version>
-    </versions>
-  </versioning>
-</metadata>
-XML
-	;;
-*maven-prerelease-only.xml)
-	printf '<metadata><versioning><versions><version>1.0.0-alpha1</version></versions></versioning></metadata>\n'
-	;;
-*)
-	echo "unexpected url: $url" >&2
-	exit 22
-	;;
-esac
-EOF
-chmod +x "$unit_bin/curl"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$unit_bin/curl"
-
-# Source bump-packages.sh in a subshell with no nix/nix-update on PATH to confirm
-# sourcing does not execute main() or setup_shims().
-run_unit_tests() {
+if (
 	# shellcheck source=/dev/null
 	source "$repo_src/scripts/bump-packages.sh"
 
-	# version_newer tests
-	version_newer "2.0.0" "1.9.9" || exit 10
-	version_newer "1.10.0" "1.9.0" || exit 11
-	version_newer "v2.1.0" "2.0.9" || exit 12
-	! version_newer "2.1.0" "2.1" || exit 13
-	version_newer "2.1.1" "2.1" || exit 14
-	! version_newer "2.1.0" "2.1.0" || exit 15
-	! version_newer "1.9.0" "2.0.0" || exit 16
-	version_newer "2.0.0-rc1" "1.9.9" || exit 17
-	! version_newer "2.0.0-rc2" "2.0.0-rc1" || exit 18
-	version_newer "1.09" "1.08" || exit 19
+	[ "$(regex_escape "foo.bar+baz")" = 'foo\.bar\+baz' ] || exit 10
 
-	# app_manifest_release tests
-	out="$(app_manifest_release "https://example.test/valid-app.yml")"
-	[ "$(sed -n 1p <<<"$out")" = "2.43.1" ] || exit 20
-	[ "$(sed -n 2p <<<"$out")" = "4643048328658944" ] || exit 21
-	! app_manifest_release "https://example.test/mismatch-app.yml" || exit 22
-	! app_manifest_release "https://example.test/missing-ver-app.yml" || exit 23
-
-	# NET_RETRY_RE retry behavior via run_nix_update
-	# shellcheck disable=SC2034 # read by sourced run_nix_update
+	# NET_RETRY_RE retry behavior via run_with_retry
+	# shellcheck disable=SC2034 # read by sourced run_with_retry
 	retries=2
-	# shellcheck disable=SC2034 # read by sourced run_nix_update
+	# shellcheck disable=SC2034 # read by sourced run_with_retry
 	retry_delay=0
 	count_file="$work_dir/retry-count"
 
 	# Transient network errors retry and succeed on attempt 3
 	printf '0\n' >"$count_file"
-	# shellcheck disable=SC2317,SC2329 # invoked indirectly by run_nix_update
+	# shellcheck disable=SC2317,SC2329 # invoked indirectly via run_with_retry
 	flaky_net() {
 		local n
 		n="$(cat "$count_file")"
@@ -154,12 +74,12 @@ run_unit_tests() {
 			;;
 		esac
 	}
-	run_nix_update "flaky-pkg" flaky_net >/dev/null 2>&1 || exit 50
+	run_with_retry "flaky-pkg" flaky_net >/dev/null 2>&1 || exit 50
 	[ "$(cat "$count_file")" = "3" ] || exit 51
 
 	# Deterministic error does NOT retry
 	printf '0\n' >"$count_file"
-	# shellcheck disable=SC2317,SC2329 # invoked indirectly by run_nix_update
+	# shellcheck disable=SC2317,SC2329 # invoked indirectly via run_with_retry
 	deterministic_err() {
 		local n
 		n="$(cat "$count_file")"
@@ -168,12 +88,12 @@ run_unit_tests() {
 		echo "VersionError: Please specify the version" >&2
 		return 1
 	}
-	! run_nix_update "det-pkg" deterministic_err >/dev/null 2>&1 || exit 52
+	! run_with_retry "det-pkg" deterministic_err >/dev/null 2>&1 || exit 52
 	[ "$(cat "$count_file")" = "1" ] || exit 53
 
 	# Persistent transient error stops after retries + 1 attempts
 	printf '0\n' >"$count_file"
-	# shellcheck disable=SC2317,SC2329 # invoked indirectly by run_nix_update
+	# shellcheck disable=SC2317,SC2329 # invoked indirectly via run_with_retry
 	always_503() {
 		local n
 		n="$(cat "$count_file")"
@@ -182,12 +102,10 @@ run_unit_tests() {
 		echo "HTTP 503 Service Unavailable" >&2
 		return 1
 	}
-	! run_nix_update "down-pkg" always_503 >/dev/null 2>&1 || exit 54
+	! run_with_retry "down-pkg" always_503 >/dev/null 2>&1 || exit 54
 	[ "$(cat "$count_file")" = "3" ] || exit 55
-}
-
-if (PATH="$unit_bin:$PATH" run_unit_tests); then
-	pass "unit tests (BASH_SOURCE guard, version_newer, app_manifest_release, NET_RETRY_RE)"
+); then
+	pass "unit tests (BASH_SOURCE guard, regex_escape, NET_RETRY_RE)"
 else
 	fail "unit tests failed (exit $?)"
 fi
@@ -198,7 +116,7 @@ fi
 
 make_fake_repo() {
 	local dir="$1"
-	mkdir -p "$dir/scripts" "$dir/pkgs" "$dir/bin"
+	mkdir -p "$dir/scripts" "$dir/pkgs/_sources" "$dir/bin"
 	install -m 644 "$repo_src/scripts/lib.sh" "$dir/scripts/lib.sh"
 	install -m 755 "$repo_src/scripts/bump-packages.sh" "$dir/scripts/bump-packages.sh"
 
@@ -213,161 +131,172 @@ EOF
 }
 
 # ---------------------------------------------------------------------------
-# 2. Same-version buildId hotfix (jj-only checkout, bypasses git shim exit-42)
+# 2. Combined nvfetcher + nix-update run with keyfile & build check
 # ---------------------------------------------------------------------------
 
-hotfix_repo="$work_dir/hotfix"
-make_fake_repo "$hotfix_repo"
+combo_repo="$work_dir/combo"
+make_fake_repo "$combo_repo"
 
-cat >"$hotfix_repo/pkgs/antigravity-hub.nix" <<'EOF'
-{
-  version ? "2.43.1",
-  buildId ? "1111111111",
-  hash ? "sha256-oldhash=",
-}:
-{ inherit version buildId hash; }
+cat >"$combo_repo/pkgs/nvfetcher.toml" <<'EOF'
+[sing-box]
+src.github = "SagerNet/sing-box"
+fetch.url = "https://example.test/sing-box-$ver.tar.gz"
 EOF
 
-cat >"$hotfix_repo/bin/nix" <<'EOF'
+cat >"$combo_repo/pkgs/_sources/generated.nix" <<'EOF'
+{ fetchurl }: { sing-box = { version = "1.15.0-beta.8"; }; }
+EOF
+
+cat >"$combo_repo/pkgs/_sources/generated.json" <<'EOF'
+{"sing-box":{"version":"1.15.0-beta.8"}}
+EOF
+
+cat >"$combo_repo/pkgs/mygo.nix" <<'EOF'
+{ version ? "1.0.0" }: { inherit version; }
+EOF
+
+nix_build_log="$combo_repo/nix-build.log"
+cat >"$combo_repo/bin/nix" <<EOF
 #!/usr/bin/env bash
-if [ "${1:-}" = "eval" ]; then
+if [ "\${1:-}" = "eval" ] && [[ "\$*" == *"bumpMatrix"* ]]; then
 	cat <<'JSON'
 {
-  "antigravity-hub": {
-    "flags": ["--build", "--bump-app-manifest=https://example.test/app.yml"],
-    "version": "2.43.1",
-    "buildId": "1111111111",
-    "file": "pkgs/antigravity-hub.nix"
+  "sing-box": null,
+  "mygo": {
+    "flags": ["--version=unstable", "--build"],
+    "version": "1.0.0",
+    "buildId": null,
+    "file": "pkgs/mygo.nix"
   }
 }
 JSON
 	exit 0
 fi
+if [ "\${1:-}" = "eval" ] && [[ "\$*" == *"nvfetcher.toml"* ]]; then
+	printf '["sing-box"]\n'
+	exit 0
+fi
+if [ "\${1:-}" = "build" ]; then
+	printf '%s\n' "\$*" >>"$nix_build_log"
+	exit 0
+fi
 exit 0
 EOF
-chmod +x "$hotfix_repo/bin/nix"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$hotfix_repo/bin/nix"
+chmod +x "$combo_repo/bin/nix"
+sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$combo_repo/bin/nix"
 
-cat >"$hotfix_repo/bin/curl" <<'EOF'
-#!/usr/bin/env bash
-cat <<'YML'
-version: 2.43.1
-files:
-  - url: https://storage.googleapis.com/antigravity-public/antigravity-hub/2.43.1-2222222222/linux-x64/Antigravity.tar.gz
-YML
-EOF
-chmod +x "$hotfix_repo/bin/curl"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$hotfix_repo/bin/curl"
-
-hotfix_args_log="$hotfix_repo/nix-update-args.log"
-cat >"$hotfix_repo/bin/nix-update" <<EOF
+nv_keyfile_log="$combo_repo/nvfetcher-keyfile.log"
+cat >"$combo_repo/bin/nvfetcher" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
-printf '%s\n' "\$*" >"$hotfix_args_log"
-# Probe git diff --word-diff=porcelain exactly as real nix-update does when version == current.
-git diff --word-diff=porcelain pkgs/antigravity-hub.nix
-# Confirm buildId was already updated before nix-update ran.
-grep -q '2222222222' pkgs/antigravity-hub.nix
-# Simulate hash refresh.
-perl -pi -e 's/sha256-oldhash=/sha256-newhash=/g' pkgs/antigravity-hub.nix
+keyfile=""
+while [ \$# -gt 0 ]; do
+	if [ "\$1" = "-k" ]; then
+		keyfile="\$2"
+		shift 2
+		continue
+	fi
+	shift
+done
+[ -n "\$keyfile" ] && [ -f "\$keyfile" ]
+cat "\$keyfile" >"$nv_keyfile_log"
+printf '{"sing-box":{"version":"1.15.0-beta.9"}}\n' >pkgs/_sources/generated.json
+printf '{ fetchurl }: { sing-box = { version = "1.15.0-beta.9"; }; }\n' >pkgs/_sources/generated.nix
 EOF
-chmod +x "$hotfix_repo/bin/nix-update"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$hotfix_repo/bin/nix-update"
+chmod +x "$combo_repo/bin/nvfetcher"
+sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$combo_repo/bin/nvfetcher"
 
-hotfix_out="$(PATH="$hotfix_repo/bin:$PATH" BUMP_RETRY_DELAY=0 bash "$hotfix_repo/scripts/bump-packages.sh" antigravity-hub 2>&1)" && hotfix_rc=0 || hotfix_rc=$?
-assert_eq "$hotfix_rc" "0" "same-version buildId hotfix exits 0"
-assert_contains "$hotfix_out" "same-version hotfix 2.43.1 (1111111111 -> 2222222222)" "same-version hotfix logs transition"
-assert_contains "$(cat "$hotfix_args_log")" "--build" "same-version hotfix passes --build to nix-update"
-assert_contains "$(cat "$hotfix_args_log")" "--version=2.43.1" "same-version hotfix passes --version to nix-update"
-assert_contains "$(cat "$hotfix_repo/pkgs/antigravity-hub.nix")" 'buildId ? "2222222222"' "same-version hotfix updates buildId"
-assert_contains "$(cat "$hotfix_repo/pkgs/antigravity-hub.nix")" 'hash ? "sha256-newhash="' "same-version hotfix refreshes asset hash"
-
-# ---------------------------------------------------------------------------
-# 3. Same-version same-buildId skips cleanly without invoking nix-update
-# ---------------------------------------------------------------------------
-
-skip_repo="$work_dir/skip"
-make_fake_repo "$skip_repo"
-
-cat >"$skip_repo/pkgs/antigravity-hub.nix" <<'EOF'
-{
-  version ? "2.43.1",
-  buildId ? "1111111111",
-  hash ? "sha256-oldhash=",
-}:
-{ inherit version buildId hash; }
-EOF
-
-cat >"$skip_repo/bin/nix" <<'EOF'
+cat >"$combo_repo/bin/nix-update" <<'EOF'
 #!/usr/bin/env bash
-if [ "${1:-}" = "eval" ]; then
-	cat <<'JSON'
-{
-  "antigravity-hub": {
-    "flags": ["--build", "--bump-app-manifest=https://example.test/app.yml"],
-    "version": "2.43.1",
-    "buildId": "1111111111",
-    "file": "pkgs/antigravity-hub.nix"
-  }
-}
-JSON
+set -euo pipefail
+perl -pi -e 's/1\.0\.0/1.0.1/g' pkgs/mygo.nix
+EOF
+chmod +x "$combo_repo/bin/nix-update"
+sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$combo_repo/bin/nix-update"
+
+combo_out="$(PATH="$combo_repo/bin:$PATH" GITHUB_TOKEN="test-tok" BUMP_RETRY_DELAY=0 bash "$combo_repo/scripts/bump-packages.sh" 2>&1)" && combo_rc=0 || combo_rc=$?
+assert_eq "$combo_rc" "0" "combined nvfetcher + nix-update batch exits 0"
+assert_contains "$(cat "$nv_keyfile_log")" 'github = "test-tok"' "nvfetcher receives temporary keyfile with GITHUB_TOKEN"
+assert_contains "$(cat "$nix_build_log")" "build --no-link .#sing-box" "updated nvfetcher package triggers nix build verification"
+assert_contains "$(cat "$combo_repo/pkgs/_sources/generated.json")" "1.15.0-beta.9" "nvfetcher updates generated.json"
+assert_contains "$(cat "$combo_repo/pkgs/mygo.nix")" "1.0.1" "nix-update updates remaining vendorHash package"
+assert_contains "$combo_out" "[bump] all 2 package(s) updated" "combined batch reports total updated count"
+
+# ---------------------------------------------------------------------------
+# 3. nvfetcher build failure rolls back generated.{nix,json}
+# ---------------------------------------------------------------------------
+
+nvrb_repo="$work_dir/nv-rollback"
+make_fake_repo "$nvrb_repo"
+
+cat >"$nvrb_repo/pkgs/nvfetcher.toml" <<'EOF'
+[sing-box]
+src.github = "SagerNet/sing-box"
+fetch.url = "https://example.test/sing-box-$ver.tar.gz"
+EOF
+
+printf '{ fetchurl }: { sing-box = { version = "1.15.0-beta.8"; }; }\n' >"$nvrb_repo/pkgs/_sources/generated.nix"
+printf '{"sing-box":{"version":"1.15.0-beta.8"}}\n' >"$nvrb_repo/pkgs/_sources/generated.json"
+cp "$nvrb_repo/pkgs/_sources/generated.nix" "$work_dir/nv.orig.nix"
+cp "$nvrb_repo/pkgs/_sources/generated.json" "$work_dir/nv.orig.json"
+
+cat >"$nvrb_repo/bin/nix" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "eval" ] && [[ "$*" == *"bumpMatrix"* ]]; then
+	printf '{"sing-box":null}\n'
 	exit 0
+fi
+if [ "${1:-}" = "eval" ] && [[ "$*" == *"nvfetcher.toml"* ]]; then
+	printf '["sing-box"]\n'
+	exit 0
+fi
+if [ "${1:-}" = "build" ]; then
+	echo "error: install check failed" >&2
+	exit 1
 fi
 exit 0
 EOF
-chmod +x "$skip_repo/bin/nix"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$skip_repo/bin/nix"
+chmod +x "$nvrb_repo/bin/nix"
+sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$nvrb_repo/bin/nix"
 
-cat >"$skip_repo/bin/curl" <<'EOF'
+cat >"$nvrb_repo/bin/nvfetcher" <<'EOF'
 #!/usr/bin/env bash
-cat <<'YML'
-version: 2.43.1
-files:
-  - url: https://storage.googleapis.com/antigravity-public/antigravity-hub/2.43.1-1111111111/linux-x64/Antigravity.tar.gz
-YML
+printf '{"sing-box":{"version":"1.15.0-beta.9"}}\n' >pkgs/_sources/generated.json
+printf '{ fetchurl }: { sing-box = { version = "1.15.0-beta.9"; }; }\n' >pkgs/_sources/generated.nix
 EOF
-chmod +x "$skip_repo/bin/curl"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$skip_repo/bin/curl"
+chmod +x "$nvrb_repo/bin/nvfetcher"
+sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$nvrb_repo/bin/nvfetcher"
 
-skip_called="$skip_repo/nix-update-called"
-cat >"$skip_repo/bin/nix-update" <<EOF
-#!/usr/bin/env bash
-touch "$skip_called"
-exit 99
-EOF
-chmod +x "$skip_repo/bin/nix-update"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$skip_repo/bin/nix-update"
-
-skip_out="$(PATH="$skip_repo/bin:$PATH" BUMP_RETRY_DELAY=0 bash "$skip_repo/scripts/bump-packages.sh" antigravity-hub 2>&1)" && skip_rc=0 || skip_rc=$?
-assert_eq "$skip_rc" "0" "same-version same-buildId exits 0"
-if [ ! -e "$skip_called" ]; then
-	pass "same-version same-buildId skips nix-update"
+nvrb_out="$(PATH="$nvrb_repo/bin:$PATH" BUMP_RETRY_DELAY=0 bash "$nvrb_repo/scripts/bump-packages.sh" sing-box 2>&1)" && nvrb_rc=0 || nvrb_rc=$?
+assert_eq "$nvrb_rc" "1" "nvfetcher build failure exits 1"
+assert_contains "$nvrb_out" "[bump] sing-box failed; rolled back pkgs/_sources/generated.{nix,json}" "nvfetcher build failure logs rollback"
+if cmp -s "$work_dir/nv.orig.nix" "$nvrb_repo/pkgs/_sources/generated.nix" && cmp -s "$work_dir/nv.orig.json" "$nvrb_repo/pkgs/_sources/generated.json"; then
+	pass "nvfetcher build failure restored generated.{nix,json} byte-for-byte"
 else
-	fail "same-version same-buildId unexpectedly invoked nix-update"
+	fail "nvfetcher build failure did NOT restore generated.{nix,json}"
 fi
-assert_contains "$skip_out" "not older than 2.43.1 (1111111111)" "same-version same-buildId logs skip reason"
 
 # ---------------------------------------------------------------------------
-# 4. Normal unchanged package still hits git shim exit-42 noop path
+# 4. Normal unchanged nix-update package hits git shim exit-42 noop path
 # ---------------------------------------------------------------------------
 
 noop_repo="$work_dir/noop"
 make_fake_repo "$noop_repo"
 
-cat >"$noop_repo/pkgs/sing-box.nix" <<'EOF'
-{ version ? "1.12.0" }: { inherit version; }
+cat >"$noop_repo/pkgs/kero.nix" <<'EOF'
+{ version ? "2.1.36" }: { inherit version; }
 EOF
 
 cat >"$noop_repo/bin/nix" <<'EOF'
 #!/usr/bin/env bash
-if [ "${1:-}" = "eval" ]; then
+if [ "${1:-}" = "eval" ] && [[ "$*" == *"bumpMatrix"* ]]; then
 	cat <<'JSON'
 {
-  "sing-box": {
+  "kero": {
     "flags": ["--build"],
-    "version": "1.12.0",
+    "version": "2.1.36",
     "buildId": null,
-    "file": "pkgs/sing-box.nix"
+    "file": "pkgs/kero.nix"
   }
 }
 JSON
@@ -380,14 +309,14 @@ sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$noop_repo/bin/nix"
 
 cat >"$noop_repo/bin/nix-update" <<'EOF'
 #!/usr/bin/env bash
-git diff --word-diff=porcelain pkgs/sing-box.nix
+git diff --word-diff=porcelain pkgs/kero.nix
 EOF
 chmod +x "$noop_repo/bin/nix-update"
 sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$noop_repo/bin/nix-update"
 
-noop_out="$(PATH="$noop_repo/bin:$PATH" BUMP_RETRY_DELAY=0 bash "$noop_repo/scripts/bump-packages.sh" sing-box 2>&1)" && noop_rc=0 || noop_rc=$?
-assert_eq "$noop_rc" "0" "normal unchanged package exits 0 via git shim noop"
-assert_contains "$noop_out" "[bump] sing-box: already current" "normal unchanged package logs already current"
+noop_out="$(PATH="$noop_repo/bin:$PATH" BUMP_RETRY_DELAY=0 bash "$noop_repo/scripts/bump-packages.sh" kero 2>&1)" && noop_rc=0 || noop_rc=$?
+assert_eq "$noop_rc" "0" "normal unchanged nix-update package exits 0 via git shim noop"
+assert_contains "$noop_out" "[bump] kero: already current" "normal unchanged nix-update package logs already current"
 
 # ---------------------------------------------------------------------------
 # 5. Rollback on failed partial write keeps earlier & later bumps intact
@@ -400,15 +329,10 @@ cat >"$rb_repo/pkgs/alpha.nix" <<'EOF'
 { version ? "1.0.0" }: { inherit version; }
 EOF
 
-cat >"$rb_repo/pkgs/antigravity-hub.nix" <<'EOF'
-{
-  version ? "2.43.1",
-  buildId ? "1111111111",
-  hash ? "sha256-original=",
-}:
-{ inherit version buildId hash; }
+cat >"$rb_repo/pkgs/beta.nix" <<'EOF'
+{ version ? "2.0.0", hash ? "sha256-original=" }: { inherit version hash; }
 EOF
-cp "$rb_repo/pkgs/antigravity-hub.nix" "$work_dir/antigravity-hub.orig.nix"
+cp "$rb_repo/pkgs/beta.nix" "$work_dir/beta.orig.nix"
 
 cat >"$rb_repo/pkgs/omega.nix" <<'EOF'
 { version ? "1.0.0" }: { inherit version; }
@@ -416,7 +340,7 @@ EOF
 
 cat >"$rb_repo/bin/nix" <<'EOF'
 #!/usr/bin/env bash
-if [ "${1:-}" = "eval" ]; then
+if [ "${1:-}" = "eval" ] && [[ "$*" == *"bumpMatrix"* ]]; then
 	cat <<'JSON'
 {
   "alpha": {
@@ -425,11 +349,11 @@ if [ "${1:-}" = "eval" ]; then
     "buildId": null,
     "file": "pkgs/alpha.nix"
   },
-  "antigravity-hub": {
-    "flags": ["--build", "--bump-app-manifest=https://example.test/app.yml"],
-    "version": "2.43.1",
-    "buildId": "1111111111",
-    "file": "pkgs/antigravity-hub.nix"
+  "beta": {
+    "flags": ["--build"],
+    "version": "2.0.0",
+    "buildId": null,
+    "file": "pkgs/beta.nix"
   },
   "omega": {
     "flags": ["--build"],
@@ -446,17 +370,6 @@ EOF
 chmod +x "$rb_repo/bin/nix"
 sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$rb_repo/bin/nix"
 
-cat >"$rb_repo/bin/curl" <<'EOF'
-#!/usr/bin/env bash
-cat <<'YML'
-version: 2.44.0
-files:
-  - url: https://storage.googleapis.com/antigravity-public/antigravity-hub/2.44.0-3333333333/linux-x64/Antigravity.tar.gz
-YML
-EOF
-chmod +x "$rb_repo/bin/curl"
-sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$rb_repo/bin/curl"
-
 cat >"$rb_repo/bin/nix-update" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -464,10 +377,9 @@ case "$*" in
 *legacyPackages.x86_64-linux.alpha*)
 	perl -pi -e 's/1\.0\.0/1.1.0/g' pkgs/alpha.nix
 	;;
-*legacyPackages.x86_64-linux.antigravity-hub*)
-	# Mutate version in addition to write_build_id's mutation, then fail.
-	perl -pi -e 's/2\.43\.1/2.44.0/g' pkgs/antigravity-hub.nix
-	echo "error: build failed for antigravity-hub" >&2
+*legacyPackages.x86_64-linux.beta*)
+	perl -pi -e 's/2\.0\.0/2.1.0/g' pkgs/beta.nix
+	echo "error: build failed for beta" >&2
 	exit 1
 	;;
 *legacyPackages.x86_64-linux.omega*)
@@ -478,10 +390,10 @@ EOF
 chmod +x "$rb_repo/bin/nix-update"
 sed -i "1s|^#!/usr/bin/env bash$|#!$BASH|" "$rb_repo/bin/nix-update"
 
-rb_out="$(PATH="$rb_repo/bin:$PATH" BUMP_RETRY_DELAY=0 bash "$rb_repo/scripts/bump-packages.sh" alpha antigravity-hub omega 2>&1)" && rb_rc=0 || rb_rc=$?
+rb_out="$(PATH="$rb_repo/bin:$PATH" BUMP_RETRY_DELAY=0 bash "$rb_repo/scripts/bump-packages.sh" alpha beta omega 2>&1)" && rb_rc=0 || rb_rc=$?
 assert_eq "$rb_rc" "1" "batch with one failing package exits 1"
-assert_contains "$rb_out" "[bump] antigravity-hub failed; rolled back pkgs/antigravity-hub.nix" "failing package logs rollback"
-if cmp -s "$work_dir/antigravity-hub.orig.nix" "$rb_repo/pkgs/antigravity-hub.nix"; then
+assert_contains "$rb_out" "[bump] beta failed; rolled back pkgs/beta.nix" "failing package logs rollback"
+if cmp -s "$work_dir/beta.orig.nix" "$rb_repo/pkgs/beta.nix"; then
 	pass "failed package restored byte-for-byte to pre-bump contents"
 else
 	fail "failed package was NOT restored to pre-bump contents"
@@ -490,7 +402,7 @@ assert_contains "$(cat "$rb_repo/pkgs/alpha.nix")" '1.1.0' "earlier successful p
 assert_contains "$(cat "$rb_repo/pkgs/omega.nix")" '1.2.0' "later package in batch still succeeds"
 
 # ---------------------------------------------------------------------------
-# 6. Rollback on TERM signal mid-bump
+# 6. Rollback on TERM signal mid-bump (nix-update)
 # ---------------------------------------------------------------------------
 
 sig_repo="$work_dir/signal"
@@ -503,11 +415,11 @@ EOF
 cat >"$sig_repo/pkgs/beta.nix" <<'EOF'
 { version ? "1.0.0", hash ? "sha256-orig=" }: { inherit version hash; }
 EOF
-cp "$sig_repo/pkgs/beta.nix" "$work_dir/beta.orig.nix"
+cp "$sig_repo/pkgs/beta.nix" "$work_dir/sig-beta.orig.nix"
 
 cat >"$sig_repo/bin/nix" <<'EOF'
 #!/usr/bin/env bash
-if [ "${1:-}" = "eval" ]; then
+if [ "${1:-}" = "eval" ] && [[ "$*" == *"bumpMatrix"* ]]; then
 	cat <<'JSON'
 {
   "alpha": {
@@ -561,7 +473,7 @@ else
 fi
 sig_out="$(cat "$sig_log")"
 assert_contains "$sig_out" "[bump] beta interrupted (TERM); rolled back pkgs/beta.nix" "TERM signal logs rollback"
-if cmp -s "$work_dir/beta.orig.nix" "$sig_repo/pkgs/beta.nix"; then
+if cmp -s "$work_dir/sig-beta.orig.nix" "$sig_repo/pkgs/beta.nix"; then
 	pass "TERM signal restored in-flight package byte-for-byte"
 else
 	fail "TERM signal did NOT restore in-flight package"
@@ -581,7 +493,7 @@ EOF
 
 cat >"$fb_repo/bin/nix" <<'EOF'
 #!/usr/bin/env bash
-if [ "${1:-}" = "eval" ]; then
+if [ "${1:-}" = "eval" ] && [[ "$*" == *"bumpMatrix"* ]]; then
 	cat <<'JSON'
 {
   "orphan": {

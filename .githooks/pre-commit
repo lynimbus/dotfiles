@@ -19,7 +19,14 @@ mapfile -d '' nix_files < <(
 
 if ((${#nix_files[@]} > 0)); then
   nixfmt --check "${nix_files[@]}"
-  deadnix --fail "${nix_files[@]}"
+  deadnix_files=()
+  for f in "${nix_files[@]}"; do
+    [[ "$f" == "./pkgs/_sources/generated.nix" ]] && continue
+    deadnix_files+=("$f")
+  done
+  if ((${#deadnix_files[@]} > 0)); then
+    deadnix --fail "${deadnix_files[@]}"
+  fi
 fi
 
 mapfile -d '' sh_files < <(
