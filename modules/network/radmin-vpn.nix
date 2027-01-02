@@ -9,8 +9,13 @@
   # adapter, which otherwise triggers NDIS adapter-removal crashes inside Wine.
   networking.networkmanager.unmanaged = [ "interface-name:radminvpn0" ];
 
-  # Allow inbound LAN/peer traffic on the Radmin VPN TAP interface declaratively.
-  networking.firewall.trustedInterfaces = [ "radminvpn0" ];
+  # Default-deny inbound traffic on radminvpn0; outbound peer connections work
+  # via NixOS's stateful ESTABLISHED,RELATED rule. Add specific ports here only
+  # when hosting a LAN game or service over Radmin VPN.
+  networking.firewall.interfaces."radminvpn0" = {
+    allowedTCPPorts = [ ];
+    allowedUDPPorts = [ ];
+  };
 
   home-manager.users.${username} = {
     home.packages = [ pkgs.radmin-vpn-linux ];
