@@ -15,6 +15,7 @@ in
     home.packages = with pkgs; [
       nix-init
       nix-update
+      nvfetcher
       nixfmt
       nixd
       nvd
