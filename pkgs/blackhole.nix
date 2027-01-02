@@ -1,7 +1,7 @@
 {
   lib,
   stdenv,
-  fetchFromGitHub,
+  callPackage,
   makeWrapper,
   bash,
   coreutils,
@@ -12,9 +12,8 @@
   perl,
   procps,
   util-linux,
-  # Upstream tags no release, so the commit is the version and nix-update has
-  # nothing to enumerate: this file sets passthru.bump = null, rev/version/hash
-  # move together by hand.
+  # Upstream tags no release; nvfetcher (pkgs/nvfetcher.toml ->
+  # pkgs/_sources/generated.nix) tracks the default branch's latest commit.
   #
   # Blackhole is a Bash launcher, not a built program. It resolves ROOT_DIR as
   # the directory above bin/, and uses that same directory as both the source of
@@ -23,20 +22,15 @@
   # under share/blackhole, Dockerfile included, and the daemon reads it straight
   # out of the store; nothing writes back into ROOT_DIR, which is what makes a
   # read-only path workable.
-  version ? "0-unstable-2026-11-11",
-  rev ? "49e27ed949384b69b07c1bb52c43ce5cd3e145ba",
-  hash ? "sha256-qCO0WuL3P3dT02nxe0nuLe5xpgwLO2sssBcfNnlI07M=",
 }:
 
+let
+  source = (callPackage ./_sources/generated.nix { }).blackhole;
+in
 stdenv.mkDerivation {
   pname = "blackhole";
-  inherit version;
-
-  src = fetchFromGitHub {
-    owner = "tommy0103";
-    repo = "blackhole";
-    inherit rev hash;
-  };
+  version = "0-unstable-${source.date}";
+  inherit (source) src;
 
   nativeBuildInputs = [ makeWrapper ];
 

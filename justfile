@@ -26,10 +26,11 @@ update-all:
     scripts/snapshot-overview.sh
     nix flake check
 
-# Move the packages in pkgs/ that track an upstream release to that release's
-# latest version. Each package declares its own nix-update flags in passthru.bump.
-#   just bump            # every package that tracks a release
-#   just bump sing-box kero   # just those
+# Move rolling packages in pkgs/ to their latest upstream releases:
+# nvfetcher-managed entries from pkgs/nvfetcher.toml first, then remaining
+# nix-update packages declared with passthru.bump (e.g. Go vendorHash builds).
+#   just bump                 # every rolling package
+#   just bump sing-box mygo   # just those
 bump *pkgs:
     scripts/bump-packages.sh {{pkgs}}
 
