@@ -270,33 +270,79 @@ func TestCaramelIslandCJKWidthAndLocalizedLabels(t *testing.T) {
 	}
 
 	// Equal-rune Chinese strings must produce wider capsules than Latin strings.
-	latinIdle := islandIdleWidth("nixos", "128 pkgs", 1280) // 13 runes, 13 units
-	zhIdle := islandIdleWidth("nixos", "128 个软件包", 1280)    // 13 runes, 17 units
+	latinIdle := islandIdleWidth("nixos", "128 pkgs", 1, 1280) // 13 runes, 13 units
+	zhIdle := islandIdleWidth("nixos", "128 个软件包", 1, 1280)    // 13 runes, 17 units
 	if zhIdle <= latinIdle {
 		t.Fatalf("expected Chinese idle pill wider than equal-rune Latin: zh=%.1f latin=%.1f", zhIdle, latinIdle)
 	}
 
-	latinFlash := islandFlashWidth("Updated 128 pkgs", 1280) // 16 runes, 16 units
-	zhFlash := islandFlashWidth("已更新 · 128 个软件包！", 1280)     // 15 runes, 23 units
+	latinFlash := islandNoticeWidth("Updated 128 pkgs", 1, 1280) // 16 runes, 16 units
+	zhFlash := islandNoticeWidth("已更新 · 128 个软件包！", 1, 1280)     // 15 runes, 23 units
 	if zhFlash <= latinFlash {
 		t.Fatalf("expected Chinese flash pill wider than Latin: zh=%.1f latin=%.1f", zhFlash, latinFlash)
 	}
 
 	// Standard Chinese pill and flash strings must fit without clipping to the old 184px/340px ceilings.
-	if got := islandIdleWidth("nixos", "128 个软件", 1280); got <= 184 {
+	if got := islandIdleWidth("nixos", "128 个软件", 1, 1280); got <= 184 {
 		t.Fatalf("expected zh idle pill > 184px to avoid CJK clipping, got %.1f", got)
 	}
-	if got := islandFlashWidth("已复制 ungoogled-chromium-wayland", 1280); got <= 340 {
+	if got := islandNoticeWidth("已复制 ungoogled-chromium-wayland", 1, 1280); got <= 340 {
 		t.Fatalf("expected long zh flash pill > 340px, got %.1f", got)
 	}
 
 	// Narrow windows must clamp capsule width to <= winW - 32.
-	for _, winW := range []float64{220, 260, 320} {
-		if w := islandIdleWidth("nixos-long-hostname", "128 个软件包", winW); w > winW-32 {
-			t.Errorf("idle width %.1f exceeded winW-32 (%.1f) for winW=%.1f", w, winW-32, winW)
+	for _, winW := range []float32{220, 260, 320} {
+		if w := islandIdleWidth("nixos-long-hostname", "128 个软件包", 1, winW); w > float64(winW)-32 {
+			t.Errorf("idle width %.1f exceeded winW-32 (%.1f) for winW=%.1f", w, float64(winW)-32, winW)
 		}
-		if w := islandFlashWidth("已更新 · 128 个软件包 · 正在同步状态", winW); w > winW-32 {
-			t.Errorf("flash width %.1f exceeded winW-32 (%.1f) for winW=%.1f", w, winW-32, winW)
+		if w := islandNoticeWidth("已更新 · 128 个软件包 · 正在同步状态", 1, winW); w > float64(winW)-32 {
+			t.Errorf("flash width %.1f exceeded winW-32 (%.1f) for winW=%.1f", w, float64(winW)-32, winW)
+		}
+	}
+
+	// SyncScale must match Flash notice width for CJK text and narrow windows.
+	for _, winW := range []int{1280, 260} {
+		const notice = "已复制 ungoogled-chromium-wayland"
+		var flashW, syncW float64
+
+		// Measure width produced by Flash directly at TextScale=1.5.
+		islFlash := newCaramelIsland()
+		triggerFlash := false
+		ttFlash := ui.NewTester(func(c *ui.Context) {
+			if triggerFlash {
+				islFlash.FlashPersistent(c, notice, true)
+				triggerFlash = false
+			}
+			flashW = islFlash.final.W
+		}, winW, 900)
+		ttFlash.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1.5})
+		triggerFlash = true
+		ttFlash.Frame()
+
+		// Measure width produced by Flash at 1.0 followed by SyncScale to 1.5.
+		islSync := newCaramelIsland()
+		triggerSync := false
+		ttSync := ui.NewTester(func(c *ui.Context) {
+			if triggerSync {
+				islSync.FlashPersistent(c, notice, true)
+				triggerSync = false
+			}
+			w, h := c.Size()
+			islSync.SyncScale(c, c.Preferences().TextScale, w, h)
+			syncW = islSync.final.W
+		}, winW, 900)
+		ttSync.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1.0})
+		triggerSync = true
+		ttSync.Frame()
+		ttSync.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1.5})
+		ttSync.Frame()
+
+		wantW := islandNoticeWidth(notice, 1.5, float32(winW))
+		if math.Abs(flashW-wantW) > 1e-6 || math.Abs(syncW-flashW) > 1e-6 {
+			t.Fatalf("winW=%d: SyncScale width %.2f != Flash width %.2f (want %.2f)", winW, syncW, flashW, wantW)
+		}
+		if winW == 260 && syncW > float64(winW)-32 {
+			t.Fatalf("winW=%d: SyncScale notice width %.2f exceeded winW-32", winW, syncW)
 		}
 	}
 

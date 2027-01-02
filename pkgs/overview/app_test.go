@@ -2183,9 +2183,6 @@ func TestSearchByProvidedPrograms(t *testing.T) {
 		for _, sec := range secs {
 			for _, p := range sec.Items {
 				got = append(got, p.Pname)
-				if !app.matchesPkg(p) {
-					t.Errorf("query %q: matchesPkg(%q) = false, want true", tc.query, p.Pname)
-				}
 			}
 		}
 		if !slices.Contains(got, tc.want) {
@@ -2715,5 +2712,130 @@ func TestLaunchDesktopAppExec(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	if err := launchDesktopApp("librewolf.desktop"); err == nil {
 		t.Fatalf("expected error when gtk-launch is missing from PATH")
+	}
+}
+
+func TestFilteredSectionsAndOverviewRowsCache(t *testing.T) {
+	app := mustTestApp(t)
+
+	secs1, shown1 := app.filteredSections()
+	if shown1 == 0 || len(secs1) == 0 {
+		t.Fatalf("expected non-empty filteredSections, got len=%d shown=%d", len(secs1), shown1)
+	}
+	secs2, shown2 := app.filteredSections()
+	if shown2 != shown1 || &secs1[0] != &secs2[0] {
+		t.Fatalf("expected filteredSections cache reuse on identical filter state")
+	}
+
+	// Mutating each filter field must invalidate filteredSections cache.
+	app.query = app.snap.Sections[0].Items[0].Pname
+	secsQ, _ := app.filteredSections()
+	if len(secsQ) == 0 || &secsQ[0] == &secs1[0] {
+		t.Fatalf("expected query change to invalidate filteredSections cache")
+	}
+
+	app.query = ""
+	app.sectionID = app.snap.Sections[0].ID
+	secsSec, _ := app.filteredSections()
+	if len(secsSec) != 1 || secsSec[0].ID != app.sectionID {
+		t.Fatalf("expected sectionID filter to invalidate cache and return section %q, got %v", app.sectionID, secsSec)
+	}
+
+	app.sectionID = ""
+	app.localOnly = true
+	secsLocal, _ := app.filteredSections()
+	if len(secsLocal) > 0 && &secsLocal[0] == &secs1[0] {
+		t.Fatalf("expected localOnly change to invalidate filteredSections cache")
+	}
+
+	app.localOnly = false
+	app.sortMode = SortNameDesc
+	secsSort, _ := app.filteredSections()
+	if len(secsSort) == 0 || &secsSort[0] == &secs1[0] {
+		t.Fatalf("expected sortMode change to invalidate filteredSections cache")
+	}
+
+	app.sortMode = SortDefault
+	app.setLocale("zh")
+	secsLocale, _ := app.filteredSections()
+	if len(secsLocale) == 0 || &secsLocale[0] == &secs1[0] {
+		t.Fatalf("expected locale change to invalidate filteredSections cache")
+	}
+
+	// Empty-result overviewRows (shown == 0) must reuse cached slice on repeated calls.
+	app.query = "__no_such_package_xyz_999__"
+	empty1 := app.overviewRows(3)
+	if len(empty1) != 3 || empty1[2].kind != overviewRowEmpty {
+		t.Fatalf("expected 3 rows ending with overviewRowEmpty, got %+v", empty1)
+	}
+	empty2 := app.overviewRows(3)
+	if &empty1[0] != &empty2[0] {
+		t.Fatalf("expected overviewRows cache reuse when shown == 0")
+	}
+	emptyCols := app.overviewRows(2)
+	if &emptyCols[0] == &empty1[0] {
+		t.Fatalf("expected cols change to invalidate overviewRows cache when shown == 0")
+	}
+}
+
+func TestSegmentedSwitchersRenderAndClick(t *testing.T) {
+	app := mustTestApp(t)
+	tt := newReducedMotionTester(app, 1280, 900)
+
+	// Verify view switcher tablist has no row label, while lang switcher carries lang.label.
+	langLabel := app.t("lang.label", nil)
+	foundViewTabList := false
+	foundLangTabList := false
+	for _, node := range tt.AccessAll() {
+		if node.Role != ui.RoleTabList {
+			continue
+		}
+		if node.Name == "" {
+			foundViewTabList = true
+		} else if node.Name == langLabel {
+			foundLangTabList = true
+		}
+	}
+	if !foundViewTabList {
+		t.Fatalf("expected unlabeled RoleTabList for view switcher")
+	}
+	if !foundLangTabList {
+		t.Fatalf("expected RoleTabList labeled %q for language switcher", langLabel)
+	}
+
+	// Clicking Settings switches viewMode and resets scroll; clicking Installed switches back.
+	app.mainScroll.Y = 120
+	if err := tt.Click(app.t("nav.settings", nil)); err != nil {
+		t.Fatalf("click settings tab: %v", err)
+	}
+	if app.viewMode != viewSettings {
+		t.Fatalf("expected viewMode=viewSettings after clicking settings tab, got %v", app.viewMode)
+	}
+	if app.mainScroll.Y != 0 {
+		t.Fatalf("expected mainScroll.Y reset to 0 on view switch, got %.1f", app.mainScroll.Y)
+	}
+	if err := tt.Click(app.t("nav.installed", nil)); err != nil {
+		t.Fatalf("click installed tab: %v", err)
+	}
+	if app.viewMode != viewOverview {
+		t.Fatalf("expected viewMode=viewOverview after clicking installed tab, got %v", app.viewMode)
+	}
+
+	// Clicking the non-active language tab switches locale.
+	var targetCode, targetName string
+	for _, l := range app.tr.Languages() {
+		if l.Code != app.locale {
+			targetCode, targetName = l.Code, l.Name
+			break
+		}
+	}
+	if targetCode == "" {
+		t.Fatalf("expected at least two languages in translator")
+	}
+	if err := tt.Click(targetName); err != nil {
+		t.Fatalf("click language tab %q: %v", targetName, err)
+	}
+	if app.locale != targetCode {
+		t.Fatalf("expected locale %q after clicking %q, got %q", targetCode, targetName, app.locale)
 	}
 }

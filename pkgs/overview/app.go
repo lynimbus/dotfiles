@@ -5,7 +5,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"math"
 	"net/url"
 	"os/exec"
 	"sort"
@@ -102,8 +101,7 @@ type overviewRow struct {
 	pkgs         []Package
 }
 
-type overviewRowsCache struct {
-	valid       bool
+type pkgFilterCacheKey struct {
 	snap        *Snapshot
 	locale      string
 	autoDescVer uint64
@@ -111,21 +109,20 @@ type overviewRowsCache struct {
 	query       string
 	localOnly   bool
 	sortMode    SortMode
-	cols        int
-	rows        []overviewRow
+}
+
+type overviewRowsCache struct {
+	valid bool
+	key   pkgFilterCacheKey
+	cols  int
+	rows  []overviewRow
 }
 
 type filteredSectionsCache struct {
-	valid       bool
-	snap        *Snapshot
-	locale      string
-	autoDescVer uint64
-	sectionID   string
-	query       string
-	localOnly   bool
-	sortMode    SortMode
-	sections    []Section
-	shown       int
+	valid    bool
+	key      pkgFilterCacheKey
+	sections []Section
+	shown    int
 }
 
 type scenarioPkgCountsCache struct {
@@ -846,18 +843,16 @@ func sortPackages(items []Package, mode SortMode) {
 	}
 }
 
-// matchesPkg matches the exact multi-word case-insensitive semantics of the
-// original overview page, including localized descriptions and provided executables.
-func (a *OverviewApp) matchesPkg(pkg Package) bool {
-	if a.localOnly && !pkg.Local {
-		return false
+func (a *OverviewApp) pkgFilterCacheKey() pkgFilterCacheKey {
+	return pkgFilterCacheKey{
+		snap:        a.snap,
+		locale:      a.locale,
+		autoDescVer: a.tr.AutoDescVersion(),
+		sectionID:   a.sectionID,
+		query:       a.query,
+		localOnly:   a.localOnly,
+		sortMode:    a.sortMode,
 	}
-	q := strings.TrimSpace(a.query)
-	if q == "" {
-		return true
-	}
-	hay := pkgSearchHaystack(pkg, a.describe(pkg), a.t("sections."+pkg.Section, nil))
-	return containsAll(hay, strings.Fields(strings.ToLower(q)))
 }
 
 func (a *OverviewApp) scenarioPkgCounts() (int, map[string]int) {
@@ -945,15 +940,8 @@ func (a *OverviewApp) scenarioSetCounts() (int, map[string]int) {
 }
 
 func (a *OverviewApp) filteredSections() ([]Section, int) {
-	ver := a.tr.AutoDescVersion()
-	if a.filteredSecCache.valid &&
-		a.filteredSecCache.snap == a.snap &&
-		a.filteredSecCache.locale == a.locale &&
-		a.filteredSecCache.autoDescVer == ver &&
-		a.filteredSecCache.sectionID == a.sectionID &&
-		a.filteredSecCache.query == a.query &&
-		a.filteredSecCache.localOnly == a.localOnly &&
-		a.filteredSecCache.sortMode == a.sortMode {
+	key := a.pkgFilterCacheKey()
+	if a.filteredSecCache.valid && a.filteredSecCache.key == key {
 		return a.filteredSecCache.sections, a.filteredSecCache.shown
 	}
 
@@ -986,16 +974,10 @@ func (a *OverviewApp) filteredSections() ([]Section, int) {
 		}
 	}
 	a.filteredSecCache = filteredSectionsCache{
-		valid:       true,
-		snap:        a.snap,
-		locale:      a.locale,
-		autoDescVer: ver,
-		sectionID:   a.sectionID,
-		query:       a.query,
-		localOnly:   a.localOnly,
-		sortMode:    a.sortMode,
-		sections:    out,
-		shown:       shown,
+		valid:    true,
+		key:      key,
+		sections: out,
+		shown:    shown,
 	}
 	return out, shown
 }
@@ -1059,9 +1041,9 @@ func (a *OverviewApp) expandedIslandHeight() float64 {
 	return h
 }
 
-func (a *OverviewApp) openIsland(c *ui.Context, winW, winH float32) {
+func (a *OverviewApp) openIsland(c *ui.Context, winW float32) {
 	a.overlayFocus.capture(&a.overlayFocus.islandHandle)
-	a.island.ToggleWithSize(c, winW, winH, a.expandedIslandHeight())
+	a.island.ToggleWithSize(c, winW, a.expandedIslandHeight())
 }
 
 func (a *OverviewApp) closeIsland(c *ui.Context) {
@@ -1263,49 +1245,93 @@ func (a *OverviewApp) buildSidebarFooter(c *ui.Context, pal Palette) {
 	})
 }
 
+type segmentedItem struct {
+	key   string
+	label string
+}
+
+type segmentedSwitcherConfig struct {
+	caramel    *CaramelGroup
+	rowKey     string
+	rowLabel   string
+	pad        float32
+	gap        float32
+	fill       ui.Color
+	sheen      ui.Color
+	activeInk  ui.Color
+	minHeight  float32
+	itemPadV   float32
+	itemPadH   float32
+	fontSize   float32
+	fontWeight int
+	items      []segmentedItem
+	activeIdx  int
+	onSelect   func(idx int)
+}
+
+func (a *OverviewApp) buildSegmentedSwitcher(c *ui.Context, pal Palette, cfg segmentedSwitcherConfig) {
+	cfg.caramel.Sync(c, cfg.activeIdx)
+
+	row := ui.Row(c.Key(cfg.rowKey)).Padding(cfg.pad).Gap(cfg.gap).Radius(999).
+		Background(pal.Track).Role(ui.RoleTabList).FocusGroup(ui.Horizontal)
+	if cfg.rowLabel != "" {
+		row.Label(cfg.rowLabel)
+	}
+	cfg.caramel.RecordRow(row)
+	row.Draw(func(p *ui.Painter, r ui.Rect) {
+		cfg.caramel.Paint(p, r, cfg.fill, cfg.sheen, c.Preferences().ReduceMotion)
+	})
+	row.Children(func() {
+		for idx, it := range cfg.items {
+			mix := cfg.caramel.TextMix(c, idx)
+			ink := pal.Mute.Mix(cfg.activeInk, mix)
+			btn := applyFocusable(ui.Row(c.Key(it.key)), pal).Grow(1).
+				MinHeight(cfg.minHeight).Padding(cfg.itemPadV, cfg.itemPadH).Radius(999).Center().
+				Cursor(ui.CursorPointer).Role(ui.RoleTab).Label(it.label).AccessSelected(idx == cfg.activeIdx)
+			if btn.Pressed() && idx != cfg.activeIdx {
+				btn.Opacity(0.72)
+			}
+			cfg.caramel.RecordItem(c, idx, btn)
+			btn.Children(func() {
+				ui.Text(c, it.label).FontSize(cfg.fontSize).FontWeight(cfg.fontWeight).TextColor(ink).SingleLine()
+			})
+			if btn.Clicked() {
+				cfg.onSelect(idx)
+			}
+		}
+	})
+}
+
 // buildViewSwitcher renders the Installed / Settings Caramel segmented control.
 func (a *OverviewApp) buildViewSwitcher(c *ui.Context, pal Palette) {
 	activeIdx := 0
 	if a.viewMode == viewSettings {
 		activeIdx = 1
 	}
-	a.viewCaramel.Sync(c, activeIdx)
-
-	items := []struct {
-		label string
-		mode  activeView
-	}{
-		{a.t("nav.installed", nil), viewOverview},
-		{a.t("nav.settings", nil), viewSettings},
-	}
-
-	row := ui.Row(c.Key("view-seg")).Padding(4).Gap(4).Radius(999).
-		Background(pal.Track).Role(ui.RoleTabList).FocusGroup(ui.Horizontal)
-	a.viewCaramel.RecordRow(row)
-	sheen := ui.RGBA(255, 248, 232, 0.24)
-	row.Draw(func(p *ui.Painter, r ui.Rect) {
-		a.viewCaramel.Paint(p, r, pal.Caramel, sheen, c.Preferences().ReduceMotion)
-	})
+	modes := []activeView{viewOverview, viewSettings}
 	ts := a.typeScale()
-	row.Children(func() {
-		for idx, it := range items {
-			mix := a.viewCaramel.TextMix(c, idx)
-			ink := pal.Mute.Mix(pal.CaramelInk, mix)
-			btn := applyFocusable(ui.Row(c.Key(string(it.mode))), pal).Grow(1).
-				MinHeight(ts.Px(34)).Padding(ts.Px(6), ts.Px(12)).Radius(999).Center().
-				Cursor(ui.CursorPointer).Role(ui.RoleTab).Label(it.label).AccessSelected(idx == activeIdx)
-			if btn.Pressed() && idx != activeIdx {
-				btn.Opacity(0.72)
-			}
-			a.viewCaramel.RecordItem(c, idx, btn)
-			btn.Children(func() {
-				ui.Text(c, it.label).FontSize(ts.Nav()).FontWeight(700).TextColor(ink).SingleLine()
-			})
-			if btn.Clicked() {
-				a.viewMode = it.mode
-				a.resetMainScroll()
-			}
-		}
+	a.buildSegmentedSwitcher(c, pal, segmentedSwitcherConfig{
+		caramel:    a.viewCaramel,
+		rowKey:     "view-seg",
+		pad:        4,
+		gap:        4,
+		fill:       pal.Caramel,
+		sheen:      ui.RGBA(255, 248, 232, 0.24),
+		activeInk:  pal.CaramelInk,
+		minHeight:  ts.Px(34),
+		itemPadV:   ts.Px(6),
+		itemPadH:   ts.Px(12),
+		fontSize:   ts.Nav(),
+		fontWeight: 700,
+		items: []segmentedItem{
+			{key: string(viewOverview), label: a.t("nav.installed", nil)},
+			{key: string(viewSettings), label: a.t("nav.settings", nil)},
+		},
+		activeIdx: activeIdx,
+		onSelect: func(idx int) {
+			a.viewMode = modes[idx]
+			a.resetMainScroll()
+		},
 	})
 }
 
@@ -1313,40 +1339,33 @@ func (a *OverviewApp) buildViewSwitcher(c *ui.Context, pal Palette) {
 func (a *OverviewApp) buildLangSwitcher(c *ui.Context, pal Palette) {
 	langs := a.tr.Languages()
 	activeIdx := 0
+	items := make([]segmentedItem, len(langs))
 	for i, l := range langs {
 		if l.Code == a.locale {
 			activeIdx = i
-			break
 		}
+		items[i] = segmentedItem{key: "lang-" + l.Code, label: l.Name}
 	}
-	a.langCaramel.Sync(c, activeIdx)
-
-	row := ui.Row(c.Key("lang-seg")).Padding(3).Gap(3).Radius(999).
-		Background(pal.Track).Role(ui.RoleTabList).Label(a.t("lang.label", nil)).FocusGroup(ui.Horizontal)
-	a.langCaramel.RecordRow(row)
-	sheen := ui.RGBA(255, 250, 240, 0.14)
-	row.Draw(func(p *ui.Painter, r ui.Rect) {
-		a.langCaramel.Paint(p, r, pal.Soft, sheen, c.Preferences().ReduceMotion)
-	})
 	ts := a.typeScale()
-	row.Children(func() {
-		for idx, lang := range langs {
-			mix := a.langCaramel.TextMix(c, idx)
-			ink := pal.Mute.Mix(pal.SoftInk, mix)
-			btn := applyFocusable(ui.Row(c.Key("lang-"+lang.Code)), pal).Grow(1).
-				MinHeight(ts.Px(30)).Padding(ts.Px(5), ts.Px(10)).Radius(999).Center().
-				Cursor(ui.CursorPointer).Role(ui.RoleTab).Label(lang.Name).AccessSelected(idx == activeIdx)
-			if btn.Pressed() && idx != activeIdx {
-				btn.Opacity(0.72)
-			}
-			a.langCaramel.RecordItem(c, idx, btn)
-			btn.Children(func() {
-				ui.Text(c, lang.Name).FontSize(ts.Control()).FontWeight(650).TextColor(ink).SingleLine()
-			})
-			if btn.Clicked() {
-				a.setLocale(lang.Code)
-			}
-		}
+	a.buildSegmentedSwitcher(c, pal, segmentedSwitcherConfig{
+		caramel:    a.langCaramel,
+		rowKey:     "lang-seg",
+		rowLabel:   a.t("lang.label", nil),
+		pad:        3,
+		gap:        3,
+		fill:       pal.Soft,
+		sheen:      ui.RGBA(255, 250, 240, 0.14),
+		activeInk:  pal.SoftInk,
+		minHeight:  ts.Px(30),
+		itemPadV:   ts.Px(5),
+		itemPadH:   ts.Px(10),
+		fontSize:   ts.Control(),
+		fontWeight: 650,
+		items:      items,
+		activeIdx:  activeIdx,
+		onSelect: func(idx int) {
+			a.setLocale(langs[idx].Code)
+		},
 	})
 }
 
@@ -1357,35 +1376,26 @@ type shelfItem struct {
 }
 
 func (a *OverviewApp) buildShelfItems() ([]shelfItem, int) {
-	shelves := make([]shelfItem, 0, len(a.snap.Sections)+1)
+	var total int
+	var counts map[string]int
 	if a.viewMode == viewSettings {
-		total, counts := a.scenarioSetCounts()
-		shelves = append(shelves, shelfItem{
-			id:    "",
-			label: a.t("nav.allSections", nil),
-			count: total,
-		})
-		for _, sec := range a.snap.Sections {
-			shelves = append(shelves, shelfItem{
-				id:    sec.ID,
-				label: a.t("sections."+sec.ID, nil),
-				count: counts[sec.ID],
-			})
-		}
+		total, counts = a.scenarioSetCounts()
 	} else {
-		total, counts := a.scenarioPkgCounts()
+		total, counts = a.scenarioPkgCounts()
+	}
+
+	shelves := make([]shelfItem, 0, len(a.snap.Sections)+1)
+	shelves = append(shelves, shelfItem{
+		id:    "",
+		label: a.t("nav.allSections", nil),
+		count: total,
+	})
+	for _, sec := range a.snap.Sections {
 		shelves = append(shelves, shelfItem{
-			id:    "",
-			label: a.t("nav.allSections", nil),
-			count: total,
+			id:    sec.ID,
+			label: a.t("sections."+sec.ID, nil),
+			count: counts[sec.ID],
 		})
-		for _, sec := range a.snap.Sections {
-			shelves = append(shelves, shelfItem{
-				id:    sec.ID,
-				label: a.t("sections."+sec.ID, nil),
-				count: counts[sec.ID],
-			})
-		}
 	}
 
 	activeIdx := 0
@@ -1680,79 +1690,53 @@ func (a *OverviewApp) overviewRows(cols int) []overviewRow {
 	if cols < 1 {
 		cols = 1
 	}
-	ver := a.tr.AutoDescVersion()
-	if a.overviewRowCache.valid &&
-		a.overviewRowCache.snap == a.snap &&
-		a.overviewRowCache.locale == a.locale &&
-		a.overviewRowCache.autoDescVer == ver &&
-		a.overviewRowCache.sectionID == a.sectionID &&
-		a.overviewRowCache.query == a.query &&
-		a.overviewRowCache.localOnly == a.localOnly &&
-		a.overviewRowCache.sortMode == a.sortMode &&
-		a.overviewRowCache.cols == cols {
+	key := a.pkgFilterCacheKey()
+	if a.overviewRowCache.valid && a.overviewRowCache.key == key && a.overviewRowCache.cols == cols {
 		return a.overviewRowCache.rows
 	}
 
 	sections, shown := a.filteredSections()
+	var rows []overviewRow
 	if shown == 0 {
-		rows := []overviewRow{
+		rows = []overviewRow{
 			{kind: overviewRowHeader, key: "header"},
 			{kind: overviewRowTiles, key: "tiles"},
 			{kind: overviewRowEmpty, key: "empty"},
 		}
-		a.overviewRowCache = overviewRowsCache{
-			valid:       true,
-			snap:        a.snap,
-			locale:      a.locale,
-			autoDescVer: ver,
-			sectionID:   a.sectionID,
-			query:       a.query,
-			localOnly:   a.localOnly,
-			sortMode:    a.sortMode,
-			cols:        cols,
-			rows:        rows,
-		}
-		return rows
-	}
-
-	estRows := 3 + len(sections) + (shown+cols-1)/cols
-	rows := make([]overviewRow, 0, estRows)
-	rows = append(rows,
-		overviewRow{kind: overviewRowHeader, key: "header"},
-		overviewRow{kind: overviewRowTiles, key: "tiles"},
-	)
-	for secIdx, sec := range sections {
-		rows = append(rows, overviewRow{
-			kind:         overviewRowSectionHeader,
-			key:          "sec-" + sec.ID,
-			sectionID:    sec.ID,
-			sectionIdx:   secIdx,
-			sectionCount: len(sec.Items),
-		})
-		for start := 0; start < len(sec.Items); start += cols {
-			end := min(start+cols, len(sec.Items))
-			chunk := sec.Items[start:end]
+	} else {
+		estRows := 3 + len(sections) + (shown+cols-1)/cols
+		rows = make([]overviewRow, 0, estRows)
+		rows = append(rows,
+			overviewRow{kind: overviewRowHeader, key: "header"},
+			overviewRow{kind: overviewRowTiles, key: "tiles"},
+		)
+		for secIdx, sec := range sections {
 			rows = append(rows, overviewRow{
-				kind:      overviewRowPackageChunk,
-				key:       "pkgrow-" + sec.ID + "-" + chunk[0].Pname,
-				sectionID: sec.ID,
-				pkgs:      chunk,
+				kind:         overviewRowSectionHeader,
+				key:          "sec-" + sec.ID,
+				sectionID:    sec.ID,
+				sectionIdx:   secIdx,
+				sectionCount: len(sec.Items),
 			})
+			for start := 0; start < len(sec.Items); start += cols {
+				end := min(start+cols, len(sec.Items))
+				chunk := sec.Items[start:end]
+				rows = append(rows, overviewRow{
+					kind:      overviewRowPackageChunk,
+					key:       "pkgrow-" + sec.ID + "-" + chunk[0].Pname,
+					sectionID: sec.ID,
+					pkgs:      chunk,
+				})
+			}
 		}
+		rows = append(rows, overviewRow{kind: overviewRowFooter, key: "footer"})
 	}
-	rows = append(rows, overviewRow{kind: overviewRowFooter, key: "footer"})
 
 	a.overviewRowCache = overviewRowsCache{
-		valid:       true,
-		snap:        a.snap,
-		locale:      a.locale,
-		autoDescVer: ver,
-		sectionID:   a.sectionID,
-		query:       a.query,
-		localOnly:   a.localOnly,
-		sortMode:    a.sortMode,
-		cols:        cols,
-		rows:        rows,
+		valid: true,
+		key:   key,
+		cols:  cols,
+		rows:  rows,
 	}
 	return rows
 }
@@ -2764,12 +2748,9 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW, winH 
 		wantR := islandCompactRadius(scale)
 		var wantW float64
 		if a.island.noticeText != "" {
-			wantW = math.Max(islandNoticeWidth(pillText, scale, winW), islandFlashWidth(pillText, float64(winW)))
+			wantW = islandNoticeWidth(pillText, scale, winW)
 		} else {
-			wantW = math.Max(islandCompactWidth(pillText+pillRight, scale, winW), islandIdleWidth(pillText, pillRight, float64(winW)))
-		}
-		if maxW := float64(winW) - 32; maxW > 0 && wantW > maxW {
-			wantW = maxW
+			wantW = islandIdleWidth(pillText, pillRight, scale, winW)
 		}
 		if scaleChanged || (a.island.phase == islandStill && (wantW < a.island.final.W-6 || wantW > a.island.final.W+6 || wantH != a.island.final.H)) {
 			shape := islandShape{W: wantW, H: wantH, R: wantR}
@@ -2841,7 +2822,7 @@ func (a *OverviewApp) buildIslandOverlay(c *ui.Context, pal Palette, winW, winH 
 				})
 			})
 			if isl.Clicked() {
-				a.openIsland(c, winW, winH)
+				a.openIsland(c, winW)
 			}
 			return
 		}
@@ -3190,34 +3171,23 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 									}
 								}
 								if len(programs) > maxCollapsedPrograms {
+									toggleKey := "sheet-prog-less"
+									toggleLabel := a.t("detail.showLessPrograms", nil)
 									if collapsed {
-										moreLabel := a.t("detail.showMorePrograms", map[string]any{"count": len(programs) - maxCollapsedPrograms})
-										moreBtn := focusableButtonBox(c.Key("sheet-prog-more"), pal, moreLabel).
-											Padding(3, 9).Radius(999).Background(pal.Card).Border(1, pal.Line)
-										if moreBtn.Hovered() || moreBtn.Focused() {
-											moreBtn.Background(pal.CardHover)
-										}
-										applyTinyFade(moreBtn)
-										moreBtn.Children(func() {
-											ui.Text(c, moreLabel).FontSize(11.5).FontWeight(600).TextColor(pal.Mute).SingleLine()
-										})
-										if moreBtn.Clicked() {
-											a.sheetProgramsExpanded = true
-										}
-									} else {
-										lessLabel := a.t("detail.showLessPrograms", nil)
-										lessBtn := focusableButtonBox(c.Key("sheet-prog-less"), pal, lessLabel).
-											Padding(3, 9).Radius(999).Background(pal.Card).Border(1, pal.Line)
-										if lessBtn.Hovered() || lessBtn.Focused() {
-											lessBtn.Background(pal.CardHover)
-										}
-										applyTinyFade(lessBtn)
-										lessBtn.Children(func() {
-											ui.Text(c, lessLabel).FontSize(11.5).FontWeight(600).TextColor(pal.Mute).SingleLine()
-										})
-										if lessBtn.Clicked() {
-											a.sheetProgramsExpanded = false
-										}
+										toggleKey = "sheet-prog-more"
+										toggleLabel = a.t("detail.showMorePrograms", map[string]any{"count": len(programs) - maxCollapsedPrograms})
+									}
+									toggleBtn := focusableButtonBox(c.Key(toggleKey), pal, toggleLabel).
+										Padding(3, 9).Radius(999).Background(pal.Card).Border(1, pal.Line)
+									if toggleBtn.Hovered() || toggleBtn.Focused() {
+										toggleBtn.Background(pal.CardHover)
+									}
+									applyTinyFade(toggleBtn)
+									toggleBtn.Children(func() {
+										ui.Text(c, toggleLabel).FontSize(11.5).FontWeight(600).TextColor(pal.Mute).SingleLine()
+									})
+									if toggleBtn.Clicked() {
+										a.sheetProgramsExpanded = collapsed
 									}
 								}
 							})
@@ -3308,86 +3278,70 @@ func (a *OverviewApp) buildDetailSheet(c *ui.Context, pal Palette, winW float32)
 						closePadX = ts.Px(14)
 					}
 
-					if hasDesktopID {
-						launchBtn := focusableButtonRow(c.Key("sheet-launch"), pal, a.t("detail.openApp", nil)).
-							Grow(1).Shrink(0).MinHeight(ts.Px(44)).Padding(ts.Px(8), btnPadX).Radius(16).
-							Background(pal.Caramel).Shadow(0, 10, 20, -10, pal.CarShadow).
-							Center().AutoFocus()
-						applyPudding(c, launchBtn, 0.65)
-						launchBtn.Children(func() {
-							ui.Text(c, a.t("detail.openApp", nil)).FontSize(btnFontSize).FontWeight(750).TextColor(pal.CaramelInk).SingleLine()
-						})
-						if launchBtn.Clicked() {
-							a.launchAppAndFlash(c, desktopID, pkg.Pname)
+					type actionStyle struct {
+						bg      ui.Color
+						fg      ui.Color
+						weight  int
+						pudding float32
+						shadow  bool
+					}
+					primaryStyle := actionStyle{bg: pal.Caramel, fg: pal.CaramelInk, weight: 750, pudding: 0.65, shadow: true}
+					secondaryStyle := actionStyle{bg: pal.Track, fg: pal.Ink, weight: 700, pudding: 0.55}
+					softStyle := actionStyle{bg: pal.Soft, fg: pal.SoftInk, weight: 700, pudding: 0.55}
+
+					actionBtn := func(key, label string, style actionStyle, grow bool, padX float32, autoFocus bool, onClick func()) {
+						btn := focusableButtonRow(c.Key(key), pal, label).
+							Shrink(0).MinHeight(ts.Px(44)).Padding(ts.Px(8), padX).Radius(16).
+							Background(style.bg).Center()
+						if grow {
+							btn.Grow(1)
 						}
+						if style.shadow {
+							btn.Shadow(0, 10, 20, -10, pal.CarShadow)
+						}
+						if autoFocus {
+							btn.AutoFocus()
+						}
+						applyPudding(c, btn, style.pudding)
+						btn.Children(func() {
+							ui.Text(c, label).FontSize(btnFontSize).FontWeight(style.weight).TextColor(style.fg).SingleLine()
+						})
+						if btn.Clicked() {
+							onClick()
+						}
+					}
+
+					if hasDesktopID {
+						actionBtn("sheet-launch", a.t("detail.openApp", nil), primaryStyle, true, btnPadX, true, func() {
+							a.launchAppAndFlash(c, desktopID, pkg.Pname)
+						})
 					}
 
 					if hasHomepage {
-						openBtn := focusableButtonRow(c.Key("sheet-open"), pal, a.t("detail.openHomepage", nil)).
-							Shrink(0).MinHeight(ts.Px(44)).Padding(ts.Px(8), btnPadX).Radius(16).Center()
+						style := primaryStyle
 						if hasDesktopID {
-							openBtn.Background(pal.Track)
-							applyPudding(c, openBtn, 0.55)
-							openBtn.Children(func() {
-								ui.Text(c, a.t("detail.openHomepage", nil)).FontSize(btnFontSize).FontWeight(700).TextColor(pal.Ink).SingleLine()
-							})
-						} else {
-							openBtn.Grow(1).Background(pal.Caramel).Shadow(0, 10, 20, -10, pal.CarShadow).AutoFocus()
-							applyPudding(c, openBtn, 0.65)
-							openBtn.Children(func() {
-								ui.Text(c, a.t("detail.openHomepage", nil)).FontSize(btnFontSize).FontWeight(750).TextColor(pal.CaramelInk).SingleLine()
-							})
+							style = secondaryStyle
 						}
-						if openBtn.Clicked() {
+						actionBtn("sheet-open", a.t("detail.openHomepage", nil), style, !hasDesktopID, btnPadX, !hasDesktopID, func() {
 							a.openURLAndFlash(c, hp)
-						}
+						})
 					}
 
 					if hasSource {
-						srcBtn := focusableButtonRow(c.Key("sheet-source"), pal, a.t("detail.openSource", nil)).
-							Shrink(0).MinHeight(ts.Px(44)).Padding(ts.Px(8), btnPadX).Radius(16).
-							Background(pal.Track).Center()
-						if !hasDesktopID && !hasHomepage {
-							srcBtn.AutoFocus()
-						}
-						applyPudding(c, srcBtn, 0.55)
-						srcBtn.Children(func() {
-							ui.Text(c, a.t("detail.openSource", nil)).FontSize(btnFontSize).FontWeight(700).TextColor(pal.Ink).SingleLine()
-						})
-						if srcBtn.Clicked() {
+						actionBtn("sheet-source", a.t("detail.openSource", nil), secondaryStyle, false, btnPadX, !hasDesktopID && !hasHomepage, func() {
 							a.openPackageSource(c, pkg)
-						}
+						})
 					}
 
-					copyBtn := focusableButtonRow(c.Key("sheet-copy"), pal, a.t("detail.copyName", nil)).
-						Shrink(0).MinHeight(ts.Px(44)).Padding(ts.Px(8), btnPadX).Radius(16).
-						Background(pal.Track).Center()
-					if !hasDesktopID {
-						copyBtn.Grow(1)
-					}
-					if !hasDesktopID && !hasHomepage && !hasSource {
-						copyBtn.AutoFocus()
-					}
-					applyPudding(c, copyBtn, 0.55)
-					copyBtn.Children(func() {
-						ui.Text(c, a.t("detail.copyName", nil)).FontSize(btnFontSize).FontWeight(700).TextColor(pal.Ink).SingleLine()
-					})
-					if copyBtn.Clicked() {
+					actionBtn("sheet-copy", a.t("detail.copyName", nil), secondaryStyle, !hasDesktopID, btnPadX, !hasDesktopID && !hasHomepage && !hasSource, func() {
 						a.copyAndFlash(c, pkg.Pname)
-					}
+					})
 
 					ui.Spacer(c)
 
-					closeBtn := focusableButtonRow(c.Key("sheet-close"), pal, a.t("detail.close", nil)).
-						Shrink(0).MinHeight(ts.Px(44)).Padding(ts.Px(8), closePadX).Radius(16).
-						Background(pal.Soft).Center()
-					applyPudding(c, closeBtn, 0.55)
-					closeBtn.Children(func() {
-						ui.Text(c, a.t("detail.close", nil)).FontSize(btnFontSize).FontWeight(700).TextColor(pal.SoftInk).SingleLine()
-					})
-					if closeBtn.Clicked() {
+					actionBtn("sheet-close", a.t("detail.close", nil), softStyle, false, closePadX, false, func() {
 						a.closeDetailSheet(c)
-					}
+					})
 				})
 			})
 
