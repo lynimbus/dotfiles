@@ -7,11 +7,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798874368,
-        "narHash": "sha256-BEgS2cBzhtC8FUB4k17KfIbH8p8tjWKfeuGXnRG4CDI=",
+        "lastModified": 1798879931,
+        "narHash": "sha256-a3kVpBCjcDi/a1iafxdWLg/RVsl6GYi7C08A6DTWzMk=",
         "owner": "lynimbus",
         "repo": "agent-memory",
-        "rev": "662ec5442fc3ed632dfb1a365ab3a2b4227119de",
+        "rev": "34eae07f33dc367a1b4ad5fc86ae391cc88b6899",
         "type": "github"
       },
       "original": {
@@ -218,11 +218,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798875845,
-        "narHash": "sha256-tvvVX1MsiKK2aIrEHpKb1FXmfo5cljeePNfy89wQkRA=",
+        "lastModified": 1798877806,
+        "narHash": "sha256-qwWS5RYrO7RezQ5AD9c1t/Tw9czEJVs51sTQOyAxzbI=",
         "owner": "yetone",
         "repo": "magpie-releases",
-        "rev": "203fe2d3d63a24b926cc64db6fc7c6485058fe11",
+        "rev": "70c7537efc3ef7f7958e66c3702495ac3651e857",
         "type": "github"
       },
       "original": {
