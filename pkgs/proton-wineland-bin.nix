@@ -1,15 +1,30 @@
 {
   lib,
+  stdenvNoCC,
+  callPackage,
   mkProtonBinDerivation,
-  fetchzip,
-  version ? "11.0-20261211-hf1",
-  hash ? "sha256-jPFE9tRZtNf3SNGouhM85JAbDL43SH/4nOng3dw38vQ=",
 }:
 
 let
-  src = fetchzip {
-    url = "https://github.com/nanomatters/proton-salkim/releases/download/wineland-${version}/proton-wineland-${version}-x86_64_v3.tar.xz";
-    inherit hash;
+  # Source and version are managed by nvfetcher (pkgs/nvfetcher.toml ->
+  # pkgs/_sources/generated.nix), which queries published GitHub releases and
+  # matches only wineland-X.Y-YYYYMMDD (excluding -hf* hotfix tags).
+  source = (callPackage ./_sources/generated.nix { }).proton-wineland-bin;
+  inherit (source) version;
+
+  # nvfetcher fetches the raw .tar.xz via fetchurl (no eval-time download like
+  # fetchTarball), and mkProtonBinDerivation expects an unpacked directory.
+  src = stdenvNoCC.mkDerivation {
+    name = "proton-wineland-${version}-x86_64_v3";
+    src = source.src;
+    dontUnpack = true;
+    dontConfigure = true;
+    dontBuild = true;
+    dontFixup = true;
+    installPhase = ''
+      mkdir -p $out
+      tar -xJf "$src" --strip-components=1 -C $out
+    '';
   };
 in
 (mkProtonBinDerivation (finalAttrs: {
@@ -25,15 +40,8 @@ in
     };
   };
 
-  # Upstream pushes an annotated tag before CI uploads tarballs to a draft
-  # release, so releases.atom advertises unpublished tags whose asset URLs 404.
-  # --use-github-releases queries the Releases API, which only lists published
-  # releases.
-  passthru.bump = [
-    "--use-github-releases"
-    "--version-regex=^wineland-(.*)$"
-    "--build"
-  ];
+  # Managed by nvfetcher (pkgs/nvfetcher.toml), not nix-update.
+  passthru.bump = null;
 
   meta = {
     description = ''
@@ -47,10 +55,6 @@ in
   };
 })).overrideAttrs
   {
-    # mkProtonBinDerivation sets `src` via `inherit (variants.${system}) src`,
-    # which puts `unsafeGetAttrPos "src"` inside nixpkgs instead of this file
-    # and breaks nix-update. Re-declaring `src` here restores its position.
-    inherit src;
     doInstallCheck = true;
     installCheckPhase = ''
       runHook preInstallCheck
