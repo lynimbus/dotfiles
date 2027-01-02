@@ -43,6 +43,7 @@ out_dir="$cache/noctalia/umbriel-gtk"
 
 mkdir -p "$cfg/noctalia/templates" "$cfg/umbriel" "$cache"
 cp -a "$src_templates" "$tpl"
+chmod -R u+w "$tpl"
 
 cat > "$cfg/umbriel/config.toml" <<'EOF'
 [appearance]

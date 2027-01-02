@@ -4,7 +4,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
-for cmd in nixfmt deadnix shellcheck; do
+for cmd in nixfmt deadnix shellcheck gofmt clang-format yamllint; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "pre-commit: missing required tool '$cmd' (run inside 'nix develop' or enable direnv)" >&2
     exit 1
@@ -30,8 +30,36 @@ if ((${#nix_files[@]} > 0)); then
 fi
 
 mapfile -d '' sh_files < <(
-  find scripts pkgs modules -name '*.sh' -print0
+  find scripts pkgs modules checks -name '*.sh' -print0
 )
 sh_files+=(.githooks/pre-commit)
 
 shellcheck "${sh_files[@]}"
+
+mapfile -d '' go_files < <(
+  find pkgs/overview pkgs/xdg-desktop-portal-umbriel-inhibit -name '*.go' -print0
+)
+if ((${#go_files[@]} > 0)); then
+  unformatted="$(gofmt -l "${go_files[@]}")"
+  if [ -n "$unformatted" ]; then
+    echo "Go files need gofmt:" >&2
+    printf '%s\n' "$unformatted" >&2
+    exit 1
+  fi
+fi
+
+mapfile -d '' cpp_files < <(
+  find pkgs/fcitx5-hymt-translate \( -name '*.cpp' -o -name '*.h' \) -print0
+)
+if ((${#cpp_files[@]} > 0)); then
+  clang-format --style=file --dry-run --Werror "${cpp_files[@]}"
+fi
+
+mapfile -d '' yaml_files < <(
+  find . \
+    \( -path './.git' -o -path './.jj' -o -path './.direnv' -o -path './tmp' -o -path './result*' \) -prune \
+    -o \( -name '*.yaml' -o -name '*.yml' \) -print0
+)
+if ((${#yaml_files[@]} > 0)); then
+  yamllint --strict -d '{extends: relaxed, rules: {line-length: disable}}' "${yaml_files[@]}"
+fi

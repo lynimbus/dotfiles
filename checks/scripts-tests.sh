@@ -39,19 +39,22 @@ assert_contains() {
 # 1. Unit tests via sourcing scripts/bump-packages.sh (verifies BASH_SOURCE guard)
 # ---------------------------------------------------------------------------
 
-(
+if (
 	# shellcheck source=/dev/null
 	source "$repo_src/scripts/bump-packages.sh"
 
 	[ "$(regex_escape "foo.bar+baz")" = 'foo\.bar\+baz' ] || exit 10
 
 	# NET_RETRY_RE retry behavior via run_with_retry
+	# shellcheck disable=SC2034 # read by sourced run_with_retry
 	retries=2
+	# shellcheck disable=SC2034 # read by sourced run_with_retry
 	retry_delay=0
 	count_file="$work_dir/retry-count"
 
 	# Transient network errors retry and succeed on attempt 3
 	printf '0\n' >"$count_file"
+	# shellcheck disable=SC2317,SC2329 # invoked indirectly via run_with_retry
 	flaky_net() {
 		local n
 		n="$(cat "$count_file")"
@@ -76,6 +79,7 @@ assert_contains() {
 
 	# Deterministic error does NOT retry
 	printf '0\n' >"$count_file"
+	# shellcheck disable=SC2317,SC2329 # invoked indirectly via run_with_retry
 	deterministic_err() {
 		local n
 		n="$(cat "$count_file")"
@@ -89,6 +93,7 @@ assert_contains() {
 
 	# Persistent transient error stops after retries + 1 attempts
 	printf '0\n' >"$count_file"
+	# shellcheck disable=SC2317,SC2329 # invoked indirectly via run_with_retry
 	always_503() {
 		local n
 		n="$(cat "$count_file")"
@@ -99,8 +104,11 @@ assert_contains() {
 	}
 	! run_with_retry "down-pkg" always_503 >/dev/null 2>&1 || exit 54
 	[ "$(cat "$count_file")" = "3" ] || exit 55
-) && pass "unit tests (BASH_SOURCE guard, regex_escape, NET_RETRY_RE)" ||
+); then
+	pass "unit tests (BASH_SOURCE guard, regex_escape, NET_RETRY_RE)"
+else
 	fail "unit tests failed (exit $?)"
+fi
 
 # ---------------------------------------------------------------------------
 # Helper to scaffold an isolated fake repo for end-to-end tests
