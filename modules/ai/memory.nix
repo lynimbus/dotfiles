@@ -21,6 +21,14 @@
         enable = true;
         repo = "git@github.com:lynimbus/backup.git";
       };
+      lifelog = {
+        enable = true;
+        backup = true;
+        xiaomi.enable = true;
+        appleHealth.enable = false;
+        desktop.enable = true;
+        browser.enable = true;
+      };
     };
   };
 }

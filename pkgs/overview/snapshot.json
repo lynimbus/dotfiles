@@ -48,6 +48,9 @@
       "agent-memory-archive",
       "agent-memory-backup",
       "agent-memory-dream",
+      "agent-memory-lifelog-browser",
+      "agent-memory-lifelog-desktop",
+      "agent-memory-lifelog-xiaomi",
       "alma-backup",
       "hourly-chime",
       "hy-mt2-server",
@@ -59,6 +62,8 @@
       "agent-memory-archive",
       "agent-memory-backup",
       "agent-memory-dream",
+      "agent-memory-lifelog-browser",
+      "agent-memory-lifelog-xiaomi",
       "alma-backup",
       "hourly-chime"
     ],
@@ -656,7 +661,7 @@
           "description": "Native MyGo desktop app that inspects what this NixOS flake installs and configures",
           "desktopId": "overview.desktop",
           "homepage": null,
-          "icon": "/nix/store/dj771lp9zy8n6w93mx6pg4ww0l6c8jyp-overview-0.1.0/share/icons/hicolor/scalable/apps/overview.svg",
+          "icon": "/nix/store/27gpm53nry7acfs1g9s88i5chk6fm4wa-overview-0.1.0/share/icons/hicolor/scalable/apps/overview.svg",
           "license": [
             "mit"
           ],
