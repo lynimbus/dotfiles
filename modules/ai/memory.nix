@@ -28,6 +28,7 @@
         appleHealth.enable = false;
         desktop.enable = true;
         browser.enable = true;
+        almaPlugin.enable = true;
       };
     };
   };
