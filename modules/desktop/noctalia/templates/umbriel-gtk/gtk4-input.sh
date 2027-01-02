@@ -50,7 +50,6 @@ sed \
 if [ -f "$extras_template" ]; then
     sed \
         -e "s/__DARKLY_CORNER_RADIUS__/${darkly_radius}/g" \
-        -e "s/__DARKLY_OUTLINE_WIDTH__/${darkly_outline}/g" \
         -e "s/__DARKLY_OUTLINE_SHADOW__/${darkly_outline_shadow}/g" \
         "$extras_template" > "$extras_output"
 fi

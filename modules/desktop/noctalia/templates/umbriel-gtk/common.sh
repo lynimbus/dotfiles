@@ -69,11 +69,9 @@ load_darkly_settings() {
     # shellcheck disable=SC2034
     case "$darkly_full_outline" in
         true|True|TRUE|1)
-            darkly_outline=1
             darkly_outline_shadow="inset 0 0 0 1px {{ colors.outline.default.hex }}"
             ;;
         *)
-            darkly_outline=0
             darkly_outline_shadow="none"
             ;;
     esac
