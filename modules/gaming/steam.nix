@@ -18,7 +18,7 @@
     gamescopeSession.enable = true;
     protontricks.enable = true;
     extraCompatPackages = with pkgs; [
-      proton-wineland-bin
+      proton-cachyos-bin
     ];
     extraPackages = with pkgs; [
       gamemode

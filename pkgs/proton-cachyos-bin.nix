@@ -8,14 +8,14 @@
 let
   # Source and version are managed by nvfetcher (pkgs/nvfetcher.toml ->
   # pkgs/_sources/generated.nix), which queries published GitHub releases and
-  # matches only wineland-X.Y-YYYYMMDD (excluding -hf* hotfix tags).
-  source = (callPackage ./_sources/generated.nix { }).proton-wineland-bin;
+  # matches only cachyos-X.Y-YYYYMMDD-slr (excluding nightly and llvm builds).
+  source = (callPackage ./_sources/generated.nix { }).proton-cachyos-bin;
   inherit (source) version;
 
   # nvfetcher fetches the raw .tar.xz via fetchurl (no eval-time download like
   # fetchTarball), and mkProtonBinDerivation expects an unpacked directory.
   src = stdenvNoCC.mkDerivation {
-    name = "proton-wineland-${version}-x86_64_v3";
+    name = "proton-cachyos-${version}-slr-x86_64_v3";
     src = source.src;
     dontUnpack = true;
     dontConfigure = true;
@@ -28,14 +28,14 @@ let
   };
 in
 (mkProtonBinDerivation (finalAttrs: {
-  steamDisplayName = "Proton-Wineland";
+  steamDisplayName = "Proton-CachyOS";
 
-  pname = "proton-wineland-bin";
+  pname = "proton-cachyos-bin";
   inherit version;
 
   variants = {
     "x86_64-linux" = {
-      toolName = "proton-wineland-${finalAttrs.version}-x86_64_v3";
+      toolName = "proton-cachyos-${finalAttrs.version}-slr-x86_64_v3";
       inherit src;
     };
   };
@@ -45,12 +45,12 @@ in
 
   meta = {
     description = ''
-      Compatibility tool for Steam Play based on Proton-CachyOS with Wayland-first defaults.
+      Compatibility tool for Steam Play built by CachyOS (SLR x86-64-v3).
 
       (Intended for use in `programs.steam.extraCompatPackages` and Lutris.)
     '';
-    homepage = "https://github.com/nanomatters/proton-salkim";
-    changelog = "https://github.com/nanomatters/proton-salkim/releases/tag/wineland-${finalAttrs.version}";
+    homepage = "https://github.com/CachyOS/proton-cachyos";
+    changelog = "https://github.com/CachyOS/proton-cachyos/releases/tag/cachyos-${finalAttrs.version}-slr";
     license = lib.licenses.bsd3;
   };
 })).overrideAttrs
@@ -59,6 +59,7 @@ in
     installCheckPhase = ''
       runHook preInstallCheck
       test -f "$steamcompattool/compatibilitytool.vdf"
+      test -x "$steamcompattool/proton"
       runHook postInstallCheck
     '';
   }

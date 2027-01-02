@@ -101,20 +101,20 @@
         },
         "version": "0.23.4-nightly.20270101.2"
     },
-    "proton-wineland-bin": {
+    "proton-cachyos-bin": {
         "cargoLock": null,
         "date": null,
         "extract": null,
-        "name": "proton-wineland-bin",
+        "name": "proton-cachyos-bin",
         "passthru": null,
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-HxW806Z9aQEnd2VnOSrgtril4kPZZjzyhxSrxgCxma8=",
+            "sha256": "sha256-h11fT9gq/J8KEnAHMJL9hIVeMry3tIl59uTrLK+4cuk=",
             "type": "url",
-            "url": "https://github.com/nanomatters/proton-salkim/releases/download/wineland-11.0-20261231/proton-wineland-11.0-20261231-x86_64_v3.tar.xz"
+            "url": "https://github.com/CachyOS/proton-cachyos/releases/download/cachyos-11.0-20261204-slr/proton-cachyos-11.0-20261204-slr-x86_64_v3.tar.xz"
         },
-        "version": "11.0-20261231"
+        "version": "11.0-20261204"
     },
     "radmin-vpn-linux": {
         "cargoLock": null,

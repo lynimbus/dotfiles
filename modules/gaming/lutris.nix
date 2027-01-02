@@ -67,14 +67,13 @@ in
       };
     };
 
-    # Expose the declarative Proton-Wineland build to Lutris without duplicating
+    # Expose the declarative Proton-CachyOS build to Lutris without duplicating
     # Steam's compatibilitytools.d entry (Steam gets it via extraCompatPackages).
-    xdg.dataFile."lutris/runners/wine/Proton-Wineland".source =
-      pkgs.proton-wineland-bin.steamcompattool;
+    xdg.dataFile."lutris/runners/wine/Proton-CachyOS".source = pkgs.proton-cachyos-bin.steamcompattool;
 
     xdg.dataFile."lutris/runners/wine.yml".source = yaml.generate "lutris-wine.yml" {
       wine = {
-        version = "Proton-Wineland";
+        version = "Proton-CachyOS";
         Graphics = "wayland";
         dxvk = true;
         vkd3d = true;
